@@ -20,7 +20,7 @@ vi.mock("@/features/instagram-publisher/useInstagramAnalytics", () => ({ useInst
 vi.mock("@/features/instagram-publisher/usePublishedReelsToday", () => ({ usePublishedReelsToday: (...args: unknown[]) => mocks.publishedToday(...args) }));
 vi.mock("@/features/instagram-publisher/account-api", () => ({ loadAccountPhotos: vi.fn().mockResolvedValue([]) }));
 import Agonia from "./Agonia";
-import { loadAccountFolders, loadAccountMeta, loadSettings, markNewlyConnectedUsername, saveAccountFolders, saveAccountMeta } from "@/features/agonia/schedule";
+import { loadSettings, saveAccountFolders, saveAccountMeta } from "@/features/agonia/schedule";
 import { listAccounts, listPosts } from "@/features/instagram-publisher/api";
 import type { Post } from "@/features/instagram-publisher/model";
 
@@ -132,21 +132,11 @@ describe("Avança — controles dos fluxos existentes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Salvar configurações" }));
     await waitFor(() => expect(loadSettings("visual-qa")).toMatchObject({ intervalMinutes: 30, defaultCaption: "Minha legenda" }));
   });
-  it("exige adicionar a conta recém-conectada a uma pasta obrigatoriamente", async () => {
-    markNewlyConnectedUsername("conta_teste");
+  it("não exige pasta obrigatória para contas recém-conectadas sem pasta", async () => {
     show("instagram");
-    expect(await screen.findByText("Adicionar conta a uma pasta (obrigatório)")).toBeInTheDocument();
-    const saveBtn = screen.getByRole("button", { name: "Salvar conta na pasta" });
-    expect(saveBtn).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Nome da nova pasta obrigatória"), {
-      target: { value: "Operação Fitness" },
-    });
-    expect(saveBtn).toBeEnabled();
-    fireEvent.click(saveBtn);
-    await waitFor(() => {
-      expect(loadAccountMeta("visual-qa").a?.folder).toBe("Operação Fitness");
-      expect(loadAccountFolders("visual-qa")).toContain("Operação Fitness");
-    });
+    expect(await screen.findByText("@conta_teste")).toBeInTheDocument();
+    expect(screen.queryByText(/Adicionar conta a uma pasta/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   it("organiza a seleção de contas por pastas e permite selecionar todas, por pasta ou individualmente", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce([

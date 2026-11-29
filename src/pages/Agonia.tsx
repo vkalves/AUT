@@ -48,7 +48,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import "@/features/instagram-publisher/accounts-clean.css";
 import { useAuth } from "@/contexts/AuthContext";
 import { loadAccountPhotos } from "@/features/instagram-publisher/account-api";
@@ -86,19 +85,14 @@ import {
   TIMEZONES,
   buildSchedule,
   clampInterval,
-  clearAwaitingNewConnection,
-  clearNewlyConnectedUsername,
   collectAllKnownAccountFolders,
-  consumePendingAccountFolder,
   groupAccountsByFolder,
-  isAwaitingNewConnection,
   loadAccountFolders,
   loadAccountMeta,
   loadAgoniaProfile,
   loadSettings,
   localToUtcIso,
   parseCaptionVariants,
-  readNewlyConnectedUsername,
   saveAccountFolders,
   saveAccountMeta,
   saveAgoniaProfile,
@@ -338,12 +332,6 @@ export default function Agonia() {
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
 
-  // Mandatory folder assignment after connecting an account
-  const [mandatoryFolderQueue, setMandatoryFolderQueue] = useState<string[]>([]);
-  const [mandatoryFolderChoice, setMandatoryFolderChoice] = useState<string>("");
-  const [mandatoryNewFolderName, setMandatoryNewFolderName] = useState<string>("");
-  const [mandatoryCreatingFolder, setMandatoryCreatingFolder] = useState<boolean>(false);
-
   // Meta App form state
 
   // Instagram Operations Map state
@@ -415,29 +403,11 @@ export default function Agonia() {
     setProfile(loadAgoniaProfile(user?.id, fallbackDisplayName));
   }, [user?.id, fallbackDisplayName]);
 
-  // Garante que cada conta tenha um activeSince registrado e detecta novas contas conectadas que precisam de pasta obrigatória
+  // Garante que cada conta tenha um activeSince registrado
   useEffect(() => {
     if (!user?.id || !accounts.length) return;
     let metaChanged = false;
-    let foldersChanged = false;
     const next: AccountMetaMap = { ...accountMeta };
-    let nextFolders = [...accountFolders];
-
-    const newlyConnectedUsername = readNewlyConnectedUsername();
-    const awaitingNew = isAwaitingNewConnection();
-    const knownKey = `agonia:known-account-ids:${user.id}`;
-    let knownIds: string[] | null = null;
-    try {
-      const rawKnown = localStorage.getItem(knownKey);
-      if (rawKnown) {
-        const parsed = JSON.parse(rawKnown);
-        if (Array.isArray(parsed)) knownIds = parsed.filter((v): v is string => typeof v === "string");
-      }
-    } catch {
-      knownIds = null;
-    }
-
-    const newlyNeedsFolder: string[] = [];
 
     for (const acc of accounts) {
       if (!next[acc.id]?.activeSince) {
@@ -461,110 +431,18 @@ export default function Agonia() {
         };
         metaChanged = true;
       }
-
-      const pendingFolder = consumePendingAccountFolder(acc.username);
-      if (pendingFolder) {
-        next[acc.id] = {
-          ...next[acc.id],
-          folder: pendingFolder,
-        };
-        metaChanged = true;
-        if (!nextFolders.includes(pendingFolder)) {
-          nextFolders = [...nextFolders, pendingFolder];
-          foldersChanged = true;
-        }
-        if (newlyConnectedUsername === acc.username.toLowerCase()) {
-          clearNewlyConnectedUsername();
-        }
-        if (awaitingNew) {
-          clearAwaitingNewConnection();
-        }
-      }
-
-      const currentFolder = next[acc.id]?.folder?.trim() || "";
-      if (!currentFolder) {
-        const matchesNewUsername =
-          !!newlyConnectedUsername && acc.username.toLowerCase() === newlyConnectedUsername;
-        const isUnseenKnownAccount = knownIds !== null && !knownIds.includes(acc.id);
-        if (matchesNewUsername || isUnseenKnownAccount || (awaitingNew && knownIds !== null)) {
-          newlyNeedsFolder.push(acc.id);
-        }
-      }
     }
 
-    // If awaitingNew was set on a brand new session where knownIds was null, prompt the most recent unfoldered account
-    if (awaitingNew && newlyNeedsFolder.length === 0) {
-      const unfoldered = accounts.filter((acc) => !(next[acc.id]?.folder?.trim()));
-      if (unfoldered.length > 0) {
-        newlyNeedsFolder.push(unfoldered[0].id);
-      }
-    }
-
-    try {
-      localStorage.setItem(knownKey, JSON.stringify(accounts.map((a) => a.id)));
-    } catch {
-      /* ignore */
-    }
-
-    if (foldersChanged) {
-      setAccountFolders(nextFolders);
-      saveAccountFolders(user.id, nextFolders);
-    }
     if (metaChanged) {
       setAccountMeta(next);
       saveAccountMeta(user.id, next);
     }
-    if (newlyNeedsFolder.length > 0) {
-      clearNewlyConnectedUsername();
-      clearAwaitingNewConnection();
-      setMandatoryFolderQueue((prev) => {
-        const merged = [...prev];
-        for (const id of newlyNeedsFolder) {
-          if (!merged.includes(id)) merged.push(id);
-        }
-        return merged;
-      });
-    }
-  }, [user?.id, accounts, posts, accountMeta, accountFolders]);
-
-  useEffect(() => {
-    const onFocusOrStorage = () => {
-      if (readNewlyConnectedUsername() || isAwaitingNewConnection()) {
-        void accountsQuery.refetch();
-        void linksQuery.refetch();
-      }
-    };
-    window.addEventListener("focus", onFocusOrStorage);
-    window.addEventListener("storage", onFocusOrStorage);
-    return () => {
-      window.removeEventListener("focus", onFocusOrStorage);
-      window.removeEventListener("storage", onFocusOrStorage);
-    };
-  }, [accountsQuery, linksQuery]);
-
-  const mandatoryFolderAccount = useMemo(() => {
-    const targetId = mandatoryFolderQueue[0];
-    if (!targetId) return null;
-    return accounts.find((a) => a.id === targetId) ?? null;
-  }, [mandatoryFolderQueue, accounts]);
+  }, [user?.id, accounts, posts, accountMeta]);
 
   const allKnownFolders = useMemo(
-    () => collectAllKnownAccountFolders(accountMeta, accountFolders),
-    [accountMeta, accountFolders],
+    () => collectAllKnownAccountFolders(user?.id, accountMeta, accountFolders),
+    [user?.id, accountMeta, accountFolders],
   );
-
-  useEffect(() => {
-    if (!mandatoryFolderAccount) return;
-    if (allKnownFolders.length > 0) {
-      setMandatoryCreatingFolder(false);
-      setMandatoryFolderChoice((prev) =>
-        prev && allKnownFolders.includes(prev) ? prev : allKnownFolders[0],
-      );
-    } else {
-      setMandatoryCreatingFolder(true);
-      setMandatoryFolderChoice("");
-    }
-  }, [mandatoryFolderAccount, allKnownFolders]);
 
   useEffect(() => {
     if (accounts.length) {
@@ -1808,19 +1686,6 @@ export default function Agonia() {
                                 <span className="ig-account-queue">{queueCount} na fila</span>
                               </div>
                               <div className="ig-account-actions">
-                                {!currentFolder && (
-                                  <button
-                                    type="button"
-                                    className="ig-accounts-text-button"
-                                    onClick={() =>
-                                      setMandatoryFolderQueue((prev) =>
-                                        prev.includes(acc.id) ? prev : [...prev, acc.id],
-                                      )
-                                    }
-                                  >
-                                    Definir pasta
-                                  </button>
-                                )}
                                 <button type="button" className="ig-accounts-text-button" onClick={() => { setReelAccountIds([acc.id]); navigate("/avanca/reels-new"); }}>Publicar</button>
                                 <button type="button" className="ig-accounts-manage" aria-label={`Gerenciar @${acc.username}`} aria-expanded={expanded} aria-controls={`ig-account-${acc.id}`} onClick={() => setOpsExpandedAccountId(expanded ? null : acc.id)}>Gerenciar <ChevronDown size={14} className={expanded ? "is-expanded" : ""} /></button>
                               </div>
@@ -3603,141 +3468,6 @@ export default function Agonia() {
           </div>
         </>
       )}
-
-      {/* MODAL OBRIGATÓRIO DE PASTA AO CONECTAR CONTA */}
-      <Dialog open={!!mandatoryFolderAccount} onOpenChange={() => {}}>
-        {mandatoryFolderAccount && (
-          <DialogContent
-            className="border-white/10 bg-[#0b101b] text-white sm:max-w-md [&>button]:hidden"
-            onInteractOutside={(e) => e.preventDefault()}
-            onEscapeKeyDown={(e) => e.preventDefault()}
-          >
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-white">
-                <Folder className="h-5 w-5 text-emerald-400" />
-                Adicionar conta a uma pasta (obrigatório)
-              </DialogTitle>
-              <DialogDescription className="text-slate-300">
-                A conta <strong className="text-white">@{mandatoryFolderAccount.username}</strong> foi conectada. Escolha uma pasta existente ou crie uma nova pasta para organizar esta conta em todo o sistema.
-              </DialogDescription>
-            </DialogHeader>
-
-            <form
-              className="space-y-4 pt-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!user) return;
-                const chosen = mandatoryCreatingFolder
-                  ? mandatoryNewFolderName.trim()
-                  : mandatoryFolderChoice.trim();
-                if (!chosen) {
-                  toast.error("Selecione ou crie uma pasta para continuar.");
-                  return;
-                }
-                const nextFolders = [...new Set([...accountFolders, chosen])];
-                setAccountFolders(nextFolders);
-                saveAccountFolders(user.id, nextFolders);
-                const nextMeta: AccountMetaMap = {
-                  ...accountMeta,
-                  [mandatoryFolderAccount.id]: {
-                    ...accountMeta[mandatoryFolderAccount.id],
-                    folder: chosen,
-                  },
-                };
-                setAccountMeta(nextMeta);
-                saveAccountMeta(user.id, nextMeta);
-                setMandatoryNewFolderName("");
-                setMandatoryFolderQueue((prev) =>
-                  prev.filter((id) => id !== mandatoryFolderAccount.id),
-                );
-                toast.success(
-                  `@${mandatoryFolderAccount.username} adicionada à pasta "${chosen}".`,
-                );
-              }}
-            >
-              {allKnownFolders.length > 0 && !mandatoryCreatingFolder ? (
-                <div className="space-y-2">
-                  <label
-                    htmlFor="mandatory-account-folder-select"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    Selecionar pasta
-                  </label>
-                  <select
-                    id="mandatory-account-folder-select"
-                    aria-label="Selecionar pasta obrigatória da conta"
-                    value={mandatoryFolderChoice}
-                    onChange={(e) => setMandatoryFolderChoice(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-sm text-white"
-                  >
-                    {allKnownFolders.map((folder) => (
-                      <option key={folder} value={folder}>
-                        {folder}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:underline"
-                    onClick={() => {
-                      setMandatoryCreatingFolder(true);
-                      setMandatoryNewFolderName("");
-                    }}
-                  >
-                    <FolderPlus className="h-3.5 w-3.5" /> Criar nova pasta
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <label
-                    htmlFor="mandatory-new-folder-input"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    Nome da nova pasta
-                  </label>
-                  <input
-                    id="mandatory-new-folder-input"
-                    aria-label="Nome da nova pasta obrigatória"
-                    type="text"
-                    maxLength={60}
-                    autoFocus
-                    placeholder="Ex.: Operação Principal, Nicho Fitness..."
-                    value={mandatoryNewFolderName}
-                    onChange={(e) => setMandatoryNewFolderName(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-2 text-sm text-white"
-                  />
-                  {allKnownFolders.length > 0 && (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:underline"
-                      onClick={() => {
-                        setMandatoryCreatingFolder(false);
-                        setMandatoryFolderChoice(allKnownFolders[0] || "");
-                      }}
-                    >
-                      Escolher pasta existente
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="flex justify-end pt-2">
-                <button
-                  type="submit"
-                  className="button button-primary w-full justify-center"
-                  disabled={
-                    mandatoryCreatingFolder
-                      ? !mandatoryNewFolderName.trim()
-                      : !mandatoryFolderChoice.trim()
-                  }
-                >
-                  Salvar conta na pasta
-                </button>
-              </div>
-            </form>
-          </DialogContent>
-        )}
-      </Dialog>
     </div>
   );
 }
