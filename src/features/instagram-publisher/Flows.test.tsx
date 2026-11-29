@@ -445,7 +445,7 @@ describe("Fluxos interface", () => {
     });
   });
 
-  it("separa fluxos normais dos fluxos de Reels Teste no painel de campanhas", async () => {
+  it("separa fluxos normais dos fluxos de Reels Teste pelo seletor de campanhas", async () => {
     mocks.load.mockResolvedValue({
       media: [media],
       prefs: { user_id: "u", folders: [], captions: [] },
@@ -482,17 +482,23 @@ describe("Fluxos interface", () => {
     await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
     fireEvent.click(screen.getByRole("button", { name: /Campanhas \(2\)/ }));
 
-    const normal = screen.getByRole("region", { name: "Fluxos normais" });
-    const trial = screen.getByRole("region", { name: "Reels Teste" });
+    expect(screen.getByText("Campanha normal")).toBeInTheDocument();
+    expect(screen.queryByText("Campanha teste")).not.toBeInTheDocument();
 
-    expect(within(normal).getByText("Campanha normal")).toBeInTheDocument();
-    expect(within(normal).queryByText("Campanha teste")).not.toBeInTheDocument();
-    expect(within(trial).getByText("Campanha teste")).toBeInTheDocument();
-    expect(within(trial).queryByText("Campanha normal")).not.toBeInTheDocument();
-    expect(within(trial).getByText(/Reels Teste \(manual\)/)).toBeInTheDocument();
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Selecionar tipo de fluxo" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Reels Teste (1)" }),
+    );
+
+    expect(screen.getByText("Campanha teste")).toBeInTheDocument();
+    expect(screen.queryByText("Campanha normal")).not.toBeInTheDocument();
+    expect(screen.getByText(/Reels Teste \(manual\)/)).toBeInTheDocument();
   });
 
-  it("mantém a área de Reels Teste visível mesmo sem fluxos do tipo", async () => {
+  it("permite alternar para Reels Teste mesmo sem fluxos do tipo", async () => {
     mocks.load.mockResolvedValue({
       media: [media],
       prefs: { user_id: "u", folders: [], captions: [] },
@@ -516,14 +522,25 @@ describe("Fluxos interface", () => {
     await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
     fireEvent.click(screen.getByRole("button", { name: /Campanhas \(1\)/ }));
 
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Selecionar tipo de fluxo" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Reels Teste (0)" }),
+    );
+
     expect(
-      within(screen.getByRole("region", { name: "Fluxos normais" }))
-        .getByText("Campanha normal"),
+      screen.getByText("Nenhum fluxo de Reels Teste criado ainda."),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole("region", { name: "Reels Teste" }))
-        .getByText("Nenhum fluxo de Reels Teste neste filtro."),
+      screen.getByRole("button", { name: "Criar fluxo de Reels Teste" }),
     ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ver fluxos normais (1)" }),
+    );
+    expect(screen.getByText("Campanha normal")).toBeInTheDocument();
   });
 
   it("permite criar um fluxo exclusivo de Reels Teste filtrando apenas vídeos MP4", async () => {
