@@ -1735,7 +1735,10 @@ export default function Flows({
                     <button
                       type="button"
                       aria-pressed={!trialReels}
-                      onClick={() => setTrialReels(false)}
+                      onClick={() => {
+                        setTrialReels(false);
+                        setFormat("auto");
+                      }}
                     >
                       Fluxo padrão
                     </button>

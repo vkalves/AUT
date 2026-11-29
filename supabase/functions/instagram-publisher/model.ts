@@ -82,6 +82,14 @@ export function validate(d: Draft, userId: string, now = Date.now()) {
   }
 }
 export type TrialGraduation = "MANUAL" | "SS_PERFORMANCE";
+/**
+ * Trial flows may only publish Reels. Anything else would escape the trial and
+ * reach followers, so the rule is enforced at the flow builder, in the
+ * database and again right before the Meta container is created.
+ */
+export function trialFormatAllowed(trial: boolean, format: Format) {
+  return !trial || format === "Reel";
+}
 export function mediaParams(
   format: Format,
   url: string,

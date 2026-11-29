@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   validate,
   mediaParams,
+  trialFormatAllowed,
 } from "../../../supabase/functions/instagram-publisher/model";
 const user = "1a7652be-b8f0-429c-96b7-ce8dbcddb4b0";
 const base = {
@@ -99,5 +100,13 @@ describe("Live publication validation", () => {
       video_url: "https://signed/a",
       trial_params: JSON.stringify({ graduation_strategy: "SS_PERFORMANCE" }),
     });
+  });
+  it("only allows Reels inside a trial flow", () => {
+    expect(trialFormatAllowed(true, "Reel")).toBe(true);
+    expect(trialFormatAllowed(true, "Feed")).toBe(false);
+    expect(trialFormatAllowed(true, "Story")).toBe(false);
+    expect(trialFormatAllowed(true, "Carrossel")).toBe(false);
+    expect(trialFormatAllowed(false, "Feed")).toBe(true);
+    expect(trialFormatAllowed(false, "Carrossel")).toBe(true);
   });
 });

@@ -225,6 +225,21 @@ describe("Fluxos de publicação", () => {
     );
     expect(jobs).toHaveLength(4);
     expect(jobs.every((job) => job.format === "Reel")).toBe(true);
+    // Even an explicit non-Reel format cannot escape the trial.
+    expect(
+      buildFlow(
+        {
+          ...input,
+          mediaIds: ["v1"],
+          format: "Feed",
+          trialReels: true,
+          trialGraduation: "MANUAL",
+        },
+        videos,
+        user,
+        0,
+      ).every((job) => job.format === "Reel"),
+    ).toBe(true);
     expect(() =>
       buildFlow(
         { ...input, trialReels: true, trialGraduation: "MANUAL" },

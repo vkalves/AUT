@@ -19,7 +19,7 @@ import {
   readPublishedReelsToday,
 } from "./published-today.ts";
 import { createBackendClient } from "../_shared/aws-backend.ts";
-import { type Draft, mediaParams, validate } from "./model.ts";
+import { type Draft, mediaParams, trialFormatAllowed, validate } from "./model.ts";
 import { buildFlowJobs, type FlowInput, type LibraryMedia } from "./flow.ts";
 import { drainQueue, readPages, stageJobs } from "./queue.ts";
 import { publishContainer } from "./publication.ts";
@@ -611,8 +611,15 @@ async function processJob(partition: WorkerPartition) {
         return { processed: 0 };
       }
       const flowSettings = (flowRow?.settings ?? null) as Partial<FlowInput> | null;
-      const trialGraduation = flowSettings?.trialReels
-        ? flowSettings.trialGraduation === "SS_PERFORMANCE"
+      const trialFlow = Boolean(flowSettings?.trialReels);
+      // A trial flow must never leak a normal post. The database trigger and the
+      // flow builder already force Reel, but a legacy or hand-edited job must
+      // fail here instead of publishing outside the trial.
+      if (trialFlow && !trialFormatAllowed(true, job.format)) {
+        throw new Error("invalid_trial_media");
+      }
+      const trialGraduation = trialFlow
+        ? flowSettings!.trialGraduation === "SS_PERFORMANCE"
           ? "SS_PERFORMANCE"
           : "MANUAL"
         : null;
