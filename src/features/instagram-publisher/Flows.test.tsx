@@ -459,6 +459,7 @@ describe("Fluxos interface", () => {
       prefs: { user_id: "u", folders: [], captions: [] },
       flows: [],
       report: { flows: [], usage: [] },
+      followers: { a: 1500 },
     });
 
     show();
@@ -476,7 +477,7 @@ describe("Fluxos interface", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Graduar por desempenho" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Reel · VID1" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "@perfil" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /@perfil/ }));
 
     const submit = screen.getByRole("button", { name: "Criar fluxo de Reels Teste" });
     expect(submit).toBeEnabled();
@@ -494,5 +495,46 @@ describe("Fluxos interface", () => {
         }),
       ),
     );
+  });
+  it("mostra apenas contas com mais de 200 seguidores no modo Reels Teste", async () => {
+    const videoMedia = {
+      id: "vid1",
+      url: "storage://u/reel1.mp4",
+      kind: "posts",
+      folder: "",
+      caption: "",
+      created_at: "2026-01-02",
+    };
+    mocks.load.mockResolvedValue({
+      media: [videoMedia],
+      prefs: { user_id: "u", folders: [], captions: [] },
+      flows: [],
+      report: { flows: [], usage: [] },
+      followers: { grande: 250, exata: 200, pequena: 42 },
+    });
+    show([
+      { id: "grande", username: "grande" },
+      { id: "exata", username: "exata" },
+      { id: "pequena", username: "pequena" },
+    ]);
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+
+    // No modo padrão todas as contas continuam disponíveis.
+    expect(screen.getByRole("checkbox", { name: "@pequena" }))
+      .toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "@pequena" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Apenas Reels Teste" }));
+
+    expect(screen.getByRole("checkbox", { name: /@grande/ }))
+      .toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /@exata/ }))
+      .not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /@pequena/ }))
+      .not.toBeInTheDocument();
+    expect(screen.getByText(/apenas contas com mais de 200 seguidores/))
+      .toBeInTheDocument();
+    // A conta sem seguidores suficientes é removida da seleção.
+    expect(screen.getByText("Contas (0/1)")).toBeInTheDocument();
   });
 });

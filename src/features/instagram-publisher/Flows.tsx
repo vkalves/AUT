@@ -93,6 +93,15 @@ type CaptionTool =
 const selectField =
   "h-8 rounded-[8px] border border-border bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
+// Reels Teste is restricted to accounts that already crossed 200 followers.
+const TRIAL_MIN_FOLLOWERS = 200;
+
+function followerLabel(count?: number) {
+  return count === undefined
+    ? ""
+    : ` · ${count.toLocaleString("pt-BR")} seguidores`;
+}
+
 export default function Flows({
   accounts,
   connections,
@@ -244,7 +253,27 @@ export default function Flows({
 
   const isTrialFlow = kind === "posts" && trialReels;
 
-  const eligibleAccounts = accounts;
+  // Reels Teste is only offered to accounts that already passed 200 followers.
+  // The count comes from the daily snapshots captured by the account monitor.
+  const followerCounts = query.data?.followers;
+  const followersKnown = followerCounts !== undefined && followerCounts !== null;
+  const eligibleAccounts = useMemo(() => {
+    if (!isTrialFlow) return accounts;
+    return accounts.filter((account) =>
+      (followerCounts?.[account.id] ?? 0) > TRIAL_MIN_FOLLOWERS
+    );
+  }, [accounts, followerCounts, isTrialFlow]);
+  // Switching to Reels Teste must drop accounts below the threshold so they are
+  // never submitted with the flow.
+  useEffect(() => {
+    if (!isTrialFlow || !followerCounts) return;
+    setAccounts((previous) => {
+      const next = previous.filter((id) =>
+        (followerCounts[id] ?? 0) > TRIAL_MIN_FOLLOWERS
+      );
+      return next.length === previous.length ? previous : next;
+    });
+  }, [isTrialFlow, followerCounts]);
   const eligibleFolderGroups = useMemo(
     () => groupAccountsByFolder(eligibleAccounts, accountMeta, accountFolders),
     [eligibleAccounts, accountMeta, accountFolders],
@@ -273,6 +302,7 @@ export default function Flows({
       (!isTrialFlow || /\.mp4$/i.test(m.url)),
   );
   const available = accountIds.filter((id) =>
+    eligibleAccounts.some((account) => account.id === id) &&
     connections.some(
       (c) => c.account_id === id && !c.paused && !c.reconnect_required,
     ),
@@ -563,7 +593,7 @@ export default function Flows({
       ),
     );
     setAccounts(
-      (s.accountIds ?? []).filter((id) => eligibleAccounts.some((a) => a.id === id)),
+      (s.accountIds ?? []).filter((id) => accounts.some((a) => a.id === id)),
     );
     setDistribution(s.distribution ?? "all");
     setRandom(s.random ?? true);
@@ -613,7 +643,7 @@ export default function Flows({
       if (!picked.length || !available.length)
         throw new Error(
           isTrialFlow
-            ? "Selecione ao menos uma conta ativa e um vídeo MP4 para Reels Teste."
+            ? "Selecione ao menos uma conta com mais de 200 seguidores e um vídeo MP4 para Reels Teste."
             : "Selecione ao menos uma conta ativa e uma mídia.",
         );
       let slotList: string[] | null = null;
@@ -1819,6 +1849,18 @@ export default function Flows({
                   </div>
                 </div>
 
+                {isTrialFlow && (
+                  <p className="text-xs text-muted-foreground">
+                    Reels Teste: apenas contas com mais de {TRIAL_MIN_FOLLOWERS}
+                    {" "}seguidores aparecem como opção.
+                    {followersKnown
+                      ? ` ${eligibleAccounts.length} conta(s) elegível(is).`
+                      : followerCounts === null
+                      ? " Não foi possível carregar a contagem de seguidores agora."
+                      : " Carregando a contagem de seguidores…"}
+                  </p>
+                )}
+
                 {eligibleAccounts.length > 0 ? (
                   <div className="space-y-2.5">
                     {eligibleFolderGroups.map((group) => {
@@ -1902,6 +1944,9 @@ export default function Flows({
                                   />
                                   <span>
                                     @{a.username.replace(/^@/, "")}
+                                    {isTrialFlow
+                                      ? followerLabel(followerCounts?.[a.id])
+                                      : ""}
                                     {disabled
                                       ? " · pausada"
                                       : occupiedAccountIds.has(a.id)
@@ -1918,7 +1963,13 @@ export default function Flows({
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Conecte um perfil na aba Contas para habilitar envios.
+                    {isTrialFlow
+                      ? followerCounts === null
+                        ? "Não foi possível carregar a contagem de seguidores. Atualize a página para tentar novamente."
+                        : followersKnown
+                        ? `Nenhuma conta conectada tem mais de ${TRIAL_MIN_FOLLOWERS} seguidores ainda. O monitor mede os seguidores a cada verificação.`
+                        : "Carregando a contagem de seguidores das contas…"
+                      : "Conecte um perfil na aba Contas para habilitar envios."}
                   </p>
                 )}
 

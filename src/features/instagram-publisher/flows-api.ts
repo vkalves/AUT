@@ -104,8 +104,43 @@ function getDeletedFlowIdsSet(userId: string, prefs?: Prefs | null): Set<string>
   return new Set([...fromPrefs, ...fromLocal]);
 }
 
+export type FollowerCounts = Record<string, number>;
+
+/**
+ * Latest stored follower count per account. Reads the metrics view so the flow
+ * builder can offer only accounts above a threshold without one request per
+ * account; a missing snapshot simply omits the account.
+ */
+async function loadFollowerCounts(
+  userId: string,
+): Promise<FollowerCounts | null> {
+  try {
+    const result = await db
+      .from("ig_account_followers_latest")
+      .select("account_id,followers_count")
+      .eq("user_id", userId);
+    if (result.error) return null;
+    const counts: FollowerCounts = {};
+    for (
+      const row of (result.data ?? []) as {
+        account_id: string;
+        followers_count: number | string | null;
+      }[]
+    ) {
+      const value = Number(row.followers_count);
+      if (row.account_id && Number.isFinite(value)) {
+        counts[row.account_id] = value;
+      }
+    }
+    return counts;
+  } catch {
+    // A metrics failure must not block the flow screen.
+    return null;
+  }
+}
+
 export async function loadFlowData(userId: string) {
-  const [media, prefs, flows, report] = await Promise.all([
+  const [media, prefs, flows, report, followers] = await Promise.all([
     readPages<Media>(async (from,to) => {
       const result = await db.from("ig_flow_library").select("*").eq("user_id",userId)
         .eq("retired",false).order("created_at").order("id").range(from,to);
@@ -123,6 +158,7 @@ export async function loadFlowData(userId: string) {
       .order("created_at", { ascending: false })
       .limit(100),
     publisherRequest<CampaignReport>("campaign_report").catch(() => null),
+    loadFollowerCounts(userId),
   ]);
   if (prefs.error || flows.error)
     throw new Error("Não foi possível carregar os Fluxos. Tente atualizar.");
@@ -149,6 +185,7 @@ export async function loadFlowData(userId: string) {
     prefs: loadedPrefs,
     flows: visibleFlows,
     report: filteredReport,
+    followers,
   };
 }
 export type UploadItemState = {
