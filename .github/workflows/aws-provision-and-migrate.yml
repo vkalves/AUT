@@ -270,19 +270,24 @@ jobs:
                   """)
                   print("Queue state AFTER worker tick:", cur.fetchall())
                   cur.execute("""
+                      SELECT count(*) FROM public.ig_flows
+                       WHERE coalesce((settings->>'trialReels')::boolean, false)
+                  """)
+                  print("Reels Teste flows:", cur.fetchone()[0])
+                  cur.execute("""
                       SELECT f.name,
                              coalesce(j.format, 'no-jobs') AS job_format,
                              coalesce(j.status, 'no-jobs') AS job_status,
                              COUNT(*) AS jobs
                         FROM public.ig_flows f
-                        JOIN public.ig_publication_jobs j ON j.flow_id = f.id
+                        LEFT JOIN public.ig_publication_jobs j ON j.flow_id = f.id
                        WHERE coalesce((f.settings->>'trialReels')::boolean, false)
                        GROUP BY 1, 2, 3
                        ORDER BY 1, 2, 3
                   """)
                   trial_job_formats = cur.fetchall()
                   print("Reels Teste flow job formats (must be Reel only):", trial_job_formats)
-                  if any(row[1] != 'Reel' for row in trial_job_formats):
+                  if any(row[1] not in ('Reel', 'no-jobs') for row in trial_job_formats):
                       raise SystemExit("Reels Teste flow has non-Reel jobs queued or published")
                   cur.execute("""
                       SELECT

@@ -611,7 +611,7 @@ async function processJob(partition: WorkerPartition) {
         return { processed: 0 };
       }
       const flowSettings = (flowRow?.settings ?? null) as Partial<FlowInput> | null;
-      const trialFlow = Boolean(flowSettings?.trialReels);
+      const trialFlow = flowSettings?.trialReels === true;
       // A trial flow must never leak a normal post. The database trigger and the
       // flow builder already force Reel, but a legacy or hand-edited job must
       // fail here instead of publishing outside the trial.
