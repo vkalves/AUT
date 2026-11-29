@@ -445,6 +445,87 @@ describe("Fluxos interface", () => {
     });
   });
 
+  it("separa fluxos normais dos fluxos de Reels Teste no painel de campanhas", async () => {
+    mocks.load.mockResolvedValue({
+      media: [media],
+      prefs: { user_id: "u", folders: [], captions: [] },
+      flows: [
+        {
+          id: "normal",
+          name: "Campanha normal",
+          state: "active",
+          settings: {
+            accountIds: ["a"],
+            mediaIds: ["m"],
+            kind: "posts",
+            format: "auto",
+          },
+        },
+        {
+          id: "trial",
+          name: "Campanha teste",
+          state: "active",
+          settings: {
+            accountIds: ["a"],
+            mediaIds: ["m"],
+            kind: "posts",
+            format: "Reel",
+            trialReels: true,
+            trialGraduation: "MANUAL",
+          },
+        },
+      ],
+      report: { flows: [], usage: [] },
+    });
+
+    show();
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+    fireEvent.click(screen.getByRole("button", { name: /Campanhas \(2\)/ }));
+
+    const normal = screen.getByRole("region", { name: "Fluxos normais" });
+    const trial = screen.getByRole("region", { name: "Reels Teste" });
+
+    expect(within(normal).getByText("Campanha normal")).toBeInTheDocument();
+    expect(within(normal).queryByText("Campanha teste")).not.toBeInTheDocument();
+    expect(within(trial).getByText("Campanha teste")).toBeInTheDocument();
+    expect(within(trial).queryByText("Campanha normal")).not.toBeInTheDocument();
+    expect(within(trial).getByText(/Reels Teste \(manual\)/)).toBeInTheDocument();
+  });
+
+  it("mantém a área de Reels Teste visível mesmo sem fluxos do tipo", async () => {
+    mocks.load.mockResolvedValue({
+      media: [media],
+      prefs: { user_id: "u", folders: [], captions: [] },
+      flows: [
+        {
+          id: "normal",
+          name: "Campanha normal",
+          state: "active",
+          settings: {
+            accountIds: ["a"],
+            mediaIds: ["m"],
+            kind: "posts",
+            format: "auto",
+          },
+        },
+      ],
+      report: { flows: [], usage: [] },
+    });
+
+    show();
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+    fireEvent.click(screen.getByRole("button", { name: /Campanhas \(1\)/ }));
+
+    expect(
+      within(screen.getByRole("region", { name: "Fluxos normais" }))
+        .getByText("Campanha normal"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Reels Teste" }))
+        .getByText("Nenhum fluxo de Reels Teste neste filtro."),
+    ).toBeInTheDocument();
+  });
+
   it("permite criar um fluxo exclusivo de Reels Teste filtrando apenas vídeos MP4", async () => {
     const videoMedia = {
       id: "vid1",

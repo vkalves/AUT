@@ -384,6 +384,31 @@ export default function Flows({
     });
   }, [flows, campaignFilter, campaignSearch]);
 
+  // Normal flows and Reels Teste flows are managed in separate areas so the
+  // trial campaigns never get mixed with the regular ones.
+  const flowGroups = useMemo(() => {
+    const normal = filteredFlows.filter((flow) => !flow.settings.trialReels);
+    const trial = filteredFlows.filter((flow) =>
+      Boolean(flow.settings.trialReels)
+    );
+    return [
+      {
+        key: "normal",
+        title: "Fluxos normais",
+        description: "Posts, Reels e Stories fora do teste",
+        empty: "normal",
+        flows: normal,
+      },
+      {
+        key: "trial",
+        title: "Reels Teste",
+        description: "Reels publicados como teste",
+        empty: "de Reels Teste",
+        flows: trial,
+      },
+    ];
+  }, [filteredFlows]);
+
   async function perform(run: () => Promise<void>) {
     if (submitting.current) return;
     submitting.current = true;
@@ -2959,183 +2984,208 @@ export default function Flows({
               )}
             </div>
           ) : (
-            <div className="divide-y divide-border border-t border-border">
-              {filteredFlows.map((flow) => {
-                const summary = report?.flows.find((item) => item.id === flow.id);
-                const jobs = posts.filter((p) => p.flow_id === flow.id);
-                const done =
-                  summary?.published ??
-                  jobs.filter((p) => p.status === "published").length;
-                const pending =
-                  summary?.pending ??
-                  jobs.filter((p) => p.status === "scheduled").length;
-                const review =
-                  summary?.review ??
-                  jobs.filter(
-                    (p) => p.status === "failed" || p.status === "uncertain",
-                  ).length;
-                const pct = Math.min(
-                  100,
-                  Math.round((done / (done + pending || 1)) * 100),
-                );
-                const state = flow.state || "active";
-                const stateLabel = {
-                  active: "Ativa",
-                  paused: "Pausada",
-                  stopped: "Cancelada",
-                  completed: "Concluída",
-                }[state];
+            <div className="space-y-5">
+              {flowGroups.map((group) => (
+                <section
+                  key={group.key}
+                  aria-label={group.title}
+                  className="space-y-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground">
+                      {group.title}
+                    </h3>
+                    <span className="chip">{group.flows.length}</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {group.description}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-border border-t border-border">
+                    {group.flows.length === 0 ? (
+                      <p className="px-1 py-4 text-xs text-muted-foreground">
+                        Nenhum fluxo {group.empty} neste filtro.
+                      </p>
+                    ) : (
+                      group.flows.map((flow) => {
+                        const summary = report?.flows.find((item) => item.id === flow.id);
+                        const jobs = posts.filter((p) => p.flow_id === flow.id);
+                        const done =
+                          summary?.published ??
+                          jobs.filter((p) => p.status === "published").length;
+                        const pending =
+                          summary?.pending ??
+                          jobs.filter((p) => p.status === "scheduled").length;
+                        const review =
+                          summary?.review ??
+                          jobs.filter(
+                            (p) => p.status === "failed" || p.status === "uncertain",
+                          ).length;
+                        const pct = Math.min(
+                          100,
+                          Math.round((done / (done + pending || 1)) * 100),
+                        );
+                        const state = flow.state || "active";
+                        const stateLabel = {
+                          active: "Ativa",
+                          paused: "Pausada",
+                          stopped: "Cancelada",
+                          completed: "Concluída",
+                        }[state];
 
-                return (
-                  <article key={flow.id} className="ig-campaign-row">
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`ig-state-dot is-${state}`}
-                          aria-hidden="true"
-                        />
-                        <strong className="truncate text-sm font-medium text-foreground">
-                          {flow.name || "Campanha sem nome"}
-                        </strong>
-                        <span className="chip">{stateLabel}</span>
-                        {flow.settings.trialReels && (
-                          <span className="chip">Reels Teste</span>
-                        )}
-                        <span className="text-xs text-muted-foreground">
-                          {flow.settings.kind === "stories"
-                            ? "Stories"
-                            : flow.settings.trialReels
-                              ? flow.settings.trialGraduation === "SS_PERFORMANCE"
-                                ? "Reels Teste (graduação automática)"
-                                : "Reels Teste (manual)"
-                              : "Posts"}{" "}
-                          ·{" "}
-                          {flow.settings.repeat === "loop"
-                            ? `Loop (ciclo ${flow.cycle || 1})`
-                            : "Ciclo único"}
-                        </span>
-                      </div>
+                        return (
+                          <article key={flow.id} className="ig-campaign-row">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`ig-state-dot is-${state}`}
+                                  aria-hidden="true"
+                                />
+                                <strong className="truncate text-sm font-medium text-foreground">
+                                  {flow.name || "Campanha sem nome"}
+                                </strong>
+                                <span className="chip">{stateLabel}</span>
+                                {flow.settings.trialReels && (
+                                  <span className="chip">Reels Teste</span>
+                                )}
+                                <span className="text-xs text-muted-foreground">
+                                  {flow.settings.kind === "stories"
+                                    ? "Stories"
+                                    : flow.settings.trialReels
+                                      ? flow.settings.trialGraduation === "SS_PERFORMANCE"
+                                        ? "Reels Teste (graduação automática)"
+                                        : "Reels Teste (manual)"
+                                      : "Posts"}{" "}
+                                  ·{" "}
+                                  {flow.settings.repeat === "loop"
+                                    ? `Loop (ciclo ${flow.cycle || 1})`
+                                    : "Ciclo único"}
+                                </span>
+                              </div>
 
-                      {["active", "paused"].includes(state) && <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <span className="text-xs text-muted-foreground">{flow.settings.accountIds.length} conta(s) neste fluxo</span>
-                        <Button size="sm" variant="outline" disabled={busy || state !== "active"} className="h-8 text-xs" onClick={() => {
-                          setSyncFlowId(flow.id);
-                          setSyncAccountIds([]);
-                          void onCreated();
-                        }}><Plus size={13} className="mr-1.5" />Conectar conta ao fluxo</Button>
-                        {state === "paused" && <span className="text-xs text-muted-foreground">Retome a campanha para conectar uma conta.</span>}
-                      </div>}
-                      {flow.last_error && (
-                        <p role="status" className="text-xs text-warning">
-                          {flow.last_error === "no_available_accounts"
-                            ? "Nenhuma conta disponível para publicar neste fluxo."
-                            : flow.last_error === "no_available_media"
-                              ? "Nenhuma mídia disponível para continuar neste fluxo."
-                              : "Não foi possível preparar o próximo ciclo. As tentativas anteriores estão registradas na fila."}
-                        </p>
-                      )}
+                              {["active", "paused"].includes(state) && <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <span className="text-xs text-muted-foreground">{flow.settings.accountIds.length} conta(s) neste fluxo</span>
+                                <Button size="sm" variant="outline" disabled={busy || state !== "active"} className="h-8 text-xs" onClick={() => {
+                                  setSyncFlowId(flow.id);
+                                  setSyncAccountIds([]);
+                                  void onCreated();
+                                }}><Plus size={13} className="mr-1.5" />Conectar conta ao fluxo</Button>
+                                {state === "paused" && <span className="text-xs text-muted-foreground">Retome a campanha para conectar uma conta.</span>}
+                              </div>}
+                              {flow.last_error && (
+                                <p role="status" className="text-xs text-warning">
+                                  {flow.last_error === "no_available_accounts"
+                                    ? "Nenhuma conta disponível para publicar neste fluxo."
+                                    : flow.last_error === "no_available_media"
+                                      ? "Nenhuma mídia disponível para continuar neste fluxo."
+                                      : "Não foi possível preparar o próximo ciclo. As tentativas anteriores estão registradas na fila."}
+                                </p>
+                              )}
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                        <span>{done} publicado(s)</span>
-                        <span>·</span>
-                        <span>{pending} na fila</span>
-                        {review > 0 && (
-                          <>
-                            <span>·</span>
-                            <span className="text-warning">
-                              {review} item(ns) ignorado(s) após erro ou falta de confirmação
-                            </span>
-                          </>
-                        )}
-                        <span>·</span>
-                        <span>
-                          {flow.settings.schedule === "slots"
-                            ? `Horários: ${flow.settings.slots?.join(", ")}`
-                            : `GAP ${flow.settings.gapMinutes} min`}
-                        </span>
-                      </div>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                                <span>{done} publicado(s)</span>
+                                <span>·</span>
+                                <span>{pending} na fila</span>
+                                {review > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-warning">
+                                      {review} item(ns) ignorado(s) após erro ou falta de confirmação
+                                    </span>
+                                  </>
+                                )}
+                                <span>·</span>
+                                <span>
+                                  {flow.settings.schedule === "slots"
+                                    ? `Horários: ${flow.settings.slots?.join(", ")}`
+                                    : `GAP ${flow.settings.gapMinutes} min`}
+                                </span>
+                              </div>
 
-                      <div className="flex max-w-md items-center gap-2.5 pt-0.5">
-                        <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
-                          <div
-                            className="h-full rounded-full bg-primary transition-all duration-300"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <span className="text-[11px] tabular-nums text-muted-foreground">
-                          {pct}%
-                        </span>
-                      </div>
-                    </div>
+                              <div className="flex max-w-md items-center gap-2.5 pt-0.5">
+                                <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
+                                  <div
+                                    className="h-full rounded-full bg-primary transition-all duration-300"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[11px] tabular-nums text-muted-foreground">
+                                  {pct}%
+                                </span>
+                              </div>
+                            </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {state === "active" && (
-                        <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs"
-                          onClick={() => setSharing({ id: flow.id, name: flow.name || "Campanha sem nome" })}>
-                          <Link2 size={13} className="mr-1.5" />
-                          Compartilhar fluxo
-                        </Button>
-                      )}
-                      {report && ["active", "paused"].includes(state) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          className="h-8 text-xs"
-                          onClick={() =>
-                            void perform(async () => {
-                              await controlFlow(
-                                flow.id,
-                                state === "paused" ? "resume" : "pause",
-                              );
-                              await onCreated();
-                            })
-                          }
-                        >
-                          {state === "paused"
-                            ? "Retomar campanha"
-                            : "Pausar campanha"}
-                        </Button>
-                      )}
+                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                              {state === "active" && (
+                                <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs"
+                                  onClick={() => setSharing({ id: flow.id, name: flow.name || "Campanha sem nome" })}>
+                                  <Link2 size={13} className="mr-1.5" />
+                                  Compartilhar fluxo
+                                </Button>
+                              )}
+                              {report && ["active", "paused"].includes(state) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                  className="h-8 text-xs"
+                                  onClick={() =>
+                                    void perform(async () => {
+                                      await controlFlow(
+                                        flow.id,
+                                        state === "paused" ? "resume" : "pause",
+                                      );
+                                      await onCreated();
+                                    })
+                                  }
+                                >
+                                  {state === "paused"
+                                    ? "Retomar campanha"
+                                    : "Pausar campanha"}
+                                </Button>
+                              )}
 
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            disabled={busy}
-                            className="h-8 w-8"
-                            aria-label={`Mais ações de ${flow.name || "Campanha sem nome"}`}
-                            title="Mais ações"
-                          >
-                            <MoreHorizontal size={16} aria-hidden="true" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => reuseFlow(flow)}>
-                            <Copy size={14} aria-hidden="true" />
-                            Reusar
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          {(pending > 0 || state === "active" || state === "paused") && (
-                            <DropdownMenuItem onSelect={() => handleCancelFlow(flow.id)}>
-                              <Ban size={14} aria-hidden="true" />
-                              Cancelar fluxo
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            className="text-destructive focus:text-destructive"
-                            onSelect={() => handleDeleteFlow(flow.id)}
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
-                            Apagar fluxo
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </article>
-                );
-              })}
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    disabled={busy}
+                                    className="h-8 w-8"
+                                    aria-label={`Mais ações de ${flow.name || "Campanha sem nome"}`}
+                                    title="Mais ações"
+                                  >
+                                    <MoreHorizontal size={16} aria-hidden="true" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem onSelect={() => reuseFlow(flow)}>
+                                    <Copy size={14} aria-hidden="true" />
+                                    Reusar
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  {(pending > 0 || state === "active" || state === "paused") && (
+                                    <DropdownMenuItem onSelect={() => handleCancelFlow(flow.id)}>
+                                      <Ban size={14} aria-hidden="true" />
+                                      Cancelar fluxo
+                                    </DropdownMenuItem>
+                                  )}
+                                  <DropdownMenuItem
+                                    className="text-destructive focus:text-destructive"
+                                    onSelect={() => handleDeleteFlow(flow.id)}
+                                  >
+                                    <Trash2 size={14} aria-hidden="true" />
+                                    Apagar fluxo
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
+                          </article>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </section>
@@ -3188,3 +3238,4 @@ function MediaCaption({
     </div>
   );
 }
+
