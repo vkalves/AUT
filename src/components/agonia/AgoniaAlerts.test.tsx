@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
   info: vi.fn(),
+  disconnect: vi.fn(),
   monitor: {
     data: undefined as MonitorData | undefined,
     isPending: false,
@@ -24,6 +25,10 @@ const mocks = vi.hoisted(() => ({
     dataUpdatedAt: 1,
   },
 }));
+vi.mock(
+  "@/features/instagram-publisher/account-api",
+  () => ({ disconnectAccount: mocks.disconnect }),
+);
 vi.mock(
   "@/features/instagram-publisher/monitor",
   async (original) => ({
@@ -213,5 +218,57 @@ describe("Central de alertas de contas", () => {
     expect(
       screen.getByLabelText("Lista de alertas").querySelectorAll("article"),
     ).toHaveLength(1);
+  });
+  it("oferece remoção apenas para perfil inacessível e mostra as métricas antes de confirmar", () => {
+    mocks.monitor.data!.alerts = [alert, {
+      ...alert,
+      id: "reconnect",
+      state: "reconnect",
+    }];
+    show();
+    const articles = screen.getByLabelText("Lista de alertas")
+      .querySelectorAll("article");
+    expect(
+      within(articles[0] as HTMLElement).getByRole("button", {
+        name: "Remover conta",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(articles[1] as HTMLElement).queryByRole("button", {
+        name: "Remover conta",
+      }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(articles[0] as HTMLElement).getByRole("button", {
+        name: "Remover conta",
+      }),
+    );
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Remover @perfil_a da Avança?");
+    expect(within(dialog).getByLabelText("Métricas da conta"))
+      .toHaveTextContent("Métricas de @perfil_a");
+    expect(within(dialog).getByText("Última verificação")).toBeInTheDocument();
+    expect(within(dialog).getByText("Publicados hoje")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    expect(mocks.disconnect).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+  it("remove a conta somente após confirmação e atualiza a lista", async () => {
+    mocks.disconnect.mockResolvedValue(undefined);
+    mocks.monitor.data!.alerts = [alert];
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Remover conta" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remover conta" }),
+    );
+    await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith("a"));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith("Conta removida da Avança.")
+    );
+    expect(mocks.refetch).toHaveBeenCalledWith({ throwOnError: true });
   });
 });

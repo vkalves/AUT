@@ -11,10 +11,13 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConnectAccount } from "@/features/instagram-publisher/ConnectAccount";
+import { RemoveInstagramAccount } from "@/features/instagram-publisher/RemoveInstagramAccount";
+import type { Post } from "@/features/instagram-publisher/model";
 import {
   accountHealthState,
   confirmedHealthy,
@@ -33,6 +36,19 @@ function date(value?: string | null) {
   return value && Number.isFinite(Date.parse(value))
     ? new Date(value).toLocaleString("pt-BR")
     : "Ainda não verificada";
+}
+function isToday(iso?: string | null) {
+  if (!iso) return false;
+  const d = new Date(iso);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+}
+function isWithinDays(iso: string | null | undefined, days: number) {
+  if (!iso) return false;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) && Date.now() - t <= days * 86_400_000;
 }
 function StateBadge(
   { state, resolved = false }: { state: HealthState; resolved?: boolean },
@@ -59,14 +75,16 @@ export function AgoniaAlerts(
     accountsError = false,
     accountMeta = {},
     accountFolders = [],
+    posts = [],
   }: {
-    accounts: { id: string; username: string }[];
+    accounts: { id: string; username: string; created_at?: string }[];
     connections: Connection[];
     onRefresh: () => Promise<unknown>;
     accountsPending?: boolean;
     accountsError?: boolean;
     accountMeta?: AccountMetaMap;
     accountFolders?: string[];
+    posts?: Post[];
   },
 ) {
   const monitor = useInstagramMonitor();
@@ -202,6 +220,106 @@ export function AgoniaAlerts(
   async function connected() {
     await onRefresh();
     await monitor.refetch({ throwOnError: true });
+  }
+  async function removed() {
+    toast.success("Conta removida da Avança.");
+    try {
+      await onRefresh();
+      await monitor.refetch({ throwOnError: true });
+    } catch {
+      toast.error(
+        "Conta removida, mas não foi possível atualizar a lista. Atualize a página.",
+      );
+    }
+  }
+  function removalDetails(accountId: string, fallbackUsername?: string) {
+    const health = healthMap.get(accountId);
+    const connection = connectionMap.get(accountId);
+    const state = accountHealthState(health, connection?.reconnect_required);
+    const account = accounts.find((item) => item.id === accountId);
+    const username =
+      accountMap.get(accountId) || fallbackUsername?.replace(/^@/, "") ||
+      accountId;
+    const customName = accountMeta[accountId]?.customName?.trim();
+    const folder = accountMeta[accountId]?.folder?.trim() || "Sem pasta";
+    const accPosts = posts.filter((post) => post.account_id === accountId);
+    const todayCount = accPosts.filter((post) =>
+      post.status === "published" && isToday(post.published_at || post.created_at)
+    ).length;
+    const days30Count = accPosts.filter((post) =>
+      post.status === "published" &&
+      isWithinDays(post.published_at || post.created_at, 30)
+    ).length;
+    const failedCount = accPosts.filter((post) =>
+      post.status === "failed" || post.status === "uncertain"
+    ).length;
+    const queueCount = accPosts.filter((post) =>
+      post.status === "scheduled" || post.status === "processing"
+    ).length;
+    const lastPublished = accPosts
+      .filter((post) => post.status === "published")
+      .sort((a, b) =>
+        Date.parse(b.published_at || b.created_at) -
+        Date.parse(a.published_at || a.created_at)
+      )[0];
+    const createdAt = account?.created_at
+      ? new Date(account.created_at).toLocaleString("pt-BR")
+      : "—";
+    const metrics: { label: string; value: string }[] = [
+      {
+        label: "Conta",
+        value: customName ? `${customName} (@${username})` : `@${username}`,
+      },
+      { label: "Pasta", value: folder },
+      { label: "Diagnóstico", value: healthLabels[state] },
+      {
+        label: "Última verificação",
+        value: health?.checked_at
+          ? date(health.checked_at)
+          : "Ainda não verificada",
+      },
+      {
+        label: "Última resposta positiva",
+        value: health?.last_healthy_at ? date(health.last_healthy_at) : "—",
+      },
+      { label: "Falhas consecutivas", value: String(health?.failures ?? 0) },
+      { label: "Código do erro", value: health?.error_code || "—" },
+      {
+        label: "Conexão",
+        value: connection?.reconnect_required
+          ? "Reconexão necessária"
+          : connection?.paused
+          ? "Automação pausada"
+          : "Ativa",
+      },
+      { label: "Publicados hoje", value: String(todayCount) },
+      { label: "Publicados nos últimos 30 dias", value: String(days30Count) },
+      { label: "Publicações na fila", value: String(queueCount) },
+      { label: "Falhas no histórico", value: String(failedCount) },
+      {
+        label: "Última publicação",
+        value: lastPublished
+          ? date(lastPublished.published_at || lastPublished.created_at)
+          : "Nenhuma",
+      },
+      { label: "Conta adicionada em", value: createdAt },
+    ];
+    return (
+      <section
+        aria-label="Métricas da conta"
+        className="rounded-xl border border-border bg-muted/40 p-4"
+      >
+        <h3 className="text-sm font-semibold">Métricas de @{username}</h3>
+        <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+          {metrics.map((item) => (
+            <div key={item.label} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{item.label}</dt>
+              <dd className="break-words">{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    );
   }
   function profile(accountId: string, fallbackUsername?: string) {
     const username = accountMap.get(accountId) || fallbackUsername?.replace(/^@/, "");
@@ -522,6 +640,30 @@ export function AgoniaAlerts(
                                 {reconnect && (
                                   <ConnectAccount onConnected={connected} />
                                 )}
+                                {state === "unavailable" && (
+                                  <RemoveInstagramAccount
+                                    account={{
+                                      id: account.id,
+                                      username: account.username.replace(
+                                        /^@/,
+                                        "",
+                                      ),
+                                    }}
+                                    onRemoved={removed}
+                                    trigger={
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={!!busy || unavailable}
+                                        className="text-destructive border-destructive/40 hover:bg-destructive/10"
+                                      >
+                                        <Trash2 className="h-4 w-4" /> Remover
+                                        conta
+                                      </Button>
+                                    }
+                                    details={removalDetails(account.id)}
+                                  />
+                                )}
                                 {profile(account.id)}
                               </div>
                             </td>
@@ -626,6 +768,26 @@ export function AgoniaAlerts(
                       )}
                       {needsReconnect && (
                         <ConnectAccount onConnected={connected} />
+                      )}
+                      {!closed && alert.state === "unavailable" && (
+                        <RemoveInstagramAccount
+                          account={{
+                            id: alert.account_id,
+                            username: username || alert.account_id,
+                          }}
+                          onRemoved={removed}
+                          trigger={
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={!!busy || unavailable}
+                              className="text-destructive border-destructive/40 hover:bg-destructive/10"
+                            >
+                              <Trash2 className="h-4 w-4" /> Remover conta
+                            </Button>
+                          }
+                          details={removalDetails(alert.account_id, alert.username)}
+                        />
                       )}
                       {profile(alert.account_id, alert.username)}
                     </div>

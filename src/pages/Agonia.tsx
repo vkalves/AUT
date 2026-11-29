@@ -1447,6 +1447,7 @@ export default function Agonia() {
           accountsError={accountsQuery.isError || linksQuery.isError}
           accountMeta={accountMeta}
           accountFolders={allKnownFolders}
+          posts={posts}
         />
       )}
 
