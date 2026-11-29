@@ -7,6 +7,7 @@ import {
 import { requireApprovedAccount } from "../_shared/account-approval.ts";
 import { hybridStorage } from "../_shared/hybrid-storage.ts";
 import {
+  type AccountInsights,
   type AccountProfile,
   readAccountOverview,
   readVideoAnalytics,
@@ -95,11 +96,12 @@ async function recordFollowerSnapshot(
   userId: string,
   accountId: string,
   profile: AccountProfile,
+  insights?: AccountInsights | null,
 ) {
   try {
     const now = new Date();
     if (profile.followers_count !== null) {
-      await db.from("ig_account_metrics_daily").upsert({
+      const row: Record<string, unknown> = {
         account_id: accountId,
         user_id: userId,
         day: now.toISOString().slice(0, 10),
@@ -107,7 +109,22 @@ async function recordFollowerSnapshot(
         follows_count: profile.follows_count,
         media_count: profile.media_count,
         updated_at: now.toISOString(),
-      }, { onConflict: "account_id,day" });
+      };
+      // Only overwrite insight columns when this run actually read them, so a
+      // later permission/network failure keeps the last successful snapshot.
+      if (
+        insights &&
+        (insights.views !== null || insights.likes !== null ||
+          insights.reach !== null)
+      ) {
+        if (insights.views !== null) row.views = insights.views;
+        if (insights.likes !== null) row.likes = insights.likes;
+        if (insights.reach !== null) row.reach = insights.reach;
+        row.insights_updated_at = now.toISOString();
+      }
+      await db.from("ig_account_metrics_daily").upsert(row, {
+        onConflict: "account_id,day",
+      });
     }
     const since = new Date(now.getTime() - 90 * 86400000).toISOString().slice(0, 10);
     const { data, error } = await db.from("ig_account_metrics_daily")
@@ -974,7 +991,12 @@ Deno.serve(async (req) => {
           ]);
           await syncLiveAccountHealth(account.account_id, user.id, { ok: true });
           const followersHistory = overview?.profile
-            ? await recordFollowerSnapshot(user.id, account.account_id, overview.profile)
+            ? await recordFollowerSnapshot(
+              user.id,
+              account.account_id,
+              overview.profile,
+              overview.insights,
+            )
             : undefined;
           if (overview?.profile) {
             const patch: Record<string, unknown> = {};
@@ -1032,6 +1054,48 @@ Deno.serve(async (req) => {
         }
       }
       return reply({ accounts, checked_at: new Date().toISOString() });
+    }
+    if (body.action === "metrics_snapshot") {
+      const accountId = typeof body.account_id === "string" ? body.account_id : "";
+      if (!accountId) return reply({ error: "invalid_account" }, 400);
+      const owned = checked(
+        await db.from("ig_publisher_connections").select("account_id").eq(
+          "account_id",
+          accountId,
+        ).eq("user_id", user.id).maybeSingle(),
+      );
+      if (!owned) return reply({ error: "account_missing" }, 404);
+      // Optional live capture: only used when no snapshot exists yet.
+      if (body.refresh === true) {
+        try {
+          const { c, token } = await credential(accountId);
+          const read = (path: string, params: Record<string, string>) =>
+            graph(path, token, params, false, c.provider);
+          const overview = await readAccountOverview(c.graph_id, read);
+          if (overview.profile) {
+            await recordFollowerSnapshot(
+              user.id,
+              accountId,
+              overview.profile,
+              overview.insights,
+            );
+          }
+        } catch {
+          // Keep the last stored snapshot when the API is unavailable.
+        }
+      }
+      const { data, error } = await db.from("ig_account_metrics_daily")
+        .select(
+          "day,followers_count,follows_count,media_count,views,likes,reach,updated_at,insights_updated_at",
+        )
+        .eq("account_id", accountId)
+        .eq("user_id", user.id)
+        .order("updated_at", { ascending: false })
+        .limit(1);
+      if (error) return reply({ error: "database_error" }, 500);
+      return reply({
+        snapshot: Array.isArray(data) && data[0] ? data[0] : null,
+      });
     }
     if (body.action === "status") {
       const accounts = checked(

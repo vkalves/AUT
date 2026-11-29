@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   info: vi.fn(),
   disconnect: vi.fn(),
+  snapshot: vi.fn(),
   monitor: {
     data: undefined as MonitorData | undefined,
     isPending: false,
@@ -25,6 +26,10 @@ const mocks = vi.hoisted(() => ({
     dataUpdatedAt: 1,
   },
 }));
+vi.mock(
+  "@/features/instagram-publisher/metrics-snapshot",
+  () => ({ loadAccountMetricsSnapshot: mocks.snapshot }),
+);
 vi.mock(
   "@/features/instagram-publisher/account-api",
   () => ({ disconnectAccount: mocks.disconnect }),
@@ -94,6 +99,17 @@ beforeEach(() => {
   mocks.refetch.mockResolvedValue({});
   mocks.refresh.mockResolvedValue(undefined);
   mocks.request.mockResolvedValue({ ok: true, updated: 1 });
+  mocks.snapshot.mockResolvedValue({
+    day: "2026-11-27",
+    followers_count: 1200,
+    follows_count: 80,
+    media_count: 240,
+    views: 1500,
+    likes: 90,
+    reach: 1000,
+    updated_at: "2026-11-27T15:00:00Z",
+    insights_updated_at: "2026-11-27T15:00:00Z",
+  });
 });
 afterEach(cleanup);
 describe("Central de alertas de contas", () => {
@@ -219,7 +235,7 @@ describe("Central de alertas de contas", () => {
       screen.getByLabelText("Lista de alertas").querySelectorAll("article"),
     ).toHaveLength(1);
   });
-  it("oferece remoção apenas para perfil inacessível e mostra as métricas antes de confirmar", () => {
+  it("oferece remoção apenas para perfil inacessível e mostra as métricas antes de confirmar", async () => {
     mocks.monitor.data!.alerts = [alert, {
       ...alert,
       id: "reconnect",
@@ -247,9 +263,16 @@ describe("Central de alertas de contas", () => {
     const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveAccessibleName("Remover @perfil_a da Avança?");
     expect(within(dialog).getByLabelText("Métricas da conta"))
-      .toHaveTextContent("Métricas de @perfil_a");
-    expect(within(dialog).getByText("Última verificação")).toBeInTheDocument();
-    expect(within(dialog).getByText("Publicados hoje")).toBeInTheDocument();
+      .toBeInTheDocument();
+    expect(
+      await within(dialog).findByText("Visualizações (28 dias)"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("1.500")).toBeInTheDocument();
+    expect(within(dialog).getByText("1.200")).toBeInTheDocument();
+    expect(within(dialog).getByText("90")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Visualizações e curtidas verificadas na API/),
+    ).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(mocks.disconnect).not.toHaveBeenCalled();
