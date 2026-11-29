@@ -43,6 +43,17 @@ export function createMonitorRepository(
         username: profile.username,
       }).eq("id", accountId).eq("user_id", userId);
     },
+    async recordFollowers(accountId, userId, followers) {
+      checked(
+        await db.from("ig_account_metrics_daily").upsert({
+          account_id: accountId,
+          user_id: userId,
+          day: new Date().toISOString().slice(0, 10),
+          followers_count: followers,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "account_id,day" }),
+      );
+    },
   };
   async function pages<T>(
     read: (
@@ -132,16 +143,29 @@ export function createMonitorRepository(
       };
     },
     async read(userId, id) {
-      let query = db.from("ig_account_alerts").update({
-        read_at: new Date().toISOString(),
+      const now = new Date().toISOString();
+      // Milestone alerts only disappear when read, so marking one as read also
+      // resolves it. Health alerts stay pending until the diagnosis changes.
+      const milestone = db.from("ig_account_alerts").update({
+        read_at: now,
+        resolved_at: now,
       }, { count: "exact" }).eq("user_id", userId).is("read_at", null).is(
         "resolved_at",
         null,
-      );
-      if (id) query = query.eq("id", id);
-      const result = await query;
-      checked(result);
-      return result.count || 0;
+      ).eq("state", "followers");
+      const health = db.from("ig_account_alerts").update({
+        read_at: now,
+      }, { count: "exact" }).eq("user_id", userId).is("read_at", null).is(
+        "resolved_at",
+        null,
+      ).neq("state", "followers");
+      const [milestoneResult, healthResult] = await Promise.all([
+        id ? milestone.eq("id", id) : milestone,
+        id ? health.eq("id", id) : health,
+      ]);
+      checked(milestoneResult);
+      checked(healthResult);
+      return (milestoneResult.count || 0) + (healthResult.count || 0);
     },
     async refresh(userId, accountId) {
       const connection = await checker.connection(accountId, userId);

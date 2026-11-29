@@ -2,11 +2,11 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ request: vi.fn(), warning: vi.fn(), sound: vi.fn() }));
+const mocks = vi.hoisted(() => ({ request: vi.fn(), warning: vi.fn(), success: vi.fn(), sound: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
-vi.mock("./monitor", () => ({ monitorRequest: mocks.request, healthLabels: { unavailable: "Perfil inacessível pela API" } }));
+vi.mock("./monitor", () => ({ monitorRequest: mocks.request, healthLabels: { unavailable: "Perfil inacessível pela API", followers: "200 seguidores atingidos" } }));
 vi.mock("./sound", () => ({ playConfirmation: mocks.sound }));
-vi.mock("sonner", () => ({ toast: { warning: mocks.warning } }));
+vi.mock("sonner", () => ({ toast: { warning: mocks.warning, success: mocks.success } }));
 import { InstagramAlerts } from "./InstagramAlerts";
 const clients: QueryClient[] = [];
 function show() {
@@ -42,6 +42,22 @@ it("deduplicates more than 200 simultaneous problems across remounts", async () 
  expect(mocks.warning).toHaveBeenCalledOnce();
 });
 
+it("celebrates a 200-follower milestone with a success notification", async () => {
+ mocks.request.mockResolvedValue({
+  health: [],
+  alerts: [{ id: "milestone", account_id: "1", username: "loja", state: "followers", read_at: null, resolved_at: null }],
+ });
+ show();
+ await screen.findByRole("link", { name: /1 não lidos/ });
+ expect(mocks.success).toHaveBeenCalledOnce();
+ expect(mocks.warning).not.toHaveBeenCalled();
+ expect(mocks.success).toHaveBeenCalledWith(
+  "@loja: 200 seguidores atingidos",
+  expect.objectContaining({
+   description: expect.stringContaining("alcançou 200 seguidores"),
+  }),
+ );
+});
 it("includes exact @username in real-time notifications for single and multiple accounts", async () => {
  mocks.request.mockResolvedValue({
   health: [],

@@ -15,10 +15,18 @@ function setup(
     health?: Record<string, unknown>;
     loseClaim?: boolean;
     missingConnection?: boolean;
+    followers?: number;
   } = {},
 ) {
   const requests: { url: URL; init: RequestInit }[] = [];
-  const graph = vi.fn(async () => new Response(JSON.stringify({ id: "123" })));
+  const graph = vi.fn(async () =>
+    new Response(JSON.stringify({
+      id: "123",
+      ...(options.followers !== undefined
+        ? { followers_count: options.followers }
+        : {}),
+    }))
+  );
   const transport = vi.fn(
     async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const url = new URL(String(input));
@@ -55,6 +63,9 @@ function setup(
           return json(options.health ? [options.health] : []);
         }
         return json([{ account_id: account, state: "healthy" }]);
+      }
+      if (url.pathname.endsWith("/ig_account_metrics_daily")) {
+        return json(null);
       }
       if (url.pathname.endsWith("/ig_account_alerts")) {
         if (init.method === "PATCH") {
@@ -113,11 +124,39 @@ describe("Monitor repository ownership, pagination and manual check leases", () 
   });
   it("marks only the owners unread, active alerts and returns the exact affected count", async () => {
     const { repo, requests } = setup();
-    expect(await repo.read(owner)).toBe(2);
-    const { url } = requests[0];
-    expect(url.searchParams.get("user_id")).toBe(`eq.${owner}`);
-    expect(url.searchParams.get("read_at")).toBe("is.null");
-    expect(url.searchParams.get("resolved_at")).toBe("is.null");
+    expect(await repo.read(owner)).toBe(4);
+    expect(requests).toHaveLength(2);
+    const [milestone, health] = requests;
+    expect(milestone.url.searchParams.get("state")).toBe("eq.followers");
+    expect(JSON.parse(String(milestone.init.body))).toEqual({
+      read_at: expect.any(String),
+      resolved_at: expect.any(String),
+    });
+    expect(health.url.searchParams.get("state")).toBe("neq.followers");
+    expect(JSON.parse(String(health.init.body))).toEqual({
+      read_at: expect.any(String),
+    });
+    for (const { url } of requests) {
+      expect(url.searchParams.get("user_id")).toBe(`eq.${owner}`);
+      expect(url.searchParams.get("read_at")).toBe("is.null");
+      expect(url.searchParams.get("resolved_at")).toBe("is.null");
+    }
+  });
+  it("records a follower snapshot on every healthy check", async () => {
+    const { repo, requests } = setup({ health: completed(), followers: 250 });
+    expect(await repo.refresh(owner, account)).toBe("checked");
+    const metric = requests.find((r) =>
+      r.url.pathname.endsWith("/ig_account_metrics_daily")
+    );
+    expect(metric?.init.method).toBe("POST");
+    expect(JSON.parse(String(metric?.init.body))).toEqual(
+      expect.objectContaining({
+        account_id: account,
+        user_id: owner,
+        followers_count: 250,
+      }),
+    );
+    expect(metric?.url.searchParams.get("on_conflict")).toBe("account_id,day");
   });
   it("checks ownership before accessing a token or creating a health row", async () => {
     const { repo, requests, graph } = setup({ missingConnection: true });

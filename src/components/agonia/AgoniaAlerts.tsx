@@ -23,7 +23,7 @@ import {
   confirmedHealthy,
   healthDetails,
   healthLabels,
-  type HealthState,
+  type AlertState,
   monitorRequest,
   needsNewCheck,
 } from "@/features/instagram-publisher/monitor";
@@ -38,9 +38,9 @@ function date(value?: string | null) {
     : "Ainda não verificada";
 }
 function StateBadge(
-  { state, resolved = false }: { state: HealthState; resolved?: boolean },
+  { state, resolved = false }: { state: AlertState; resolved?: boolean },
 ) {
-  const tone = resolved || state === "healthy"
+  const tone = resolved || state === "healthy" || state === "followers"
     ? "green"
     : state === "reconnect" || state === "permissions"
     ? "red"
@@ -314,7 +314,7 @@ export function AgoniaAlerts(
           {
             label: "Alertas não lidos",
             value: monitor.isPending || monitor.isError ? "—" : unread.length,
-            hint: "Ler não resolve o problema",
+            hint: "Avisos de meta encerram ao ler",
           },
         ].map((stat) => (
           <div className="stat-card" key={stat.label}>
@@ -342,7 +342,8 @@ export function AgoniaAlerts(
         )}
         <p>
           A conexão ativa não garante todas as permissões de publicação. Marcar
-          como lido mantém o alerta pendente até o diagnóstico mudar.
+          um alerta de saúde como lido mantém o aviso pendente até o diagnóstico
+          mudar. Já o aviso de 200 seguidores é encerrado ao marcar como lido.
         </p>
       </div>
 
@@ -632,7 +633,9 @@ export function AgoniaAlerts(
                       </h2>
                       <p className="mt-2 text-sm text-muted-foreground">
                         {closed
-                          ? "Este diagnóstico foi encerrado. Consulte Saúde das contas para ver a situação atual do perfil."
+                          ? alert.state === "followers"
+                            ? "Aviso de 200 seguidores encerrado após a leitura."
+                            : "Este diagnóstico foi encerrado. Consulte Saúde das contas para ver a situação atual do perfil."
                           : healthDetails[alert.state]}
                       </p>
                     </div>

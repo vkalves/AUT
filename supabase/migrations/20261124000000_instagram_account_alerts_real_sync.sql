@@ -13,7 +13,8 @@ begin
     update public.ig_account_alerts
        set resolved_at = now()
      where account_id = new.account_id
-       and resolved_at is null;
+       and resolved_at is null
+       and state in ('reconnect', 'permissions', 'unavailable', 'temporary');
 
     if new.state = 'healthy' then
       update public.ig_publisher_connections
@@ -27,6 +28,7 @@ begin
        set resolved_at = now()
      where account_id = new.account_id
        and resolved_at is null
+       and state in ('reconnect', 'permissions', 'unavailable', 'temporary')
        and state is distinct from new.state;
 
     insert into public.ig_account_alerts (account_id, user_id, state)
@@ -36,6 +38,7 @@ begin
          from public.ig_account_alerts a
         where a.account_id = new.account_id
           and a.resolved_at is null
+          and a.state in ('reconnect', 'permissions', 'unavailable', 'temporary')
      );
 
     if new.state in ('reconnect', 'permissions') then
@@ -192,6 +195,7 @@ update public.ig_account_alerts a
   from public.ig_account_health h
  where a.account_id = h.account_id
    and a.resolved_at is null
+   and a.state in ('reconnect', 'permissions', 'unavailable', 'temporary')
    and h.state in ('healthy', 'unknown');
 
 insert into public.ig_account_alerts (account_id, user_id, state)
@@ -203,6 +207,7 @@ select h.account_id, h.user_id, h.state
        from public.ig_account_alerts a
       where a.account_id = h.account_id
         and a.resolved_at is null
+        and a.state in ('reconnect', 'permissions', 'unavailable', 'temporary')
    );
 
 commit;

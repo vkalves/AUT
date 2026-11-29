@@ -173,6 +173,26 @@ describe("Central de alertas de contas", () => {
     expect(screen.getByRole("button", { name: "Pendentes (1)" }))
       .toHaveAttribute("aria-pressed", "true");
   });
+  it("avisa quando a conta atinge 200 seguidores e encerra o aviso ao marcar como lido", async () => {
+    mocks.monitor.data!.alerts = [{
+      ...alert,
+      id: "milestone",
+      state: "followers" as const,
+    }];
+    show();
+    expect(
+      screen.getByRole("heading", { name: "200 seguidores atingidos" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/alcançou 200 seguidores/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remover conta" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Marcar como lido" }));
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith("read", "milestone")
+    );
+    await waitFor(() => expect(mocks.success).toHaveBeenCalled());
+  });
   it("não anuncia sucesso se marcar todos falhar", async () => {
     mocks.monitor.data!.alerts = [alert];
     mocks.request.mockRejectedValue(new Error("failed"));

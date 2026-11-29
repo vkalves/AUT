@@ -24,6 +24,11 @@ export type CheckRepository = {
     userId: string,
     profile: { username: string },
   ) => Promise<void>;
+  recordFollowers?: (
+    accountId: string,
+    userId: string,
+    followers: number,
+  ) => Promise<void>;
 };
 
 export async function checkAccount(
@@ -38,6 +43,7 @@ export async function checkAccount(
   let result: HealthState = "reconnect";
   let errorCode: string | null = "credential_missing";
   let liveUsername: string | null = null;
+  let followers: number | null = null;
   if (token) {
     try {
       const host = connection.provider === "instagram"
@@ -46,7 +52,7 @@ export async function checkAccount(
       const url = new URL(
         `https://${host}/v24.0/${encodeURIComponent(connection.graph_id)}`,
       );
-      url.searchParams.set("fields", "id,username");
+      url.searchParams.set("fields", "id,username,followers_count");
       const response = await graph(url, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(8000),
@@ -63,6 +69,13 @@ export async function checkAccount(
           /^[a-zA-Z0-9._]{1,30}$/.test(data.username)
         ) {
           liveUsername = data.username;
+        }
+        if (
+          typeof data.followers_count === "number" &&
+          Number.isFinite(data.followers_count) &&
+          data.followers_count >= 0
+        ) {
+          followers = Math.trunc(data.followers_count);
         }
         // Basic profile read does not prove content publishing permission was restored.
         if (row.state === "permissions") {
@@ -128,5 +141,12 @@ export async function checkAccount(
     await repo.syncAccount(row.account_id, row.user_id, {
       username: liveUsername,
     }).catch(() => {});
+  }
+  // Persist the follower snapshot on every healthy check. The database trigger
+  // turns the first snapshot at or above 200 followers into a milestone alert.
+  if (result === "healthy" && followers !== null && repo.recordFollowers) {
+    await repo.recordFollowers(row.account_id, row.user_id, followers).catch(
+      () => {},
+    );
   }
 }

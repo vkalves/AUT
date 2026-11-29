@@ -6,6 +6,8 @@ export type HealthState =
   | "permissions"
   | "unavailable"
   | "temporary";
+// Milestones share the alert inbox but are not health diagnoses.
+export type AlertState = HealthState | "followers";
 export type AccountHealth = {
   account_id: string;
   username?: string;
@@ -20,7 +22,7 @@ export type AccountAlert = {
   id: string;
   account_id: string;
   username?: string;
-  state: HealthState;
+  state: AlertState;
   created_at: string;
   read_at: string | null;
   resolved_at: string | null;
@@ -32,15 +34,16 @@ export type MonitorData = {
 };
 export type RefreshResult = { status: "checked" | "recent" | "busy" };
 export type RefreshAllResult = { checked: number; skipped: number };
-export const healthLabels: Record<HealthState, string> = {
+export const healthLabels: Record<AlertState, string> = {
   unknown: "Aguardando verificação",
   healthy: "Conexão ativa",
   reconnect: "Reconexão necessária",
   permissions: "Permissão removida",
   unavailable: "Perfil inacessível pela API",
   temporary: "Falha temporária da API",
+  followers: "200 seguidores atingidos",
 };
-export const healthDetails: Record<HealthState, string> = {
+export const healthDetails: Record<AlertState, string> = {
   unknown: "A primeira verificação será feita automaticamente.",
   healthy:
     "O perfil respondeu à última verificação. Isso não garante permissão para todas as formas de publicação.",
@@ -51,6 +54,8 @@ export const healthDetails: Record<HealthState, string> = {
     "O perfil não pôde ser consultado em verificações consecutivas. Confira no Instagram se houve restrição, desativação ou mudança de acesso.",
   temporary:
     "Houve falhas repetidas de rede ou limite da Meta. Vamos verificar novamente; isso não significa conta derrubada.",
+  followers:
+    "Esta conta alcançou 200 seguidores. O aviso permanece até você marcá-lo como lido.",
 };
 export function needsNewCheck(health?: AccountHealth, now = Date.now()) {
   const checked = health?.checked_at ? Date.parse(health.checked_at) : NaN;

@@ -30,6 +30,7 @@ function setup() {
     })),
     token: vi.fn(async () => "private-token"),
     save: vi.fn(async () => {}),
+    recordFollowers: vi.fn(async () => {}),
   };
   const graph = vi.fn(async () =>
     new Response(JSON.stringify({ id: "123" }), { status: 200 })
@@ -128,6 +129,27 @@ describe("Meta health checks", () => {
         failures: 0,
       }),
     );
+  });
+  it("records the follower snapshot on healthy checks so the 200-follower alert can fire", async () => {
+    const { repo, graph } = setup();
+    graph.mockResolvedValue(
+      new Response(
+        JSON.stringify({ id: "123", followers_count: 250.9 }),
+        { status: 200 },
+      ),
+    );
+    await checkAccount(repo, row, graph as typeof fetch);
+    expect(repo.recordFollowers).toHaveBeenCalledWith("a", "owner", 250);
+    const [url] = graph.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.searchParams.get("fields")).toContain("followers_count");
+  });
+  it("does not record a follower snapshot when the profile check fails", async () => {
+    const { repo, graph } = setup();
+    graph.mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 100 } }), { status: 400 }),
+    );
+    await checkAccount(repo, row, graph as typeof fetch);
+    expect(repo.recordFollowers).not.toHaveBeenCalled();
   });
   it("synchronizes the real Instagram @username from Meta and accepts user_id identity on Instagram Login", async () => {
     const { repo, graph } = setup();

@@ -56,19 +56,24 @@ export function InstagramAlerts() {
       const namedItems = fresh
         .filter(a => a.username)
         .map(a => `@${a.username?.replace(/^@/, '')} (${healthLabels[a.state]})`);
+      const milestoneOnly = fresh.every(a => a.state === 'followers');
       const title =
         fresh.length === 1
           ? fresh[0].username
             ? `@${fresh[0].username.replace(/^@/, '')}: ${healthLabels[fresh[0].state]}`
             : `Instagram: ${healthLabels[fresh[0].state]}`
           : `${fresh.length} novas notificações do Instagram`;
-      const description =
-        fresh.length === 1
+      const description = milestoneOnly
+        ? fresh.length === 1
+          ? 'A conta alcançou 200 seguidores. O aviso permanece até você marcá-lo como lido.'
+          : `${namedItems.slice(0, 6).join(', ')}${namedItems.length > 6 ? ` e mais ${namedItems.length - 6} conta(s)` : ''} alcançaram 200 seguidores.`
+        : fresh.length === 1
           ? 'Abra o sino ou Alertas de contas para ver o diagnóstico da conta.'
           : namedItems.length > 0
             ? `${namedItems.slice(0, 6).join(', ')}${namedItems.length > 6 ? ` e mais ${namedItems.length - 6} conta(s)` : ''}.`
             : 'Abra o sino para ver as contas afetadas.';
-      toast.warning(title, {
+      const notify = milestoneOnly ? toast.success : toast.warning;
+      notify(title, {
         id: `instagram-health-alerts-${fresh[0].id}`,
         description,
         duration: 10_000,
