@@ -151,4 +151,12 @@ select l.account_id, c.user_id, 'followers'
    )
 on conflict (account_id, state) where resolved_at is null do nothing;
 
+-- Milestones are closed by reading them. Rows read before this rule existed
+-- would otherwise stay active forever, so resolve them on every deploy.
+update public.ig_account_alerts
+   set resolved_at = coalesce(read_at, now())
+ where state = 'followers'
+   and resolved_at is null
+   and read_at is not null;
+
 commit;

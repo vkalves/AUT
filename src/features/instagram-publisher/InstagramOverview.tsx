@@ -35,7 +35,9 @@ export function InstagramOverview() {
   const pendingCount = postList.filter((p) => ["scheduled", "processing"].includes(p.status) && p.format === "Reel").length;
   const todayCount = postList.filter((p) => publishedToday(p)).length;
   const alertAccounts = new Set(
-    (monitor.data?.alerts ?? []).filter((a) => !a.resolved_at).map((a) => a.account_id),
+    (monitor.data?.alerts ?? [])
+      .filter((a) => !a.resolved_at && a.state !== "followers")
+      .map((a) => a.account_id),
   ).size;
 
   const stats = [

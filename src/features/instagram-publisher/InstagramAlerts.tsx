@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { monitorRequest, healthLabels } from './monitor';
 import { playConfirmation } from './sound';
+import './milestone-toast.css';
 
 function previousNotifications(userId?: string) {
   try {
@@ -14,6 +15,35 @@ function previousNotifications(userId?: string) {
   } catch {
     return new Set<string>();
   }
+}
+
+function MilestoneToast(
+  { names, onDismiss }: { names: string[]; onDismiss: () => void },
+) {
+  return (
+    <div className="milestone-toast" role="status">
+      <span className="milestone-toast-icon" aria-hidden="true">🎉</span>
+      <div className="milestone-toast-body">
+        <p className="milestone-toast-kicker">Meta batida</p>
+        <strong className="milestone-toast-title">
+          {names.length === 1
+            ? `${names[0]} alcançou 200 seguidores!`
+            : `${names.length} contas alcançaram 200 seguidores!`}
+        </strong>
+        <p className="milestone-toast-text">
+          {names.length === 1
+            ? 'Parabéns! O aviso fica em Metas alcançadas até você marcar como lido.'
+            : `${names.slice(0, 5).join(', ')}${
+              names.length > 5 ? ` e mais ${names.length - 5}` : ''
+            } chegaram a 200 seguidores.`}
+        </p>
+        <div className="milestone-toast-actions">
+          <Link to="/avanca/alertas" onClick={onDismiss}>Ver metas</Link>
+          <button type="button" onClick={onDismiss}>Fechar</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function useInstagramMonitor() {
@@ -52,36 +82,53 @@ export function InstagramAlerts() {
       } catch {
         /* The current session still deduplicates notifications. */
       }
+      // Milestones are celebrated in their own toast; health problems keep the
+      // amber warning. Mixing both would make good news look like an outage.
+      const milestones = fresh.filter(a => a.state === 'followers');
+      const health = fresh.filter(a => a.state !== 'followers');
+      if (milestones.length) {
+        playConfirmation('milestone');
+        const names = milestones.map(a =>
+          a.username ? `@${a.username.replace(/^@/, '')}` : 'Uma conta'
+        );
+        toast.custom((id) => (
+          <MilestoneToast
+            names={names}
+            onDismiss={() => toast.dismiss(id)}
+          />
+        ), {
+          id: `instagram-milestone-${milestones[0].id}`,
+          duration: 15_000,
+        });
+      }
+      if (!health.length) return;
       playConfirmation('alert');
-      const namedItems = fresh
+      const namedItems = health
         .filter(a => a.username)
         .map(a => `@${a.username?.replace(/^@/, '')} (${healthLabels[a.state]})`);
-      const milestoneOnly = fresh.every(a => a.state === 'followers');
       const title =
-        fresh.length === 1
-          ? fresh[0].username
-            ? `@${fresh[0].username.replace(/^@/, '')}: ${healthLabels[fresh[0].state]}`
-            : `Instagram: ${healthLabels[fresh[0].state]}`
-          : `${fresh.length} novas notificações do Instagram`;
-      const description = milestoneOnly
-        ? fresh.length === 1
-          ? 'A conta alcançou 200 seguidores. O aviso permanece até você marcá-lo como lido.'
-          : `${namedItems.slice(0, 6).join(', ')}${namedItems.length > 6 ? ` e mais ${namedItems.length - 6} conta(s)` : ''} alcançaram 200 seguidores.`
-        : fresh.length === 1
-          ? 'Abra o sino ou Alertas de contas para ver o diagnóstico da conta.'
-          : namedItems.length > 0
-            ? `${namedItems.slice(0, 6).join(', ')}${namedItems.length > 6 ? ` e mais ${namedItems.length - 6} conta(s)` : ''}.`
-            : 'Abra o sino para ver as contas afetadas.';
-      const notify = milestoneOnly ? toast.success : toast.warning;
-      notify(title, {
-        id: `instagram-health-alerts-${fresh[0].id}`,
+        health.length === 1
+          ? health[0].username
+            ? `@${health[0].username.replace(/^@/, '')}: ${healthLabels[health[0].state]}`
+            : `Instagram: ${healthLabels[health[0].state]}`
+          : `${health.length} novas notificações do Instagram`;
+      const description = health.length === 1
+        ? 'Abra o sino ou Alertas de contas para ver o diagnóstico da conta.'
+        : namedItems.length > 0
+          ? `${namedItems.slice(0, 6).join(', ')}${namedItems.length > 6 ? ` e mais ${namedItems.length - 6} conta(s)` : ''}.`
+          : 'Abra o sino para ver as contas afetadas.';
+      toast.warning(title, {
+        id: `instagram-health-alerts-${health[0].id}`,
         description,
         duration: 10_000,
       });
     }
   }, [monitor.data, user?.id]);
 
-  const count = monitor.data?.alerts.filter(a => !a.read_at && !a.resolved_at).length ?? 0;
+  const unread = monitor.data?.alerts.filter(a => !a.read_at && !a.resolved_at) ?? [];
+  const count = unread.length;
+  const healthUnread = unread.filter(a => a.state !== 'followers').length;
+  const milestoneUnread = count - healthUnread;
 
   return (
     <Link
@@ -90,13 +137,27 @@ export function InstagramAlerts() {
       aria-label={
         monitor.isError
           ? 'Notificações do Instagram: monitoramento indisponível'
-          : `Notificações do Instagram: ${count} não lidos`
+          : count === 0
+          ? 'Notificações do Instagram: nenhum alerta não lido'
+          : healthUnread > 0
+          ? `Notificações do Instagram: ${healthUnread} alerta(s) de saúde${
+            milestoneUnread > 0 ? ` e ${milestoneUnread} meta(s)` : ''
+          } não lidos`
+          : `Notificações do Instagram: ${milestoneUnread} meta(s) de seguidores não lida(s)`
       }
-      title="Notificações do Instagram"
+      title={
+        milestoneUnread > 0 && healthUnread === 0
+          ? 'Metas de seguidores alcançadas'
+          : 'Notificações do Instagram'
+      }
     >
       <Bell className="h-4 w-4" />
       {(count > 0 || monitor.isError) && (
-        <span className="-right-0.5 -top-0.5 absolute flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white">
+        <span
+          className={`-right-0.5 -top-0.5 absolute flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white ${
+            monitor.isError || healthUnread > 0 ? 'bg-destructive' : 'bg-emerald-500'
+          }`}
+        >
           {monitor.isError ? '!' : count}
         </span>
       )}

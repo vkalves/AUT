@@ -11,7 +11,9 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
+  Trophy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -101,10 +103,15 @@ export function AgoniaAlerts(
     () => new Map(accounts.map((a) => [a.id, a.username.replace(/^@/, "")])),
     [accounts],
   );
-  const pending = alerts.filter((a) => !a.resolved_at);
+  // Milestones are good news, not incidents: they get their own section so a
+  // "200 seguidores" card is never mistaken for an API/health problem.
+  const healthAlerts = alerts.filter((a) => a.state !== "followers");
+  const milestones = alerts.filter((a) => a.state === "followers");
+  const pending = healthAlerts.filter((a) => !a.resolved_at);
   const unread = pending.filter((a) => !a.read_at);
-  const resolved = alerts.filter((a) => a.resolved_at);
-  const degraded = accounts.filter((a) =>
+  const resolved = healthAlerts.filter((a) => a.resolved_at);
+  const openMilestones = milestones.filter((a) => !a.resolved_at && !a.read_at);
+  const doneMilestones = milestones.filter((a) => a.resolved_at || a.read_at);  const degraded = accounts.filter((a) =>
     !["healthy", "unknown"].includes(
       accountHealthState(
         healthMap.get(a.id),
@@ -130,7 +137,11 @@ export function AgoniaAlerts(
     return handle.toLocaleLowerCase("pt-BR").includes(query);
   };
   const displayed =
-    (tab === "pending" ? pending : tab === "resolved" ? resolved : alerts)
+    (tab === "pending"
+      ? pending
+      : tab === "resolved"
+      ? resolved
+      : healthAlerts)
       .filter((a) => matches(a.account_id, a.username));
   const filteredAccounts = accounts.filter((a) => matches(a.id, a.username));
 
@@ -155,22 +166,49 @@ export function AgoniaAlerts(
       setBusy(null);
     }
   }
-  async function markRead(id?: string) {
+  async function markRead(id?: string, milestone = false) {
     setBusy(id ?? "read_all");
     try {
       const result = id
         ? await monitorRequest("read", id)
         : await monitorRequest("read_all");
       await monitor.refetch({ throwOnError: true });
-      toast.success(
-        result.updated
-          ? `${result.updated} alerta(s) marcado(s) como lido(s).`
-          : "Os alertas já foram lidos ou encerrados.",
-      );
+      if (milestone) {
+        toast.success(
+          "Meta registrada! O aviso de 200 seguidores foi encerrado.",
+        );
+      } else {
+        toast.success(
+          result.updated
+            ? `${result.updated} alerta(s) marcado(s) como lido(s).`
+            : "Os alertas já foram lidos ou encerrados.",
+        );
+      }
     } catch {
       toast.error(
         "Não foi possível confirmar a leitura dos alertas. Atualize e tente novamente.",
       );
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function markMilestones() {
+    if (!openMilestones.length) return;
+    setBusy("milestones");
+    try {
+      for (let i = 0; i < openMilestones.length; i += 6) {
+        await Promise.all(
+          openMilestones
+            .slice(i, i + 6)
+            .map((milestone) => monitorRequest("read", milestone.id)),
+        );
+      }
+      await monitor.refetch({ throwOnError: true });
+      toast.success(
+        "Metas registradas! Os avisos de 200 seguidores foram encerrados.",
+      );
+    } catch {
+      toast.error("Não foi possível encerrar as metas. Tente novamente.");
     } finally {
       setBusy(null);
     }
@@ -235,9 +273,61 @@ export function AgoniaAlerts(
   const tabs: { id: Tab; title: string; count: number }[] = [
     { id: "pending", title: "Pendentes", count: pending.length },
     { id: "matrix", title: "Saúde das contas", count: accounts.length },
-    { id: "all", title: "Todos", count: alerts.length },
+    { id: "all", title: "Todos", count: healthAlerts.length },
     { id: "resolved", title: "Encerrados", count: resolved.length },
   ];
+
+  function milestoneCard(alert: (typeof milestones)[number], closed = false) {
+    const username = accountMap.get(alert.account_id) ||
+      alert.username?.replace(/^@/, "");
+    return (
+      <article
+        key={alert.id}
+        className={`milestone-card${closed ? " is-closed" : ""}`}
+      >
+        <div className="milestone-card-main">
+          <span className="milestone-emoji" aria-hidden="true">
+            {closed ? "✅" : "🎉"}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="milestone-card-account">
+              <Instagram className="h-4 w-4" />
+              <strong>
+                {username ? `@${username}` : "Conta não disponível na lista"}
+              </strong>
+            </p>
+            <h3 className="milestone-card-title">200 seguidores atingidos</h3>
+            <p className="milestone-card-text">
+              {username
+                ? `@${username} alcançou 200 seguidores.`
+                : "A conta alcançou 200 seguidores."}{" "}
+              {closed
+                ? "Meta registrada e aviso encerrado."
+                : "Marque como lido para encerrar este aviso."}
+            </p>
+          </div>
+          {!closed && <span className="milestone-chip">Nova meta</span>}
+        </div>
+        <div className="milestone-card-footer">
+          <span>Gerado em {date(alert.created_at)}</span>
+          {alert.read_at && <span>Lido em {date(alert.read_at)}</span>}
+          <div className="milestone-card-actions">
+            {!closed && !alert.read_at && (
+              <Button
+                size="sm"
+                className="milestone-action"
+                disabled={!!busy || unavailable}
+                onClick={() => void markRead(alert.id, true)}
+              >
+                <CheckCheck className="h-4 w-4" /> Marcar como lido
+              </Button>
+            )}
+            {profile(alert.account_id, alert.username)}
+          </div>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <div className="agonia-alerts-view space-y-6">
@@ -312,9 +402,9 @@ export function AgoniaAlerts(
             hint: "Consulte o diagnóstico abaixo",
           },
           {
-            label: "Alertas não lidos",
+            label: "Alertas de saúde",
             value: monitor.isPending || monitor.isError ? "—" : unread.length,
-            hint: "Avisos de meta encerram ao ler",
+            hint: "Avisos de conta e API",
           },
         ].map((stat) => (
           <div className="stat-card" key={stat.label}>
@@ -341,9 +431,10 @@ export function AgoniaAlerts(
           </p>
         )}
         <p>
-          A conexão ativa não garante todas as permissões de publicação. Marcar
-          um alerta de saúde como lido mantém o aviso pendente até o diagnóstico
-          mudar. Já o aviso de 200 seguidores é encerrado ao marcar como lido.
+          A conexão ativa não garante todas as permissões de publicação. Alertas
+          de saúde continuam pendentes mesmo depois de lidos, até o diagnóstico
+          mudar. As metas de seguidores ficam em um espaço próprio e são
+          encerradas quando você marca como lidas.
         </p>
       </div>
 
@@ -359,6 +450,58 @@ export function AgoniaAlerts(
             </p>
           </div>
         </div>
+      )}
+
+      {!uncertain && milestones.length > 0 && (
+        <section
+          className="milestone-panel"
+          aria-label="Metas de seguidores alcançadas"
+        >
+          <div className="milestone-panel-header">
+            <span className="milestone-medal" aria-hidden="true">
+              <Trophy className="h-6 w-6" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="milestone-panel-title">
+                <Sparkles className="h-4 w-4" aria-hidden="true" /> Metas
+                alcançadas
+              </h2>
+              <p className="milestone-panel-subtitle">
+                Boas notícias separadas dos alertas de saúde. Cada meta
+                desaparece quando você marca como lida.
+              </p>
+            </div>
+            <span className="milestone-count">
+              {openMilestones.length > 0
+                ? `${openMilestones.length} nova(s)`
+                : "Tudo lido"}
+            </span>
+            {openMilestones.length > 0 && (
+              <Button
+                size="sm"
+                className="milestone-action"
+                disabled={!!busy || unavailable}
+                onClick={() => void markMilestones()}
+              >
+                <CheckCheck className="h-4 w-4" />
+                {busy === "milestones" ? "Encerrando…" : "Marcar metas como lidas"}
+              </Button>
+            )}
+          </div>
+          {openMilestones.length > 0 && (
+            <div className="milestone-list">
+              {openMilestones.map((alert) => milestoneCard(alert))}
+            </div>
+          )}
+          {doneMilestones.length > 0 && (
+            <details className="milestone-history">
+              <summary>Metas já lidas ({doneMilestones.length})</summary>
+              <div className="milestone-list">
+                {doneMilestones.map((alert) => milestoneCard(alert, true))}
+              </div>
+            </details>
+          )}
+        </section>
       )}
 
       <div className="space-y-3">

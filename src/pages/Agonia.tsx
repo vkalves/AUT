@@ -279,7 +279,10 @@ export default function Agonia() {
   const waitingMessage = (post: Post) => publicationWait(post, flowById.get(post.flow_id ?? ""), connectionById.get(post.account_id));
 
   const activeAlerts = useMemo(
-    () => monitor.data?.alerts.filter((a) => !a.resolved_at) ?? [],
+    () =>
+      monitor.data?.alerts.filter((a) =>
+        !a.resolved_at && a.state !== "followers"
+      ) ?? [],
     [monitor.data?.alerts],
   );
   const unreadAlerts = useMemo(

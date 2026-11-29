@@ -193,6 +193,25 @@ describe("Central de alertas de contas", () => {
     );
     await waitFor(() => expect(mocks.success).toHaveBeenCalled());
   });
+  it("separa metas de seguidores dos alertas de saúde", () => {
+    mocks.monitor.data!.alerts = [
+      alert,
+      { ...alert, id: "milestone", state: "followers" as const },
+    ];
+    show();
+    expect(
+      screen.getByRole("button", { name: "Pendentes (1)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Todos (1)" }))
+      .toBeInTheDocument();
+    const panel = screen.getByRole("region", {
+      name: "Metas de seguidores alcançadas",
+    });
+    expect(within(panel).getByText(/alcançou 200 seguidores/))
+      .toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Perfil inacessível pela API" }))
+      .toBeInTheDocument();
+  });
   it("não anuncia sucesso se marcar todos falhar", async () => {
     mocks.monitor.data!.alerts = [alert];
     mocks.request.mockRejectedValue(new Error("failed"));

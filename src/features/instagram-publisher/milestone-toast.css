@@ -1,0 +1,92 @@
+/* Celebratory toast for follower milestones. Deliberately different from the
+   red/amber health warning so a "200 seguidores" notice is never mistaken for
+   an API outage. */
+.milestone-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  padding: 16px 18px;
+  border-radius: 18px;
+  color: #ecfdf5;
+  background:
+    radial-gradient(130% 160% at 0% 0%, #34d399 0%, #10b981 38%, #047857 100%);
+  box-shadow:
+    0 22px 45px -18px rgba(4, 120, 87, 0.85),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  animation: milestone-toast-in 0.45s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+@keyframes milestone-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.milestone-toast-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  font-size: 1.4rem;
+  line-height: 1;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.1);
+}
+.milestone-toast-body {
+  min-width: 0;
+  flex: 1;
+}
+.milestone-toast-kicker {
+  margin: 0;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #d1fae5;
+}
+.milestone-toast-title {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.milestone-toast-text {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #d1fae5;
+  overflow-wrap: anywhere;
+}
+.milestone-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 0.78rem;
+}
+.milestone-toast-actions a {
+  font-weight: 700;
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.milestone-toast-actions button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #d1fae5;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.milestone-toast-actions button:hover,
+.milestone-toast-actions a:hover {
+  opacity: 0.85;
+}
