@@ -213,7 +213,8 @@ export default function Flows({
   const prefs = query.data?.prefs;
   const flows = query.data?.flows ?? [];
   const report = query.data?.report;
-  // Contas de campanhas em execução não podem ser selecionadas em novos fluxos.
+  // Contas já usadas em outro fluxo continuam selecionáveis; o marcador serve
+  // apenas para o usuário saber que o perfil está compartilhado entre fluxos.
   const occupiedAccountIds = new Set(
     flows
       .filter(flow => (flow.state ?? "active") === "active")
@@ -243,7 +244,7 @@ export default function Flows({
 
   const isTrialFlow = kind === "posts" && trialReels;
 
-  const eligibleAccounts = accounts.filter(account => !occupiedAccountIds.has(account.id));
+  const eligibleAccounts = accounts;
   const eligibleFolderGroups = useMemo(
     () => groupAccountsByFolder(eligibleAccounts, accountMeta, accountFolders),
     [eligibleAccounts, accountMeta, accountFolders],
@@ -272,7 +273,6 @@ export default function Flows({
       (!isTrialFlow || /\.mp4$/i.test(m.url)),
   );
   const available = accountIds.filter((id) =>
-    !occupiedAccountIds.has(id) &&
     connections.some(
       (c) => c.account_id === id && !c.paused && !c.reconnect_required,
     ),
@@ -1902,7 +1902,11 @@ export default function Flows({
                                   />
                                   <span>
                                     @{a.username.replace(/^@/, "")}
-                                    {disabled ? " · pausada" : ""}
+                                    {disabled
+                                      ? " · pausada"
+                                      : occupiedAccountIds.has(a.id)
+                                      ? " · em outro fluxo"
+                                      : ""}
                                   </span>
                                 </label>
                               );
@@ -1914,9 +1918,7 @@ export default function Flows({
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    {accounts.length > 0
-                      ? "Todas as contas conectadas já estão em fluxos ativos. Pause ou encerre um fluxo para liberar as contas."
-                      : "Conecte um perfil na aba Contas para habilitar envios."}
+                    Conecte um perfil na aba Contas para habilitar envios.
                   </p>
                 )}
 

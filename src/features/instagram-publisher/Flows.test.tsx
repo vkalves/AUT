@@ -79,7 +79,7 @@ describe("Fluxos interface", () => {
     await waitFor(()=>expect(mocks.sync).toHaveBeenCalledWith("f1",["b"]));
     expect(mocks.create).not.toHaveBeenCalled();
   });
-  it("oculta contas vinculadas a fluxos ativos ao criar novo fluxo e selecionar todas ativas", async () => {
+  it("mantém contas de fluxos ativos selecionáveis em novos fluxos", async () => {
     mocks.load.mockResolvedValue({
       media: [media],
       prefs: { user_id: "u", folders: [], captions: [] },
@@ -88,9 +88,12 @@ describe("Fluxos interface", () => {
     });
     show([{ id: "a", username: "ocupada" }, { id: "b", username: "livre" }]);
     await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
-    expect(await screen.findByRole("checkbox", { name: "@livre" })).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: "@ocupada" })).not.toBeInTheDocument();
+    const occupied = await screen.findByRole("checkbox", { name: /@ocupada/ });
+    expect(occupied).toBeInTheDocument();
+    expect(screen.getByText(/em outro fluxo/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "@livre" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Todas ativas" }));
+    expect(occupied).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "@livre" })).toBeChecked();
   });
 
