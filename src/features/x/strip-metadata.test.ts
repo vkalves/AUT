@@ -52,6 +52,32 @@ describe("second-pass metadata removal", () => {
     expect(new TextDecoder().decode(result)).not.toContain("PRIVATE");
     expect(result.length).toBe(input.length);
   });
+  it("keeps standalone TEM and restart markers", () => {
+    const input = concat(
+      jpeg.slice(0, 2),
+      new Uint8Array([255, 1]),
+      segment(218, new Uint8Array()),
+      new Uint8Array([10, 255, 217]),
+    );
+    expect(stripImageMetadata(input, "image/jpeg")).toEqual(input);
+  });
+  it("clears additional metadata boxes and HEVC sample descriptions", () => {
+    const visual = new Uint8Array(78);
+    visual.set(text("PRIVATE ENCODER"), 42);
+    const input = concat(
+      box("ftyp"),
+      box("id32", text("PRIVATE ID3")),
+      box("Xtra", text("PRIVATE XTRA")),
+      box("hnti", text("PRIVATE HNTI")),
+      box("hinf", text("PRIVATE HINF")),
+      box("emsg", text("PRIVATE EMSG")),
+      box("moov", box("stsd", concat(new Uint8Array(8), box("hvc1", visual)))),
+      box("mdat", text("PIXELS")),
+    );
+    const result = stripVideoMetadata(input);
+    expect(new TextDecoder().decode(result)).not.toContain("PRIVATE");
+    expect(result.length).toBe(input.length);
+  });
   it("refuses invalid MP4 lengths or missing media boxes", () => {
     expect(()=>stripVideoMetadata(box("moov"))).toThrow();
     expect(()=>stripVideoMetadata(concat(u32(1000),text("moov")))).toThrow();

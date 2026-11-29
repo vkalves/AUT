@@ -6,6 +6,7 @@ import {
   videoCleanCommand,
   videoRemuxCommand,
 } from "./video-command";
+import { readBlobBytes } from "./read-blob";
 
 export type CleaningProgress = (
   stage: "loading" | "encoding" | "verifying",
@@ -132,7 +133,7 @@ export async function cleanVideoBytes(
         await ffmpeg.load(urls);
       }
       progress?.("encoding", 0);
-      const input = new Uint8Array(await file.arrayBuffer());
+      const input = await readBlobBytes(file);
       // IMPORTANT: Inspect MP4 headers BEFORE writeFile(), because @ffmpeg/ffmpeg
       // transfers and detaches input.buffer when posting it to the Web Worker.
       const remuxInfo = inspectFastRemuxMp4(input);
@@ -140,7 +141,9 @@ export async function cleanVideoBytes(
 
       // Extract a lightweight 1-frame JPEG thumbnail (~9 KB in ~150ms) so even
       // iPhone HEVC/H.265 videos on Windows Chrome display an instant preview!
-      if (onPoster) {
+      // H.264 8-bit 4:2:0 is decoded by the browser preview, so asking FFmpeg
+      // for a redundant poster would only delay the upload.
+      if (onPoster && !remuxInfo.browserPlayable) {
         try {
           let thumbExit = await ffmpeg.exec(
             [

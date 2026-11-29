@@ -52,7 +52,7 @@ export function cleanMp4Stream(source: ReadableStream<Uint8Array>, length: numbe
         if (!Number.isSafeInteger(size) || size < header.length || size > length - offset) throw invalid();
         // Reject unknown top-level boxes rather than accidentally delivering
         // an unrecognized metadata container from a legacy file.
-        if (!["ftyp", "moov", "mdat", "free", "skip", "uuid", "udta", "meta", "wide"].includes(type)) throw invalid();
+        if (!["ftyp", "moov", "mdat", "free", "skip", "uuid", "udta", "meta", "wide", "id32", "Xtra", "hnti", "hinf", "emsg"].includes(type)) throw invalid();
         seen.add(type);
         const bodySize = size - header.length;
         if (type === "moov") {
@@ -61,7 +61,7 @@ export function cleanMp4Stream(source: ReadableStream<Uint8Array>, length: numbe
           let at = header.length;
           for await (const part of take(bodySize)) { movie.set(part, at); at += part.length; }
           yield stripMp4MetadataBoxes(movie, { inPlace: true });
-        } else if (["free", "skip", "uuid", "udta", "meta"].includes(type)) {
+        } else if (["free", "skip", "uuid", "udta", "meta", "id32", "Xtra", "hnti", "hinf", "emsg"].includes(type)) {
           header.set([102, 114, 101, 101], 4);
           yield header;
           for await (const part of take(bodySize)) yield new Uint8Array(part.length);

@@ -48,6 +48,7 @@ export async function processInWorker(
   blob: Blob,
   outputType: string,
   image: boolean,
+  inputType = blob.type,
 ): Promise<Blob> {
   const worker = await acquireWorker();
   return new Promise((resolve, reject) => {
@@ -100,6 +101,6 @@ export async function processInWorker(
         undefined,
         false,
       );
-    worker.postMessage({ blob, outputType, image });
+    worker.postMessage({ blob, outputType, inputType, image });
   });
 }

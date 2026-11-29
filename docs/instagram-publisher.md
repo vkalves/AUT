@@ -99,20 +99,35 @@ reconstrução das fotos, quando suportada por OffscreenCanvas, também acontece
 Worker. Prévias fora da área visível não carregam os vídeos, e as prévias não são
 recriadas a cada atualização do progresso.
 
+Fotos JPEG e PNG seguras são limpas diretamente, sem decodificar nem recodificar
+os pixels. Isso vale para JPEG 8-bit comum com orientação 1 (ou ausente), sem
+perfil ICC/Adobe e com espaço de cor sRGB ou não calibrado, e para PNG sem EXIF,
+ICC, cICP, sBIT ou animação. O ganho é grande em arquivos grandes: a limpeza
+binária de um JPEG de 5,1 MB levou cerca de 10 ms, contra o custo de decodificar
+e recodificar a imagem inteira no canvas. Fotos rotacionadas por EXIF, com perfil
+de cor amplo, CMYK, JPEG aritmético/12-bit ou que precisem virar JPEG (PNG no Modo
+Fluxo) continuam sendo decodificadas e reconstruídas em sRGB. A decisão usa
+apenas os cabeçalhos do arquivo, sem decodificar a imagem; quando o formato de
+saída muda, o caminho com canvas é usado direto.
+
 Vídeos MP4 comuns com H.264 8-bit 4:2:0, dimensões pares e sem rotação são
 remuxados sem decodificar ou recodificar os quadros. O filtro remove SEI do
 H.264; a verificação final remove os metadados do contêiner. O áudio é limpo e
-normalizado para AAC. Isso evita o custo maior da codificação de vídeo para os
-arquivos compatíveis. HEVC, outros perfis, rotação, dimensões ímpares ou uma
-saída acima do limite continuam usando a recodificação de compatibilidade.
-Arquivos que falharem na limpeza nunca são enviados em sua forma original.
+normalizado para AAC estéreo 48 kHz; quando já é AAC mono/estéreo em 44,1/48 kHz,
+os pacotes são copiados sem recodificar. Isso evita o custo maior da codificação
+de vídeo para os arquivos compatíveis. HEVC, outros perfis, rotação, dimensões
+ímpares ou uma saída acima do limite continuam usando a recodificação de
+compatibilidade. Arquivos que falharem na limpeza nunca são enviados em sua
+forma original.
 
-A recodificação de compatibilidade mantém a resolução e a taxa de quadros, usa
-CRF 20 e pode produzir arquivos maiores. Se a codificação ultrarrápida exceder
-o limite de envio, o encoder tenta a compressão anterior. A medição anterior
-de 5,2 s para 1,9 s no primeiro arquivo e 1,5 s com o encoder carregado foi
-feita só com um vídeo sintético 720×1280, 24 fps e 4 segundos; não mede o novo
-remux e os tempos dependem do dispositivo e do vídeo.
+Vídeos H.264 8-bit 4:2:0 que o navegador reproduz dispensam a extração de capa
+por FFmpeg; a prévia usa o próprio arquivo. Os demais formatos ainda geram a capa
+no Worker. A recodificação de compatibilidade mantém a resolução, limita a taxa a
+30 fps em modo CFR e usa CRF 23, podendo produzir arquivos maiores. Se a
+codificação ultrarrápida exceder o limite de envio, o encoder tenta a compressão
+anterior. A medição anterior de 5,2 s para 1,9 s no primeiro arquivo e 1,5 s com
+o encoder carregado foi feita só com um vídeo sintético 720×1280, 24 fps e 4
+segundos; não mede o remux e os tempos dependem do dispositivo e do vídeo.
 
 ### Ranking de visualizações do Dashboard
 

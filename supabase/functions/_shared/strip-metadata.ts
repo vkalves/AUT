@@ -40,12 +40,18 @@ export function stripImageMetadata(bytes: Uint8Array, type: string): Uint8Array 
   while (p < bytes.length) {
     const start = p;
     if (bytes[p++] !== 255) throw invalid();
-    while (bytes[p] === 255) p++;
+    while (p < bytes.length && bytes[p] === 255) p++;
+    if (p >= bytes.length) throw invalid();
     const marker = bytes[p++];
     if (marker === 217) {
       if (!scan) throw invalid();
       parts.push(bytes.subarray(start, p));
       return join(parts);
+    }
+    // TEM and restart markers are standalone (no length field).
+    if (marker === 1 || (marker >= 208 && marker <= 215)) {
+      parts.push(bytes.subarray(start, p));
+      continue;
     }
     if (p + 2 > bytes.length) throw invalid();
     const length = bytes[p] * 256 + bytes[p + 1], end = p + length;
@@ -57,10 +63,13 @@ export function stripImageMetadata(bytes: Uint8Array, type: string): Uint8Array 
       scan = true;
       const startScan = p;
       while (p < bytes.length) {
-        if (bytes[p] !== 255) { p++; continue; }
-        let next = p + 1;
-        while (bytes[next] === 255) next++;
+        const found = bytes.indexOf(255, p);
+        if (found < 0) { p = bytes.length; break; }
+        let next = found + 1;
+        while (next < bytes.length && bytes[next] === 255) next++;
+        if (next >= bytes.length) { p = bytes.length; break; }
         if (bytes[next] === 0 || (bytes[next] >= 208 && bytes[next] <= 215)) { p = next + 1; continue; }
+        p = found;
         break;
       }
       parts.push(bytes.subarray(startScan, p));
@@ -91,7 +100,7 @@ export function stripMp4MetadataBoxes(input: Uint8Array, { inPlace = false, requ
       if (!Number.isSafeInteger(size) || size < header || p + size > end) throw invalid();
       const kind = tag(bytes, p + 4), body = p + header, limit = p + size;
       if (depth === 0) seen.add(kind);
-      if (["udta", "meta", "uuid", "free", "skip"].includes(kind)) {
+      if (["udta", "meta", "uuid", "free", "skip", "id32", "Xtra", "hnti", "hinf", "emsg"].includes(kind)) {
         bytes.set([102, 114, 101, 101], p + 4); // free: harmless zero padding
         bytes.fill(0, body, limit);
       } else if (["moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"].includes(kind)) {
@@ -99,7 +108,7 @@ export function stripMp4MetadataBoxes(input: Uint8Array, { inPlace = false, requ
       } else if (kind === "stsd") {
         if (body + 8 > limit) throw invalid();
         walk(body + 8, limit, depth + 1);
-      } else if (kind === "avc1" || kind === "avc3") {
+      } else if (["avc1", "avc2", "avc3", "avc4", "hvc1", "hev1", "dvh1", "dvhe", "vp08", "vp09", "av01", "mp4v"].includes(kind)) {
         if (body + 78 > limit) throw invalid();
         bytes.fill(0, body + 42, body + 74); // Compressor display name
         walk(body + 78, limit, depth + 1);

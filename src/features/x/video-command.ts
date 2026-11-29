@@ -16,7 +16,7 @@ export const videoCleanCommand = (input: string, output: string) => [
   "-vf",
   "scale=if(gt(iw\\,ih)\\,min(1920\\,iw)\\,min(1080\\,iw)):if(gt(iw\\,ih)\\,min(1080\\,ih)\\,min(1920\\,ih)):flags=fast_bilinear:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2,sidedata=delete",
   "-fps_mode",
-  "vfr",
+  "cfr",
   "-r",
   "30",
   "-c:v",
@@ -37,6 +37,10 @@ export const videoCleanCommand = (input: string, output: string) => [
   "aac",
   "-b:a",
   "128k",
+  "-ac",
+  "2",
+  "-ar",
+  "48000",
   "-fflags",
   "+bitexact",
   "-flags:v",
@@ -80,7 +84,7 @@ export const videoRemuxCommand = (
   "filter_units=remove_types=6",
   ...(copyAudio
     ? ["-c:a", "copy"]
-    : ["-af", "asidedata=delete", "-c:a", "aac", "-b:a", "128k", "-flags:a", "+bitexact"]),
+    : ["-af", "asidedata=delete", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-flags:a", "+bitexact"]),
   "-fflags",
   "+bitexact",
   "-metadata",
@@ -230,7 +234,28 @@ function hasEightBit420AvcC(
 export type FastRemuxInspection = {
   canRemuxVideo: boolean;
   canCopyAudio: boolean;
+  /** First video track is H.264 8-bit 4:2:0, which browsers can preview. */
+  browserPlayable: boolean;
 };
+
+const noFastRemux = (browserPlayable = false): FastRemuxInspection => ({
+  canRemuxVideo: false,
+  canCopyAudio: false,
+  browserPlayable,
+});
+
+function isCopyableAacAudio(view: DataView, entry: Mp4Box) {
+  if (entry.type !== "mp4a" || entry.body + 28 > entry.end) return false;
+  const channels = view.getUint16(entry.body + 16);
+  const sampleRate = view.getUint32(entry.body + 24) >>> 16;
+  // Instagram accepts AAC stereo at 44.1 or 48 kHz. Anything else is safer to
+  // re-encode than to stream-copy.
+  return (
+    channels >= 1 &&
+    channels <= 2 &&
+    (sampleRate === 44100 || sampleRate === 48000)
+  );
+}
 
 /** Inspects whether an MP4 can fast-remux H.264 video (0:v:0) and stream-copy AAC audio (0:a:0?). */
 export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
@@ -242,23 +267,22 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
       !top.some((box) => box.type === "ftyp") ||
       !top.some((box) => box.type === "mdat")
     ) {
-      return { canRemuxVideo: false, canCopyAudio: false };
+      return noFastRemux();
     }
     const moovs = top.filter((box) => box.type === "moov");
-    if (moovs.length !== 1) {
-      return { canRemuxVideo: false, canCopyAudio: false };
-    }
+    if (moovs.length !== 1) return noFastRemux();
     const moovChildren = readMp4Children(
       input,
       view,
       moovs[0].body,
       moovs[0].end,
     );
-    if (!moovChildren) return { canRemuxVideo: false, canCopyAudio: false };
+    if (!moovChildren) return noFastRemux();
     let checkedFirstVideo = false;
     let firstVideoValid = false;
     let checkedFirstAudio = false;
     let firstAudioMp4a = true;
+    let browserPlayable = false;
 
     for (const track of moovChildren.filter((box) => box.type === "trak")) {
       const trackChildren = readMp4Children(input, view, track.body, track.end);
@@ -267,9 +291,7 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
         ? readMp4Children(input, view, mdia.body, mdia.end)
         : null;
       const handler = mdiaChildren?.find((box) => box.type === "hdlr");
-      if (!handler || handler.body + 12 > handler.end) {
-        return { canRemuxVideo: false, canCopyAudio: false };
-      }
+      if (!handler || handler.body + 12 > handler.end) return noFastRemux();
       const handlerType = String.fromCharCode(
         ...input.subarray(handler.body + 8, handler.body + 12),
       );
@@ -286,11 +308,20 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
       if (handlerType === "soun") {
         if (!checkedFirstAudio) {
           checkedFirstAudio = true;
-          if (!stsd || stsd.body + 8 > stsd.end || view.getUint32(stsd.body + 4) !== 1) {
+          if (
+            !stsd ||
+            stsd.body + 8 > stsd.end ||
+            view.getUint32(stsd.body + 4) !== 1
+          ) {
             firstAudioMp4a = false;
           } else {
-            const audioEntry = readMp4Box(input, view, stsd.body + 8, stsd.end);
-            if (!audioEntry || audioEntry.type !== "mp4a") {
+            const audioEntry = readMp4Box(
+              input,
+              view,
+              stsd.body + 8,
+              stsd.end,
+            );
+            if (!audioEntry || !isCopyableAacAudio(view, audioEntry)) {
               firstAudioMp4a = false;
             }
           }
@@ -300,31 +331,17 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
 
       if (handlerType !== "vide" || checkedFirstVideo) continue;
       checkedFirstVideo = true;
-      const tkhd = trackChildren?.find((box) => box.type === "tkhd");
-      if (!tkhd || !hasIdentityTrackMatrix(input, view, tkhd)) {
-        return { canRemuxVideo: false, canCopyAudio: false };
-      }
-      if (!stsd || stsd.body + 8 > stsd.end) {
-        return { canRemuxVideo: false, canCopyAudio: false };
-      }
-      if (view.getUint32(stsd.body + 4) !== 1) {
-        return { canRemuxVideo: false, canCopyAudio: false };
-      }
+      if (!stsd || stsd.body + 8 > stsd.end) return noFastRemux();
+      if (view.getUint32(stsd.body + 4) !== 1) return noFastRemux();
       const entry = readMp4Box(input, view, stsd.body + 8, stsd.end);
       if (
         !entry ||
-        (entry.end !== stsd.end && !isTrailingZeroPadding(input, entry.end, stsd.end)) ||
-        (entry.type !== "avc1" && entry.type !== "avc3")
+        (entry.end !== stsd.end &&
+          !isTrailingZeroPadding(input, entry.end, stsd.end)) ||
+        (entry.type !== "avc1" && entry.type !== "avc3") ||
+        entry.body + 78 > entry.end
       ) {
-        return { canRemuxVideo: false, canCopyAudio: false };
-      }
-      if (entry.body + 78 > entry.end) {
-        return { canRemuxVideo: false, canCopyAudio: false };
-      }
-      const width = view.getUint16(entry.body + 24);
-      const height = view.getUint16(entry.body + 26);
-      if (!width || !height || width % 2 || height % 2) {
-        return { canRemuxVideo: false, canCopyAudio: false };
+        return noFastRemux();
       }
       const entryChildren = readMp4Children(
         input,
@@ -334,7 +351,20 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
       );
       const avcC = entryChildren?.find((box) => box.type === "avcC");
       if (!avcC || !hasEightBit420AvcC(input, view, avcC)) {
-        return { canRemuxVideo: false, canCopyAudio: false };
+        return noFastRemux();
+      }
+      const tkhd = trackChildren?.find((box) => box.type === "tkhd");
+      if (!tkhd) return noFastRemux();
+      // The codec itself is decodable by browsers even when rotation or odd
+      // dimensions force the FFmpeg compatibility transcode.
+      browserPlayable = true;
+      if (!hasIdentityTrackMatrix(input, view, tkhd)) {
+        return noFastRemux(true);
+      }
+      const width = view.getUint16(entry.body + 24);
+      const height = view.getUint16(entry.body + 26);
+      if (!width || !height || width % 2 || height % 2) {
+        return noFastRemux(true);
       }
       firstVideoValid = true;
     }
@@ -342,9 +372,10 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
     return {
       canRemuxVideo: firstVideoValid,
       canCopyAudio: firstVideoValid && firstAudioMp4a,
+      browserPlayable,
     };
   } catch {
-    return { canRemuxVideo: false, canCopyAudio: false };
+    return noFastRemux();
   }
 }
 

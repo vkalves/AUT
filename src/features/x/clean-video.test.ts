@@ -100,15 +100,15 @@ it("falls back to compact encoding only if the fast output exceeds the upload li
   expect(mocks.exec.mock.calls[1][0]).toContain("veryfast");
 });
 
-it("stream-copies both H.264 video and mp4a audio on standard MP4 Reels without software re-encoding", async () => {
-  const text = (s: string) => new TextEncoder().encode(s);
-  const u32 = (n: number) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
-  const u16 = (n: number) => new Uint8Array([n >>> 8, n & 0xff]);
-  const concat = (...parts: Uint8Array[]) =>
-    new Uint8Array(parts.flatMap((p) => [...p]));
-  const box = (type: string, body = new Uint8Array()) =>
-    concat(u32(body.length + 8), text(type), body);
+const text = (s: string) => new TextEncoder().encode(s);
+const u32 = (n: number) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
+const u16 = (n: number) => new Uint8Array([n >>> 8, n & 0xff]);
+const concat = (...parts: Uint8Array[]) =>
+  new Uint8Array(parts.flatMap((p) => [...p]));
+const box = (type: string, body = new Uint8Array()) =>
+  concat(u32(body.length + 8), text(type), body);
 
+function standardMp4() {
   // Build valid tkhd with identity matrix
   const tkhdBody = new Uint8Array(84);
   const tkhdView = new DataView(tkhdBody.buffer);
@@ -128,31 +128,53 @@ it("stream-copies both H.264 video and mp4a audio on standard MP4 Reels without 
   vhView.setUint16(26, 1920);
   const videoStsd = box(
     "stsd",
-    concat(new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), box("avc3", concat(visualHeader, avcC))),
+    concat(
+      new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]),
+      box("avc3", concat(visualHeader, avcC)),
+    ),
   );
   const videoHdlr = box("hdlr", concat(new Uint8Array(8), text("vide")));
   const videoTrak = box(
     "trak",
-    concat(box("tkhd", tkhdBody), box("mdia", concat(videoHdlr, box("minf", box("stbl", videoStsd))))),
+    concat(
+      box("tkhd", tkhdBody),
+      box("mdia", concat(videoHdlr, box("minf", box("stbl", videoStsd)))),
+    ),
   );
 
-  // Valid mp4a audio track
+  // Valid mp4a stereo 48 kHz audio track
+  const audioHeader = new Uint8Array(28);
+  const audioView = new DataView(audioHeader.buffer);
+  audioView.setUint16(16, 2);
+  audioView.setUint32(24, 48_000 * 65_536);
   const audioStsd = box(
     "stsd",
-    concat(new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), box("mp4a", new Uint8Array(28))),
+    concat(
+      new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]),
+      box("mp4a", audioHeader),
+    ),
   );
   const audioHdlr = box("hdlr", concat(new Uint8Array(8), text("soun")));
   const audioTrak = box(
     "trak",
-    concat(box("mdia", concat(audioHdlr, box("minf", box("stbl", audioStsd))))),
+    concat(
+      box(
+        "mdia",
+        concat(audioHdlr, box("minf", box("stbl", audioStsd))),
+      ),
+    ),
   );
 
-  const mp4Bytes = concat(
+  return concat(
     box("ftyp", text("isom")),
     box("moov", concat(videoTrak, audioTrak)),
     box("mdat", text("H264+AAC")),
     new Uint8Array([0, 0, 0, 0]), // trailing zero padding
   );
+}
+
+it("stream-copies both H.264 video and mp4a audio on standard MP4 Reels without software re-encoding", async () => {
+  const mp4Bytes = standardMp4();
   const mp4File = { arrayBuffer: async () => mp4Bytes.buffer } as File;
 
   const { cleanVideo } = await import("./clean-video");
@@ -165,6 +187,20 @@ it("stream-copies both H.264 video and mp4a audio on standard MP4 Reels without 
   expect(args).toContain("-c:a");
   expect(args[args.indexOf("-c:a") + 1]).toBe("copy");
   expect(args).toContain("filter_units=remove_types=6");
+});
+
+it("skips the FFmpeg poster for H.264 that the browser can preview", async () => {
+  const mp4Bytes = standardMp4();
+  const mp4File = { arrayBuffer: async () => mp4Bytes.buffer } as File;
+
+  const { cleanVideoBytes } = await import("./clean-video");
+  const onPoster = vi.fn();
+  await cleanVideoBytes(mp4File, undefined, Infinity, onPoster);
+
+  expect(onPoster).not.toHaveBeenCalled();
+  expect(mocks.exec).toHaveBeenCalledOnce();
+  const args = mocks.exec.mock.calls[0][0] as string[];
+  expect(args[args.indexOf("-c:v") + 1]).toBe("copy");
 });
 
 it("processes a large queue of 30 videos (3 at a time) and recycles WASM workers to prevent memory exhaustion", async () => {

@@ -1,11 +1,36 @@
+import { canStripImageWithoutReencode } from "./image-fast-path";
+import { readBlobBytes } from "./read-blob";
 import { stripImageMetadata, stripVideoMetadata } from "./strip-metadata";
-self.onmessage = async ({
-  data,
-}: MessageEvent<{ blob: Blob; outputType: string; image: boolean }>) => {
+
+type WorkerRequest = {
+  blob: Blob;
+  outputType: string;
+  inputType?: string;
+  image: boolean;
+};
+
+self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
   try {
-    let blob = data.blob;
     if (data.image) {
-      const image = await createImageBitmap(blob, {
+      const inputType = data.inputType || data.blob.type;
+      // The fast path only applies when the output format is unchanged. Avoid
+      // reading the whole file before a PNG-to-JPEG decode/encode.
+      if (inputType === data.outputType) {
+        const bytes = await readBlobBytes(data.blob);
+        if (canStripImageWithoutReencode(bytes, inputType, data.outputType)) {
+          try {
+            const verified = stripImageMetadata(bytes, data.outputType);
+            self.postMessage({
+              blob: new Blob([verified], { type: data.outputType }),
+            });
+            return;
+          } catch {
+            // Unusual but decodable image: rebuild the pixels below.
+          }
+        }
+      }
+
+      const image = await createImageBitmap(data.blob, {
         imageOrientation: "from-image",
       });
       try {
@@ -16,25 +41,38 @@ self.onmessage = async ({
         )
           throw new Error("Esta foto é grande demais. Use até 40 megapixels.");
         const canvas = new OffscreenCanvas(image.width, image.height);
-        const ctx = canvas.getContext("2d", { colorSpace: "srgb" });
-        if (!ctx)
-          throw new Error("Não foi possível preparar a foto neste navegador.");
-        ctx.drawImage(image, 0, 0);
-        blob = await canvas.convertToBlob({
-          type: data.outputType,
-          quality: 0.9,
-        });
-        canvas.width = 0;
-        canvas.height = 0;
+        try {
+          const ctx = canvas.getContext("2d", { colorSpace: "srgb" });
+          if (!ctx)
+            throw new Error("Não foi possível preparar a foto neste navegador.");
+          ctx.drawImage(image, 0, 0);
+          const encoded = await canvas.convertToBlob({
+            type: data.outputType,
+            quality: 0.9,
+          });
+          const verified = stripImageMetadata(
+            await readBlobBytes(encoded),
+            data.outputType,
+          );
+          self.postMessage({
+            blob: new Blob([verified], { type: data.outputType }),
+          });
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       } finally {
         image.close();
       }
+      return;
     }
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const verified = data.image
-      ? stripImageMetadata(bytes, data.outputType)
-      : stripVideoMetadata(bytes, { inPlace: true });
-    self.postMessage({ blob: new Blob([verified], { type: data.outputType }) });
+
+    const bytes = await readBlobBytes(data.blob);
+    self.postMessage({
+      blob: new Blob([stripVideoMetadata(bytes, { inPlace: true })], {
+        type: data.outputType,
+      }),
+    });
   } catch (error) {
     self.postMessage({
       error:

@@ -1,5 +1,7 @@
 import { processInWorker } from "./media-worker-client";
 import type { CleaningProgress } from "./clean-video";
+import { canStripImageWithoutReencode } from "./image-fast-path";
+import { readBlobBytes } from "./read-blob";
 import { stripImageMetadata, stripVideoMetadata } from "./strip-metadata";
 import {
   getFilePoster,
@@ -20,7 +22,26 @@ export function validateFile(file: File) {
     );
   }
 }
-async function cleanImage(file: File, outputType = file.type): Promise<Blob> {
+async function cleanImage(
+  file: File,
+  inputType: string,
+  outputType: string,
+): Promise<Blob> {
+  // Safe same-format images are stripped in place. This avoids a full decode
+  // and JPEG/PNG re-encode, which is the slowest part of cleaning large photos.
+  if (inputType === outputType) {
+    const bytes = await readBlobBytes(file);
+    if (canStripImageWithoutReencode(bytes, inputType, outputType)) {
+      try {
+        return new Blob([stripImageMetadata(bytes, outputType)], {
+          type: outputType,
+        });
+      } catch {
+        // Fall back to rebuilding the pixels if the file is not as safe as its
+        // headers suggest.
+      }
+    }
+  }
   const image = await createImageBitmap(file, {
     imageOrientation: "from-image",
   });
@@ -37,12 +58,12 @@ async function cleanImage(file: File, outputType = file.type): Promise<Blob> {
     const canvas = document.createElement("canvas");
     canvas.width = image.width;
     canvas.height = image.height;
-    const ctx = canvas.getContext("2d", { colorSpace: "srgb" });
-    if (!ctx)
-      throw new Error("Não foi possível preparar a foto neste navegador.");
-    ctx.drawImage(image, 0, 0);
     try {
-      return await new Promise<Blob>((resolve, reject) =>
+      const ctx = canvas.getContext("2d", { colorSpace: "srgb" });
+      if (!ctx)
+        throw new Error("Não foi possível preparar a foto neste navegador.");
+      ctx.drawImage(image, 0, 0);
+      const encoded = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob(
           (blob) =>
             blob
@@ -51,6 +72,10 @@ async function cleanImage(file: File, outputType = file.type): Promise<Blob> {
           outputType,
           0.9,
         ),
+      );
+      return new Blob(
+        [stripImageMetadata(await readBlobBytes(encoded), outputType)],
+        { type: outputType },
       );
     } finally {
       canvas.width = 0;
@@ -129,18 +154,9 @@ export async function cleanMedia(
       );
     } else if (workerAvailable && typeof OffscreenCanvas !== "undefined") {
       options?.onProgress?.("verifying");
-      blob = await processInWorker(file, outputType, true);
+      blob = await processInWorker(file, outputType, true, mediaType);
     } else {
-      blob = await cleanImage(file, outputType);
-      blob = new Blob(
-        [
-          stripImageMetadata(
-            new Uint8Array(await blob.arrayBuffer()),
-            outputType,
-          ),
-        ],
-        { type: outputType },
-      );
+      blob = await cleanImage(file, mediaType, outputType);
     }
   } catch (error) {
     throw new Error(
