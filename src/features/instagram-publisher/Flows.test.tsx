@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   add: vi.fn(),
   setMedia: vi.fn(),
+  renameFolder: vi.fn(),
   control: vi.fn(),
   cancel: vi.fn(),
   remove: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("./flows-api", () => ({
   savePrefs: mocks.save,
   addMedia: mocks.add,
   setMedia: mocks.setMedia,
+  renameFolder: mocks.renameFolder,
   previewMedia: vi.fn().mockResolvedValue(null),
   deleteMedia: mocks.deleteMedia,
   cancelFlow: mocks.cancel,
@@ -635,4 +637,92 @@ describe("Fluxos interface", () => {
     // A conta sem seguidores suficientes é removida da seleção.
     expect(screen.getByText("Contas (0/1)")).toBeInTheDocument();
   });
+
+  it("permite renomear pasta de mídias pela ação da lista e atualiza o estado", async () => {
+    mocks.load.mockResolvedValue({
+      media: [{ ...media, id: "m1", folder: "Ofertas" }],
+      prefs: { user_id: "u", folders: ["Ofertas"], captions: [] },
+      flows: [],
+      report: null,
+    });
+    mocks.renameFolder.mockResolvedValue({
+      user_id: "u",
+      folders: ["Promoções"],
+      captions: [],
+    });
+
+    show();
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+
+    // Abre o dropdown de pastas via teclado (padrão Radix)
+    const pickerBtn = screen.getByRole("button", { name: "Selecionar pasta" });
+    fireEvent.keyDown(pickerBtn, { key: "Enter" });
+
+    // Clica no botão de editar da pasta "Ofertas"
+    const editBtn = await screen.findByRole("button", { name: 'Editar nome da pasta "Ofertas"' });
+    expect(editBtn).toBeInTheDocument();
+    fireEvent.click(editBtn);
+
+    // Modal de edição abre com input preenchido com "Ofertas"
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Editar nome da pasta")).toBeInTheDocument();
+    const input = within(dialog).getByLabelText("Nome da pasta");
+    expect(input).toHaveValue("Ofertas");
+
+    // Altera o nome e salva
+    fireEvent.change(input, { target: { value: "Promoções" } });
+    const saveBtn = within(dialog).getByRole("button", { name: "Salvar" });
+    fireEvent.click(saveBtn);
+
+    await waitFor(() =>
+      expect(mocks.renameFolder).toHaveBeenCalledWith(
+        "u",
+        "Ofertas",
+        "Promoções",
+        expect.objectContaining({ folders: ["Ofertas"] }),
+      ),
+    );
+  });
+
+  it("permite renomear pasta ativa pelo botão de edição rápido ao lado do seletor", async () => {
+    mocks.load.mockResolvedValue({
+      media: [{ ...media, id: "m1", folder: "Ofertas" }],
+      prefs: { user_id: "u", folders: ["Ofertas"], captions: [] },
+      flows: [],
+      report: null,
+    });
+    mocks.renameFolder.mockResolvedValue({
+      user_id: "u",
+      folders: ["Novidades"],
+      captions: [],
+    });
+
+    show();
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+
+    // Seleciona a pasta "Ofertas"
+    const pickerBtn = screen.getByRole("button", { name: "Selecionar pasta" });
+    fireEvent.keyDown(pickerBtn, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Ofertas/ }));
+
+    // Botão rápido de editar aparece ao lado do seletor
+    const quickEditBtn = await screen.findByRole("button", { name: 'Editar nome da pasta "Ofertas"' });
+    expect(quickEditBtn).toBeInTheDocument();
+    fireEvent.click(quickEditBtn);
+
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByLabelText("Nome da pasta");
+    fireEvent.change(input, { target: { value: "Novidades" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() =>
+      expect(mocks.renameFolder).toHaveBeenCalledWith(
+        "u",
+        "Ofertas",
+        "Novidades",
+        expect.anything(),
+      ),
+    );
+  });
 });
+

@@ -453,6 +453,64 @@ export async function savePrefs(prefs: Prefs) {
     .upsert(payload, { onConflict: "user_id" });
   if (error) throw new Error("Não foi possível salvar suas preferências.");
 }
+
+export async function renameFolder(
+  userId: string,
+  oldName: string,
+  newName: string,
+  currentPrefs: Prefs,
+): Promise<Prefs> {
+  const trimmedNew = newName.trim();
+  const trimmedOld = oldName.trim();
+  if (!trimmedNew || trimmedNew === trimmedOld) {
+    return currentPrefs;
+  }
+  if (!userId) {
+    throw new Error("Usuário não autenticado.");
+  }
+
+  const { error: mediaError } = await db
+    .from("ig_flow_library")
+    .update({ folder: trimmedNew })
+    .eq("user_id", userId)
+    .eq("folder", trimmedOld);
+
+  if (mediaError) {
+    throw new Error("Não foi possível atualizar as mídias da pasta.");
+  }
+
+  const rawFolders = currentPrefs.folders ?? [];
+  const updatedFolders = rawFolders.map((f) =>
+    f === trimmedOld ? trimmedNew : f,
+  );
+  if (!updatedFolders.includes(trimmedNew)) {
+    updatedFolders.push(trimmedNew);
+  }
+  const uniqueFolders = [...new Set(updatedFolders)];
+
+  const updatedFolderCaptions: Record<string, string[]> = {
+    ...(currentPrefs.folder_captions ?? {}),
+  };
+  if (updatedFolderCaptions[trimmedOld] !== undefined) {
+    const oldCaptions = updatedFolderCaptions[trimmedOld];
+    delete updatedFolderCaptions[trimmedOld];
+    updatedFolderCaptions[trimmedNew] = [
+      ...new Set([
+        ...(updatedFolderCaptions[trimmedNew] ?? []),
+        ...oldCaptions,
+      ]),
+    ];
+  }
+
+  const nextPrefs: Prefs = {
+    ...currentPrefs,
+    folders: uniqueFolders,
+    ...(currentPrefs.folder_captions ? { folder_captions: updatedFolderCaptions } : {}),
+  };
+
+  await savePrefs(nextPrefs);
+  return nextPrefs;
+}
 export const createFlow = (input: FlowInput) =>
   publisherRequest("create_flow", { flow: input });
 export const addFlowAccounts = (id: string, accountIds: string[]) =>

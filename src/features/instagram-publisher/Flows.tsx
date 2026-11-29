@@ -41,6 +41,7 @@ import {
   Ban,
   Trash2,
   MoreHorizontal,
+  Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,6 +52,7 @@ import {
   addMedia,
   loadFlowData,
   savePrefs,
+  renameFolder,
   setMedia,
   createFlow,
   addFlowAccounts,
@@ -189,6 +191,9 @@ export default function Flows({
   const [folder, setFolder] = useState("*");
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolder, setNewFolder] = useState("");
+  const [editingFolder, setEditingFolder] = useState<string | null>(null);
+  const [editFolderName, setEditFolderName] = useState("");
+  const [editFolderError, setEditFolderError] = useState("");
   const [syncFlowId, setSyncFlowId] = useState<string | null>(null);
   const [syncAccountIds, setSyncAccountIds] = useState<string[]>([]);
 
@@ -1296,105 +1301,164 @@ export default function Flows({
 
               </div>
 
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
+              <div className="flex items-center gap-1.5">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="ig-folder-picker-btn"
+                      aria-label="Selecionar pasta"
+                      title="Selecionar pasta"
+                    >
+                      <Folder size={13} className="text-muted-foreground shrink-0" />
+                      <span className="truncate max-w-[130px]">
+                        {folder === "*"
+                          ? "Todas as pastas"
+                          : folder === ""
+                            ? "Sem pasta"
+                            : folder}
+                      </span>
+                      <ChevronDown size={12} className="opacity-60 shrink-0" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-52 border-white/10 bg-[#12131a] p-1.5 text-foreground shadow-xl"
+                  >
+                    <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Filtrar por pasta
+                    </div>
+                    <DropdownMenuItem
+                      onSelect={() => setFolder("*")}
+                      onClick={() => setFolder("*")}
+                      className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === "*" ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Folder size={13} />
+                        <span>Todas as pastas</span>
+                      </div>
+                      {folder === "*" && <Check size={13} className="text-emerald-400" />}
+                    </DropdownMenuItem>
+
+                    <DropdownMenuItem
+                      onSelect={() => setFolder("")}
+                      onClick={() => setFolder("")}
+                      className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === "" ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Folder size={13} />
+                        <span>Sem pasta</span>
+                      </div>
+                      {folder === "" && <Check size={13} className="text-emerald-400" />}
+                    </DropdownMenuItem>
+
+                    {prefs?.folders && prefs.folders.length > 0 && (
+                      <DropdownMenuSeparator className="my-1 bg-white/10" />
+                    )}
+
+                    {prefs?.folders.map((f) => (
+                      <DropdownMenuItem
+                        key={f}
+                        onSelect={() => setFolder(f)}
+                        onClick={() => setFolder(f)}
+                        className={`group flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === f ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <Folder size={13} />
+                          <span className="truncate">{f}</span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            title={`Editar nome da pasta "${f}"`}
+                            aria-label={`Editar nome da pasta "${f}"`}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingFolder(f);
+                              setEditFolderName(f);
+                              setEditFolderError("");
+                            }}
+                            className="rounded p-1 text-muted-foreground transition hover:bg-white/15 hover:text-white"
+                          >
+                            <Pencil size={11} />
+                          </button>
+                          {folder === f && (
+                            <Check size={13} className="shrink-0 text-emerald-400" />
+                          )}
+                        </div>
+                      </DropdownMenuItem>
+                    ))}
+
+                    <DropdownMenuSeparator className="my-1 bg-white/10" />
+
+                    <DropdownMenuItem
+                      onSelect={() => setAddingFolder(true)}
+                      onClick={() => setAddingFolder(true)}
+                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-white"
+                    >
+                      <FolderPlus size={13} />
+                      <span>Nova pasta…</span>
+                    </DropdownMenuItem>
+
+                    {prefs && folder !== "*" && folder !== "" && (
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          setEditingFolder(folder);
+                          setEditFolderName(folder);
+                          setEditFolderError("");
+                        }}
+                        onClick={() => {
+                          setEditingFolder(folder);
+                          setEditFolderName(folder);
+                          setEditFolderError("");
+                        }}
+                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-white"
+                      >
+                        <Pencil size={13} />
+                        <span>Editar nome da pasta</span>
+                      </DropdownMenuItem>
+                    )}
+
+                    {customFolderEmpty && prefs && folder !== "*" && folder !== "" && (
+                      <DropdownMenuItem
+                        onClick={() =>
+                          void perform(async () => {
+                            await savePrefs({
+                              ...prefs,
+                              folders: prefs.folders.filter((item) => item !== folder),
+                            });
+                            setFolder("*");
+                            toast.success(`Pasta "${folder}" excluída.`);
+                          })
+                        }
+                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-destructive hover:bg-destructive/10"
+                      >
+                        <X size={13} />
+                        <span>Excluir pasta atual</span>
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                {prefs && folder !== "*" && folder !== "" && (
                   <button
                     type="button"
                     disabled={busy}
-                    className="ig-folder-picker-btn"
-                    aria-label="Selecionar pasta"
-                    title="Selecionar pasta"
+                    onClick={() => {
+                      setEditingFolder(folder);
+                      setEditFolderName(folder);
+                      setEditFolderError("");
+                    }}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-white/10 bg-white/5 text-muted-foreground transition hover:border-white/20 hover:bg-white/10 hover:text-white disabled:opacity-50"
+                    title={`Editar nome da pasta "${folder}"`}
+                    aria-label={`Editar nome da pasta "${folder}"`}
                   >
-                    <Folder size={13} className="text-muted-foreground shrink-0" />
-                    <span className="truncate max-w-[130px]">
-                      {folder === "*"
-                        ? "Todas as pastas"
-                        : folder === ""
-                          ? "Sem pasta"
-                          : folder}
-                    </span>
-                    <ChevronDown size={12} className="opacity-60 shrink-0" />
+                    <Pencil size={13} />
                   </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="w-52 border-white/10 bg-[#12131a] p-1.5 text-foreground shadow-xl"
-                >
-                  <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Filtrar por pasta
-                  </div>
-                  <DropdownMenuItem
-                    onClick={() => setFolder("*")}
-                    className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === "*" ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Folder size={13} />
-                      <span>Todas as pastas</span>
-                    </div>
-                    {folder === "*" && <Check size={13} className="text-emerald-400" />}
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem
-                    onClick={() => setFolder("")}
-                    className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === "" ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Folder size={13} />
-                      <span>Sem pasta</span>
-                    </div>
-                    {folder === "" && <Check size={13} className="text-emerald-400" />}
-                  </DropdownMenuItem>
-
-                  {prefs?.folders && prefs.folders.length > 0 && (
-                    <DropdownMenuSeparator className="my-1 bg-white/10" />
-                  )}
-
-                  {prefs?.folders.map((f) => (
-                    <DropdownMenuItem
-                      key={f}
-                      onClick={() => setFolder(f)}
-                      className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === f ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
-                    >
-                      <div className="flex items-center gap-2 truncate">
-                        <Folder size={13} />
-                        <span className="truncate">{f}</span>
-                      </div>
-                      {folder === f && (
-                        <Check size={13} className="shrink-0 text-emerald-400" />
-                      )}
-                    </DropdownMenuItem>
-                  ))}
-
-                  <DropdownMenuSeparator className="my-1 bg-white/10" />
-
-                  <DropdownMenuItem
-                    onClick={() => setAddingFolder(true)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-white"
-                  >
-                    <FolderPlus size={13} />
-                    <span>Nova pasta…</span>
-                  </DropdownMenuItem>
-
-                  {customFolderEmpty && prefs && folder !== "*" && folder !== "" && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        void perform(async () => {
-                          await savePrefs({
-                            ...prefs,
-                            folders: prefs.folders.filter((item) => item !== folder),
-                          });
-                          setFolder("*");
-                          toast.success(`Pasta "${folder}" excluída.`);
-                        })
-                      }
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-destructive hover:bg-destructive/10"
-                    >
-                      <X size={13} />
-                      <span>Excluir pasta atual</span>
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                )}
+              </div>
             </div>
 
             {/* Fila de upload (dispensável após concluir) */}
@@ -1596,6 +1660,146 @@ export default function Flows({
                       className="h-7 text-xs"
                     >
                       Criar pasta
+                    </Button>
+                  </div>
+                </form>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog
+              open={Boolean(editingFolder)}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setEditingFolder(null);
+                  setEditFolderName("");
+                  setEditFolderError("");
+                }
+              }}
+            >
+              <DialogContent className="max-w-xs border-white/10 bg-[#12131a] text-white">
+                <DialogHeader>
+                  <DialogTitle className="text-sm font-semibold">Editar nome da pasta</DialogTitle>
+                  <DialogDescription className="sr-only">
+                    Modifique o nome da pasta selecionada.
+                  </DialogDescription>
+                </DialogHeader>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = editFolderName.trim();
+                    const oldName = editingFolder;
+                    if (!oldName) return;
+                    if (!trimmed) {
+                      setEditFolderError("Informe um nome para a pasta.");
+                      return;
+                    }
+                    if (trimmed === oldName) {
+                      setEditingFolder(null);
+                      return;
+                    }
+                    if (trimmed === "*" || trimmed === "__deleted_flows__") {
+                      setEditFolderError("Nome de pasta reservado.");
+                      return;
+                    }
+                    if (
+                      prefs?.folders.some(
+                        (f) =>
+                          f.toLowerCase() === trimmed.toLowerCase() &&
+                          f.toLowerCase() !== oldName.toLowerCase(),
+                      )
+                    ) {
+                      setEditFolderError("Já existe uma pasta com esse nome.");
+                      return;
+                    }
+
+                    void perform(async () => {
+                      try {
+                        const currentPrefs = prefs ?? {
+                          user_id: user?.id ?? "",
+                          folders: [],
+                          captions: [],
+                        };
+                        const nextPrefs = await renameFolder(
+                          user?.id ?? "",
+                          oldName,
+                          trimmed,
+                          currentPrefs,
+                        );
+                        cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
+                          key,
+                          (previous) => {
+                            if (!previous) return previous;
+                            return {
+                              ...previous,
+                              prefs: nextPrefs,
+                              media: previous.media.map((m) =>
+                                m.folder === oldName ? { ...m, folder: trimmed } : m,
+                              ),
+                            };
+                          },
+                        );
+                        if (folder === oldName) {
+                          setFolder(trimmed);
+                        }
+                        if (folderDrafts[oldName] !== undefined) {
+                          setFolderDrafts((prev) => {
+                            const copy = { ...prev };
+                            copy[trimmed] = copy[oldName];
+                            delete copy[oldName];
+                            return copy;
+                          });
+                        }
+                        setEditingFolder(null);
+                        setEditFolderName("");
+                        setEditFolderError("");
+                        toast.success(`Pasta renomeada para "${trimmed}".`);
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error
+                            ? err.message
+                            : "Não foi possível renomear a pasta.",
+                        );
+                      }
+                    });
+                  }}
+                  className="space-y-3 pt-2"
+                >
+                  <Input
+                    autoFocus
+                    aria-label="Nome da pasta"
+                    placeholder="Ex: Ofertas, Bastidores..."
+                    value={editFolderName}
+                    maxLength={80}
+                    onChange={(e) => {
+                      setEditFolderName(e.target.value);
+                      setEditFolderError("");
+                    }}
+                    className="h-8 text-xs bg-white/5 border-white/10 text-white"
+                  />
+                  {editFolderError && (
+                    <p className="text-xs text-destructive">{editFolderError}</p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setEditingFolder(null);
+                        setEditFolderName("");
+                        setEditFolderError("");
+                      }}
+                      className="h-7 text-xs text-muted-foreground hover:text-white"
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={busy || !editFolderName.trim()}
+                      className="h-7 text-xs"
+                    >
+                      Salvar
                     </Button>
                   </div>
                 </form>
