@@ -287,8 +287,12 @@ jobs:
                   """)
                   trial_job_formats = cur.fetchall()
                   print("Reels Teste flow job formats (must be Reel only):", trial_job_formats)
-                  if any(row[1] not in ('Reel', 'no-jobs') for row in trial_job_formats):
-                      raise SystemExit("Reels Teste flow has non-Reel jobs queued or published")
+                  # Historical rows cannot be undone, so only still-publishable jobs block the deploy.
+                  if any(
+                      row[1] not in ('Reel', 'no-jobs') and row[2] in ('scheduled', 'processing')
+                      for row in trial_job_formats
+                  ):
+                      raise SystemExit("Reels Teste flow has non-Reel jobs still waiting to publish")
                   cur.execute("""
                       SELECT
                         (SELECT COUNT(*) FROM public.ig_publisher_connections) AS total_connections,
