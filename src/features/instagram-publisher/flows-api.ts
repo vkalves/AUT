@@ -106,12 +106,20 @@ function getDeletedFlowIdsSet(userId: string, prefs?: Prefs | null): Set<string>
 
 export type FollowerCounts = Record<string, number>;
 
-/**
- * Latest stored follower count per account. Reads the metrics view so the flow
- * builder can offer only accounts above a threshold without one request per
- * account; a missing snapshot simply omits the account.
- */
-async function loadFollowerCounts(
+function countsFromRows(
+  rows: { account_id: string; followers_count: number | string | null }[],
+): FollowerCounts {
+  const counts: FollowerCounts = {};
+  for (const row of rows) {
+    const value = Number(row.followers_count);
+    if (row.account_id && Number.isFinite(value)) {
+      counts[row.account_id] = value;
+    }
+  }
+  return counts;
+}
+
+async function followerCountsFromView(
   userId: string,
 ): Promise<FollowerCounts | null> {
   try {
@@ -120,23 +128,71 @@ async function loadFollowerCounts(
       .select("account_id,followers_count")
       .eq("user_id", userId);
     if (result.error) return null;
-    const counts: FollowerCounts = {};
-    for (
-      const row of (result.data ?? []) as {
+    return countsFromRows((result.data ?? []) as {
+      account_id: string;
+      followers_count: number | string | null;
+    }[]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fallback used only when the aggregated view is missing or empty: reads the
+ * recent snapshots and keeps the newest row per account. Bounded to 45 days so
+ * a refetch never scans the whole history.
+ */
+async function followerCountsFromSnapshots(
+  userId: string,
+): Promise<FollowerCounts | null> {
+  try {
+    const since = new Date(Date.now() - 45 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const rows = await readPages<
+      { account_id: string; day: string; followers_count: number | string | null }
+    >(async (from, to) => {
+      const result = await db
+        .from("ig_account_metrics_daily")
+        .select("account_id,day,followers_count")
+        .eq("user_id", userId)
+        .gte("day", since)
+        .order("day", { ascending: false })
+        .range(from, to);
+      if (result.error) throw new Error("metrics_unavailable");
+      return (result.data ?? []) as {
         account_id: string;
+        day: string;
         followers_count: number | string | null;
-      }[]
-    ) {
+      }[];
+    });
+    const counts: FollowerCounts = {};
+    for (const row of rows) {
       const value = Number(row.followers_count);
-      if (row.account_id && Number.isFinite(value)) {
+      if (!(row.account_id in counts) && Number.isFinite(value)) {
         counts[row.account_id] = value;
       }
     }
     return counts;
   } catch {
-    // A metrics failure must not block the flow screen.
     return null;
   }
+}
+
+/**
+ * Latest stored follower count per account, used by the flow builder to offer
+ * only accounts above a threshold without one request per account. A missing
+ * snapshot simply omits the account.
+ */
+async function loadFollowerCounts(
+  userId: string,
+): Promise<FollowerCounts | null> {
+  const fromView = await followerCountsFromView(userId);
+  if (fromView && Object.keys(fromView).length > 0) return fromView;
+  // The view can be unavailable before its migration runs, and an empty result
+  // must not hide every account, so confirm against the base table.
+  const fromSnapshots = await followerCountsFromSnapshots(userId);
+  return fromSnapshots ?? fromView;
 }
 
 export async function loadFlowData(userId: string) {
