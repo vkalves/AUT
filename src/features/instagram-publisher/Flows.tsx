@@ -280,6 +280,10 @@ export default function Flows({
   );
   const syncFlow = flows.find(flow => flow.id === syncFlowId);
   const syncCandidates = eligibleAccounts.filter(account =>
+    // Adding accounts to an existing Reels Teste flow keeps the 200+ rule even
+    // when the editor itself is in the standard mode.
+    (!syncFlow?.settings.trialReels ||
+      (followerCounts?.[account.id] ?? 0) > TRIAL_MIN_FOLLOWERS) &&
     !syncFlow?.settings.accountIds.includes(account.id) &&
     connections.some(c => c.account_id === account.id && !c.paused && !c.reconnect_required));
   const syncCandidateGroups = useMemo(
