@@ -84,4 +84,19 @@ describe("Browser Instagram authorization", () => {
       expect(popup.close).toHaveBeenCalledTimes(mobile ? 0 : 1);
     }
   });
+  it("tags hash invite URLs with popup=1 on desktop and allows closing the popup handle", async () => {
+    const { closeActiveOAuthPopup } = await import("./browser-login");
+    const { env, popup } = setup(false);
+    await expect(
+      openBrowserLogin(
+        async () => "https://example.test/instagram/conectar#invite=abc&direct=1",
+        env,
+      ),
+    ).resolves.toBe("popup");
+    expect(popup.location.href).toBe(
+      "https://example.test/instagram/conectar#invite=abc&direct=1&popup=1",
+    );
+    closeActiveOAuthPopup();
+    expect(popup.close).toHaveBeenCalledTimes(1);
+  });
 });

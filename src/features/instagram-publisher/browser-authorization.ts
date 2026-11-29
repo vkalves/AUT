@@ -8,6 +8,7 @@ export type BrowserAuthorization = {
   expiresAt: number;
   expectedUsername?: string;
   selection?: string;
+  popup?: boolean;
 };
 function storageRead(storage: Storage, key: string): string | null {
   try { return storage.getItem(key); } catch { return null; }
@@ -28,7 +29,8 @@ export function readBrowserAuthorization(state: string): BrowserAuthorization | 
           typeof value.expiresAt === "number" && value.expiresAt > Date.now() &&
           value.expiresAt <= Date.now() + TTL + 1000) {
         return { state, verifier: value.verifier, expiresAt: value.expiresAt,
-          ...(typeof value.expectedUsername === "string" ? { expectedUsername: value.expectedUsername } : {}) };
+          ...(typeof value.expectedUsername === "string" ? { expectedUsername: value.expectedUsername } : {}),
+          ...(value.popup === true ? { popup: true } : {}) };
       }
     } catch {
       // Preserve callback compatibility with the old, tab-only proof format.
@@ -58,12 +60,14 @@ function pruneExpiredProofs() {
     } catch { /* unavailable storage */ }
   }
 }
-export function rememberBrowserAuthorization(state: string, verifier: string, expectedUsername?: string) {
+export function rememberBrowserAuthorization(state: string, verifier: string, expectedUsername?: string, popup?: boolean) {
   pruneExpiredProofs();
   const record: BrowserAuthorization = { state, verifier, expiresAt: Date.now() + TTL,
-    ...(expectedUsername ? { expectedUsername } : {}) };
+    ...(expectedUsername ? { expectedUsername } : {}),
+    ...(popup ? { popup: true } : {}) };
   const value = JSON.stringify({ verifier: record.verifier, expiresAt: record.expiresAt,
-    ...(record.expectedUsername ? { expectedUsername: record.expectedUsername } : {}) });
+    ...(record.expectedUsername ? { expectedUsername: record.expectedUsername } : {}),
+    ...(record.popup ? { popup: true } : {}) });
   try { localStorage.setItem(PREFIX + state, value); }
   catch { sessionStorage.setItem(PREFIX + state, value); }
   return record;

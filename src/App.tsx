@@ -5,12 +5,18 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { WelcomeAnimation } from "@/components/common/WelcomeAnimation";
 import { integrationReturnPath } from "@/lib/integration-return";
 import { LegacyWorkspaceRedirect } from "@/components/common/LegacyWorkspaceRedirect";
+import {
+  closeActiveOAuthPopup,
+  isAuxiliaryPopupWindow,
+  subscribeOAuthPopupFinished,
+} from "@/features/instagram-publisher/browser-login";
+import { toast } from "sonner";
 
 const PublicInfo = lazy(() => import("./pages/PublicInfo"));
 const InstagramConnect = lazy(() => import("./pages/InstagramConnect"));
@@ -26,6 +32,25 @@ function AppLoading() {
   return <div className="flex min-h-[100dvh] items-center justify-center bg-background"><div className="animate-pulse text-muted-foreground">Carregando...</div></div>;
 }
 
+function OAuthPopupListener() {
+  useEffect(() => {
+    if (isAuxiliaryPopupWindow()) return;
+    return subscribeOAuthPopupFinished((evt) => {
+      if (evt.close) {
+        closeActiveOAuthPopup();
+        try { window.focus(); } catch { /* ignore */ }
+      }
+      void queryClient.invalidateQueries({ queryKey: ["instagram-publisher-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["instagram-publisher-links"] });
+      void queryClient.invalidateQueries({ queryKey: ["instagram-monitor"] });
+      if (evt.username && !evt.close) {
+        toast.success(`@${evt.username} conectado com sucesso!`);
+      }
+    });
+  }, []);
+  return null;
+}
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -39,6 +64,7 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
+      <OAuthPopupListener />
       <BrowserRouter>
         <AuthProvider>
           <WelcomeAnimation />

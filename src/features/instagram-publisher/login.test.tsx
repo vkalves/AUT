@@ -60,6 +60,24 @@ describe('Instagram authorization return',()=>{
  expect(await screen.findByRole('alert')).toHaveTextContent('código anterior não será reenviado');expect(loginRequest).toHaveBeenCalledExactlyOnceWith('recovery_status',{state:'state1',verifier});
  expect(sessionStorage.getItem('ig-authorization-pending')).toBeNull();
  });
+ it('closes the mini OAuth popup window automatically on Voltar à Avança instead of opening a duplicate site session',async()=>{
+ window.location.hash='code=secret-code&state=popup-state';
+ rememberBrowserAuthorization('popup-state',verifier,undefined,true);
+ vi.mocked(loginRequest).mockResolvedValue({username:'yybiancarrosiy1'});
+ const closeSpy=vi.spyOn(window,'close').mockImplementation(()=>{});
+ try {
+  render(<InstagramConnect/>);
+  expect(await screen.findByText('@yybiancarrosiy1 conectado!')).toBeInTheDocument();
+  const backLink=screen.getByRole('link',{name:'Voltar à Avança'});
+  let prevented=false;
+  window.addEventListener('click',e=>{prevented=e.defaultPrevented;},{once:true});
+  fireEvent.click(backLink);
+  expect(prevented).toBe(true);
+  expect(closeSpy).toHaveBeenCalledTimes(1);
+ } finally {
+  closeSpy.mockRestore();
+ }
+ });
 });
 describe('Profile chooser after Meta authorization',()=>{
  const accounts=[{id:'17841425197247961',username:'expected.user'},{id:'17841425197247962',username:'another.user'}];

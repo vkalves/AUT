@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { AVANCA_SITE_ORIGIN } from "../../supabase/functions/_shared/integration-origins";
 import { Instagram, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { loginRequest } from "@/features/instagram-publisher/login";
+import {
+  isAuxiliaryPopupWindow,
+  notifyOAuthPopupFinished,
+} from "@/features/instagram-publisher/browser-login";
 import {
   clearBrowserAuthorization, readBrowserAuthorization, readPendingAuthorization,
   rememberBrowserAuthorization, rememberPendingAuthorization, type BrowserAuthorization,
@@ -16,15 +20,19 @@ type RecoveryResult = {
   status: "pending" | "processing" | "selection_required" | "completed" | "restart_required";
   result?: FinishResult;
 };
-async function beginAuthorization(invite: string | null, expectedUsername?: string) {
+async function beginAuthorization(invite: string | null, expectedUsername?: string, popup?: boolean) {
   const verifier = Array.from(crypto.getRandomValues(new Uint8Array(32)))
     .map(v => v.toString(16).padStart(2, "0")).join("");
   const result = await loginRequest<{ url: string; state: string }>("start", { invite, verifier });
-  rememberBrowserAuthorization(result.state, verifier, expectedUsername);
+  rememberBrowserAuthorization(result.state, verifier, expectedUsername, popup);
   window.location.assign(result.url);
 }
 export default function InstagramConnect() {
   const [params] = useState(() => new URLSearchParams(window.location.hash.slice(1)));
+  const [isPopup, setIsPopup] = useState(
+    () => params.get("popup") === "1" || isAuxiliaryPopupWindow(),
+  );
+  const [closeFallback, setCloseFallback] = useState(false);
   const [provider, setProvider] = useState("instagram");
   const [manager, setManager] = useState("");
   const [expectedUsername, setExpectedUsername] = useState("");
@@ -40,6 +48,8 @@ export default function InstagramConnect() {
   function applyResult(result: FinishResult, proof: BrowserAuthorization) {
     setRecoverable(false);
     setError("");
+    const popupMode = Boolean(proof.popup) || isPopup || isAuxiliaryPopupWindow();
+    if (popupMode) setIsPopup(true);
     if ("selection" in result) {
       rememberPendingAuthorization(proof, result.selection);
       setAuthorization({ ...proof, selection: result.selection });
@@ -49,7 +59,21 @@ export default function InstagramConnect() {
       setSuccess(result.username);
       setChoice(null);
       setAuthorization(null);
+      if (popupMode) {
+        notifyOAuthPopupFinished({ username: result.username, close: false });
+      }
     }
+  }
+  function handleReturnToAvanca(event: MouseEvent<HTMLAnchorElement>) {
+    if (!isPopup && !isAuxiliaryPopupWindow()) return;
+    event.preventDefault();
+    notifyOAuthPopupFinished({ username: success || undefined, close: true });
+    try {
+      window.close();
+    } catch {
+      /* ignore */
+    }
+    setCloseFallback(true);
   }
   async function recover(proof: BrowserAuthorization, originalError?: string) {
     const values = proof.selection
@@ -79,6 +103,8 @@ export default function InstagramConnect() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    const initialPopup = params.get("popup") === "1" || isAuxiliaryPopupWindow();
+    if (initialPopup) setIsPopup(true);
     window.history.replaceState(null, "", window.location.pathname);
     async function load() {
       try {
@@ -86,6 +112,7 @@ export default function InstagramConnect() {
         if (params.has("code")) {
           const proof = readBrowserAuthorization(params.get("state") || "");
           if (!proof) throw new Error("A validação da conexão expirou ou está em outro navegador. Gere um novo link e conclua a autorização no navegador em que você o abriu.");
+          if (proof.popup) setIsPopup(true);
           rememberPendingAuthorization(proof);
           setAuthorization(proof);
           setExpectedUsername(proof.expectedUsername || "");
@@ -101,11 +128,12 @@ export default function InstagramConnect() {
           const info = await loginRequest<{ manager: string; provider?: string; expected_username?: string }>("invite_info", { invite: params.get("invite") });
           setProvider(info.provider || "instagram");
           setExpectedUsername(info.expected_username || "");
-          if (params.get("direct") === "1") await beginAuthorization(params.get("invite"), info.expected_username);
+          if (params.get("direct") === "1") await beginAuthorization(params.get("invite"), info.expected_username, initialPopup);
           else setManager(info.manager);
         } else {
           const pending = readPendingAuthorization();
           if (!pending) throw new Error("Abra um link de conexão válido na Avança para começar.");
+          if (pending.popup) setIsPopup(true);
           setAuthorization(pending);
           setExpectedUsername(pending.expectedUsername || "");
           await recover(pending);
@@ -120,7 +148,7 @@ export default function InstagramConnect() {
   async function authorize() {
     if (busy) return;
     setBusy(true); setError("");
-    try { await beginAuthorization(params.get("invite"), expectedUsername || undefined); }
+    try { await beginAuthorization(params.get("invite"), expectedUsername || undefined, isPopup); }
     catch (e) { setError(e instanceof Error ? e.message : "Falha na conexão."); setBusy(false); }
   }
   async function confirmAccount() {
@@ -164,13 +192,24 @@ export default function InstagramConnect() {
           </form>
         )}
         {success ? (
-          <div role="status"><h2 className="font-semibold">@{success} conectado!</h2><p>O responsável já pode agendar publicações autorizadas. Use o botão abaixo para voltar às suas contas.</p><Button asChild className="mt-4"><a href={accountsUrl}>Voltar à Avança</a></Button></div>
+          <div role="status">
+            <h2 className="font-semibold">@{success} conectado!</h2>
+            <p>O responsável já pode agendar publicações autorizadas. Use o botão abaixo para voltar às suas contas.</p>
+            <Button asChild className="mt-4">
+              <a href={accountsUrl} onClick={handleReturnToAvanca}>Voltar à Avança</a>
+            </Button>
+            {closeFallback && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Sua conta já foi atualizada na aba principal da Avança. Você já pode fechar esta janela.
+              </p>
+            )}
+          </div>
         ) : manager && (
           <><p>Você está conectando seu Instagram à conta de <strong className="break-all">{manager}</strong> na Avança.</p><p className="text-sm text-muted-foreground">Ao autorizar, esse responsável poderá agendar e publicar conteúdo no perfil escolhido. Use uma conta profissional. Sua senha é informada somente à Meta.</p><Button disabled={busy} onClick={() => void authorize()}>Autorizar no Instagram</Button><p className="text-xs text-muted-foreground">{provider === "facebook" ? "Na tela da Meta, escolha o portfólio correto. Se houver vários perfis, escolha qual conectar ao voltar à Avança." : "Entre no Instagram profissional que deseja conectar e autorize o acesso ao perfil e à publicação. Não é necessário vincular uma Página do Facebook."}</p></>
         )}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {recoverable && !success && <Button disabled={busy} onClick={() => void checkResult()} className="w-full">Verificar resultado</Button>}
-        {!success && (error || choice) && <a href={accountsUrl} className="block text-sm underline">Voltar e gerar um novo link</a>}
+        {!success && (error || choice) && <a href={accountsUrl} onClick={handleReturnToAvanca} className="block text-sm underline">Voltar e gerar um novo link</a>}
         <div className="flex gap-4 text-xs"><a href="/privacidade" className="underline">Privacidade</a><a href="/termos" className="underline">Termos</a></div>
       </section>
     </main>
