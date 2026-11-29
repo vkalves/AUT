@@ -398,7 +398,7 @@ async function advanceCampaigns() {
         );
       }
       const jobs = buildFlowJobs(
-        { ...input, startAt: null },
+        { ...input, gapPostDelay: true, startAt: null },
         library,
         flow.user_id,
         now,
@@ -1245,7 +1245,10 @@ Deno.serve(async (req) => {
       );
     }
     if (body.action === "create_flow") {
-      const input = body.flow as FlowInput;
+      const rawInput = body.flow as FlowInput;
+      const input: FlowInput = rawInput && typeof rawInput === "object"
+        ? { ...rawInput, gapPostDelay: true }
+        : rawInput;
       const library = await flowLibrary(user.id);
       const existing = checked(
         await db.from("ig_flows").select("id").eq("id", input.id).eq(

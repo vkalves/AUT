@@ -27,6 +27,7 @@ beforeAll(async()=>{
  for(const name of ['ig_flow_account_ready','ig_flow_media_skipped']) await db.exec(definition(old,name));
  await db.exec(definition(file("migrations/20261113085700_share_active_instagram_flows.sql"),'ig_flow_destination_ready'));
  await db.exec(file("migrations/20261116191940_flow_queue_recovery.sql"));
+ await db.exec(file("migrations/20261128000000_flow_random_delay_1_15_all_modes.sql"));
 },30000);
 beforeEach(async()=>{
  await db.exec('truncate ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
@@ -138,5 +139,37 @@ describe('flow queue recovery in Postgres',()=>{
   expect(await count()).toBe(1);
   await db.exec("update ig_publication_jobs set container_id='existing'");expect(await count()).toBe(0);
   await db.exec("update ig_publication_jobs set container_id=null,publish_started=true");expect(await count()).toBe(0);
+ });
+ it('applies independent 1–15 minute delays in ig_sync_flow_accounts and upgrades existing fixed-slots queues',async()=>{
+  const accB='00000000-0000-4000-8000-000000000010', accC='00000000-0000-4000-8000-000000000011';
+  await db.query('insert into ig_publisher_connections(account_id,user_id) values($1,$3),($2,$3)',[accB,accC,u]);
+  await db.query("update ig_flows set settings=$2::jsonb where id=$1",[f,JSON.stringify({accountIds:[a],schedule:'slots',slots:['09:11','18:00'],timeZone:'UTC',gapPostDelay:false})]);
+  const slot1='2027-06-01T09:11:00.000Z', slot2='2027-06-01T18:00:00.000Z';
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,format,caption,media_urls,scheduled_at,status) values($1,$2,$3,'Reel','',array['v1.mp4'],$4,'scheduled'),($1,$2,$3,'Reel','',array['v2.mp4'],$5,'scheduled')",[u,a,f,slot1,slot2]);
+
+  await db.exec(file("migrations/20261128000000_flow_random_delay_1_15_all_modes.sql"));
+  const upgraded=await rows<{scheduled_at:Date;flow_base_at:Date}>('select scheduled_at,flow_base_at from ig_publication_jobs where account_id=$1 order by flow_base_at',[a]);
+  expect(upgraded[0].flow_base_at.toISOString()).toBe(slot1);
+  expect(upgraded[1].flow_base_at.toISOString()).toBe(slot2);
+  for (const item of upgraded) {
+   const delay=item.scheduled_at.getTime()-item.flow_base_at.getTime();
+   expect(delay).toBeGreaterThanOrEqual(60_000);
+   expect(delay).toBeLessThanOrEqual(900_000);
+  }
+
+  await db.exec('select setseed(0.37)');
+  const synced=(await rows<{result:{added:number;queued:number}}>('select ig_sync_flow_accounts($1,$2,$3::uuid[],$1) result',[u,f,[accB,accC]]))[0].result;
+  expect(synced).toEqual({added:2,queued:2});
+  const bJob=(await rows<{scheduled_at:Date;flow_base_at:Date}>("select scheduled_at,flow_base_at from ig_publication_jobs where account_id=$1 and status='scheduled'",[accB]))[0];
+  const cJob=(await rows<{scheduled_at:Date;flow_base_at:Date}>("select scheduled_at,flow_base_at from ig_publication_jobs where account_id=$1 and status='scheduled'",[accC]))[0];
+  expect(bJob.flow_base_at.toISOString()).toBe(slot2);
+  expect(cJob.flow_base_at.toISOString()).toBe(slot2);
+  const bDelay=bJob.scheduled_at.getTime()-bJob.flow_base_at.getTime();
+  const cDelay=cJob.scheduled_at.getTime()-cJob.flow_base_at.getTime();
+  expect(bDelay).toBeGreaterThanOrEqual(60_000);
+  expect(bDelay).toBeLessThanOrEqual(900_000);
+  expect(cDelay).toBeGreaterThanOrEqual(60_000);
+  expect(cDelay).toBeLessThanOrEqual(900_000);
+  expect(bDelay).not.toBe(cDelay);
  });
 });

@@ -248,9 +248,9 @@ export function* buildFlowJobs(
         : ownStart + index * input.gapMinutes * 60000 +
           (Math.floor((offset + index) / batch) - Math.floor(offset / batch)) *
             rest;
-      const delayed = input.schedule !== "slots" && input.gapPostDelay;
+      const delayed = input.gapPostDelay !== false;
       const delayMs = delayed
-        ? 60_000 + Math.min(240_000, Math.floor(random() * 240_001))
+        ? 60_000 + Math.min(840_000, Math.floor(random() * 840_001))
         : accountIndex * 5000;
       const job = {
         id: crypto.randomUUID(),

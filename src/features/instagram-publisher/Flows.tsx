@@ -155,7 +155,6 @@ export default function Flows({
   const [start, setStart] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"gap" | "slots">("gap");
   const [gap, setGap] = useState(1);
-  const [gapPostDelay, setGapPostDelay] = useState(true);
   const [unit, setUnit] = useState(60);
   const [slotDraft, setSlotDraft] = useState("09:00\n12:30\n18:00\n21:00");
   const [slotTime, setSlotTime] = useState("");
@@ -571,7 +570,6 @@ export default function Flows({
     setFormat(s.trialReels ? "Reel" : (s.format ?? "auto"));
     setTrialReels(Boolean(s.trialReels));
     setTrialGraduation(s.trialGraduation === "SS_PERFORMANCE" ? "SS_PERFORMANCE" : "MANUAL");
-    setGapPostDelay(s.gapPostDelay ?? false);
     setCaption(s.caption ?? "");
     setVariations((s.variations ?? []).join("\n---\n"));
 
@@ -640,7 +638,7 @@ export default function Flows({
         accountIds: available,
         mediaIds: picked.map((m) => m.id),
         gapMinutes: scheduleMode === "slots" ? 3 : gap * unit,
-        gapPostDelay: scheduleMode === "gap" && gapPostDelay,
+        gapPostDelay: true,
         random,
         distribution,
         format: isTrialFlow ? "Reel" : format,
@@ -2020,10 +2018,6 @@ export default function Flows({
                     </div>
                   </div>
 
-                  <label className="flex items-start gap-2 text-xs text-muted-foreground">
-                    <input type="checkbox" checked={gapPostDelay} onChange={(event) => setGapPostDelay(event.target.checked)} />
-                    <span>Atraso aleatório de 1 a 5 minutos por postagem. Cada publicação recebe um novo sorteio após o horário base do GAP, inclusive na mesma conta.</span>
-                  </label>
                   <div className="flex flex-wrap items-center gap-1">
                     {(
                       [
@@ -2124,12 +2118,16 @@ export default function Flows({
                       className="text-[11px] tabular-nums text-muted-foreground"
                     >
                       {slotPreview.length
-                        ? `Próximo: ${slotPreview[0]}`
+                        ? `Próximo: ${slotPreview[0]} (+1 a 15 min)`
                         : "Selecione mídias para prévia"}
                     </span>
                   </div>
                 </div>
               )}
+
+              <p className="text-xs text-muted-foreground">
+                Proteção anti-spam automática: a cada postagem, o sistema sorteia de 1 a 15 minutos após o horário programado, de forma independente para cada conta.
+              </p>
             </div>
 
             {/* SEÇÃO 3: Distribuição, Ordem & Regras de Automação */}

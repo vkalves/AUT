@@ -38,28 +38,65 @@ describe("Fluxos de publicação", () => {
     const fallback = buildFlow({ ...input, variations: [" "], caption: "Padrão" }, media, user, 0);
     expect(fallback.every((job) => job.caption === "Padrão")).toBe(true);
   });
-  it("draws a fresh 1–5 minute delay for every GAP post, including the same account", () => {
+  it("draws a fresh 1–15 minute delay by default for every GAP post and every account", () => {
     let draw = 0;
     const samples = [0, 0.5, 0.999999, 0.25];
-    const jobs = buildFlow({ ...input, gapPostDelay: true, gapMinutes: 120 }, library, user, 0, () => samples[draw++ % samples.length]);
+    const jobs = buildFlow({ ...input, gapMinutes: 120 }, library, user, 0, () => samples[draw++ % samples.length]);
     expect(jobs).toHaveLength(8);
     for (const account of accounts) {
       const own = jobs.filter((job) => job.account_id === account);
-      expect(own.map((job) => Date.parse(job.scheduled_at!) - Date.parse(job.flow_base_at!))).toEqual([60000, 180000, 300000, 120000]);
+      expect(own.map((job) => Date.parse(job.scheduled_at!) - Date.parse(job.flow_base_at!))).toEqual([60000, 480000, 900000, 270000]);
       expect(Date.parse(own[1].flow_base_at!) - Date.parse(own[0].flow_base_at!)).toBe(120 * 60000);
     }
     expect(draw).toBe(8);
   });
-  it("uses a fresh draw in subsequent cycles without changing nominal GAP/rest anchors", () => {
-    const jobs = buildFlow({ ...input, gapPostDelay: true, batchSize: 2, restMinutes: 20 }, library, user, 0, () => 0.5, { starts: { [accounts[0]]: 900000 } });
+  it("uses a fresh 1–15 minute draw in subsequent cycles without changing nominal GAP/rest anchors", () => {
+    const jobs = buildFlow({ ...input, batchSize: 2, restMinutes: 20 }, library, user, 0, () => 0.5, { starts: { [accounts[0]]: 900000 } });
     expect(Date.parse(jobs[0].flow_base_at!)).toBe(900000);
-    expect(Date.parse(jobs[0].scheduled_at!)).toBe(1080000);
+    expect(Date.parse(jobs[0].scheduled_at!)).toBe(900000 + 480000);
     expect(Date.parse(jobs[2].flow_base_at!) - Date.parse(jobs[1].flow_base_at!)).toBe(23 * 60000);
   });
-  it("keeps fixed-time behavior and disabled-delay flows unchanged", () => {
-    const config = { ...input, schedule: "slots" as const, slots: ["09:00", "12:00"], timeZone: "UTC" };
-    expect(buildFlow({ ...config, gapPostDelay: true }, library, user, 0).map((job) => job.scheduled_at)).toEqual(buildFlow(config, library, user, 0).map((job) => job.scheduled_at));
-    expect(buildFlow({ ...input, gapPostDelay: false }, library, user, 0).map((job) => job.scheduled_at)).toEqual(buildFlow(input, library, user, 0).map((job) => job.scheduled_at));
+  it("draws independent 1–15 minute delays per post and per account in fixed-time (slots) mode too", () => {
+    const draws = [7 / 14, 2 / 14, 13 / 14, 0, 11 / 14, 4 / 14, 0.999999, 5 / 14];
+    let index = 0;
+    const config: FlowInput = {
+      ...input,
+      mediaIds: ["0", "1"],
+      schedule: "slots",
+      slots: ["09:11", "18:00"],
+      timeZone: "UTC",
+      startAt: "2026-11-29T08:00:00.000Z",
+    };
+    const jobs = buildFlow(
+      config,
+      library.slice(0, 2),
+      user,
+      Date.parse("2026-11-29T07:00:00.000Z"),
+      () => draws[index++],
+    );
+    expect(jobs).toHaveLength(4);
+    // Account 1, slot 09:11 -> +8m (09:19), slot 18:00 -> +3m (18:03)
+    const acc0 = jobs.filter((job) => job.account_id === accounts[0]);
+    expect(acc0[0].flow_base_at).toBe("2026-11-29T09:11:00.000Z");
+    expect(acc0[0].scheduled_at).toBe("2026-11-29T09:19:00.000Z");
+    expect(acc0[1].flow_base_at).toBe("2026-11-29T18:00:00.000Z");
+    expect(acc0[1].scheduled_at).toBe("2026-11-29T18:03:00.000Z");
+    // Account 2 gets different independent draws on the exact same 09:11 and 18:00 slots
+    const acc1 = jobs.filter((job) => job.account_id === accounts[1]);
+    expect(acc1[0].flow_base_at).toBe("2026-11-29T09:11:00.000Z");
+    expect(acc1[0].scheduled_at).toBe("2026-11-29T09:25:00.000Z");
+    expect(acc1[1].flow_base_at).toBe("2026-11-29T18:00:00.000Z");
+    expect(acc1[1].scheduled_at).toBe("2026-11-29T18:01:00.000Z");
+
+    // Explicit opt-out remains supported for deterministic raw-slot checks
+    const unjittered = buildFlow(
+      { ...config, gapPostDelay: false },
+      library.slice(0, 2),
+      user,
+      Date.parse("2026-11-29T07:00:00.000Z"),
+    );
+    expect(unjittered[0].flow_base_at).toBeUndefined();
+    expect(unjittered[0].scheduled_at).toBe("2026-11-29T09:11:00.000Z");
   });
   it("ignora a conta indisponível e a mídia com falha apenas na conta afetada, mesmo com reutilização permitida", () => {
     const jobs = buildFlow(input, library, user, 0, Math.random, { excluded: [{ account_id: accounts[0], url: library[0].url }] });
@@ -84,8 +121,13 @@ describe("Fluxos de publicação", () => {
         library.map((m) => m.url),
       );
       expect(
-        Date.parse(own[1].scheduled_at!) - Date.parse(own[0].scheduled_at!),
+        Date.parse(own[1].flow_base_at!) - Date.parse(own[0].flow_base_at!),
       ).toBe(180000);
+      for (const job of own) {
+        const delay = Date.parse(job.scheduled_at!) - Date.parse(job.flow_base_at!);
+        expect(delay).toBeGreaterThanOrEqual(60_000);
+        expect(delay).toBeLessThanOrEqual(900_000);
+      }
     }
     expect(jobs[0].caption).toBe("própria");
     expect(jobs[1].caption).toBe("B");
@@ -217,10 +259,10 @@ describe("Campanhas recorrentes", () => {
     );
     const own = jobs.filter((j) => j.account_id === accounts[0]);
     expect(
-      Date.parse(own[1].scheduled_at!) - Date.parse(own[0].scheduled_at!),
+      Date.parse(own[1].flow_base_at!) - Date.parse(own[0].flow_base_at!),
     ).toBe(3 * 60000);
     expect(
-      Date.parse(own[2].scheduled_at!) - Date.parse(own[1].scheduled_at!),
+      Date.parse(own[2].flow_base_at!) - Date.parse(own[1].flow_base_at!),
     ).toBe(23 * 60000);
   });
   it("carrega o lote incompleto entre ciclos", () => {
@@ -234,10 +276,10 @@ describe("Campanhas recorrentes", () => {
     );
     const own = jobs.filter((j) => j.account_id === accounts[0]);
     expect(
-      Date.parse(own[1].scheduled_at!) - Date.parse(own[0].scheduled_at!),
+      Date.parse(own[1].flow_base_at!) - Date.parse(own[0].flow_base_at!),
     ).toBe(23 * 60000);
     expect(
-      Date.parse(own[2].scheduled_at!) - Date.parse(own[1].scheduled_at!),
+      Date.parse(own[2].flow_base_at!) - Date.parse(own[1].flow_base_at!),
     ).toBe(3 * 60000);
   });
   it("sorteia legendas da pasta sem substituir a legenda individual", () => {
@@ -336,7 +378,7 @@ describe("Campanhas recorrentes", () => {
 describe("Horários fixos", () => {
   const savedSlots = ["09:00", "12:24", "16:19", "18:22", "20:47", "22:31"];
 
-  it("respeita os horários salvos em São Paulo em vez do GAP de três minutos", () => {
+  it("respeita os horários salvos em São Paulo e aplica atraso aleatório de 1 a 15 minutos em cada conta", () => {
     const now = Date.parse("2026-11-09T14:15:47.420Z");
     const jobs = buildFlow(
       {
@@ -350,17 +392,19 @@ describe("Horários fixos", () => {
       user,
       now,
     );
-    for (const [index, account] of accounts.entries()) {
-      expect(
-        jobs.filter((job) => job.account_id === account).map((job) =>
-          new Date(Date.parse(job.scheduled_at!) - index * 5000).toISOString(),
-        ),
-      ).toEqual([
+    for (const account of accounts) {
+      const own = jobs.filter((job) => job.account_id === account);
+      expect(own.map((job) => job.flow_base_at)).toEqual([
         "2026-11-09T15:24:00.000Z",
         "2026-11-09T19:19:00.000Z",
         "2026-11-09T21:22:00.000Z",
         "2026-11-09T23:47:00.000Z",
       ]);
+      for (const job of own) {
+        const delay = Date.parse(job.scheduled_at!) - Date.parse(job.flow_base_at!);
+        expect(delay).toBeGreaterThanOrEqual(60_000);
+        expect(delay).toBeLessThanOrEqual(900_000);
+      }
     }
   });
 
@@ -381,11 +425,17 @@ describe("Horários fixos", () => {
       () => 0,
       { offsets: { [accounts[0]]: 4 }, starts: { [accounts[0]]: now + 60000 } },
     );
-    expect(jobs.map((job) => job.scheduled_at)).toEqual([
+    expect(jobs.map((job) => job.flow_base_at)).toEqual([
       "2026-11-10T12:00:00.000Z",
       "2026-11-10T15:24:00.000Z",
       "2026-11-10T19:19:00.000Z",
       "2026-11-10T21:22:00.000Z",
+    ]);
+    expect(jobs.map((job) => job.scheduled_at)).toEqual([
+      "2026-11-10T12:01:00.000Z",
+      "2026-11-10T15:25:00.000Z",
+      "2026-11-10T19:20:00.000Z",
+      "2026-11-10T21:23:00.000Z",
     ]);
   });
 
@@ -403,7 +453,8 @@ describe("Horários fixos", () => {
     return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
   };
 
-  it("ignora o GAP e usa o relógio do fuso gravado", () => {
+  it("ignora o GAP e usa o relógio do fuso gravado com atraso independente por conta", () => {
+    let draw = 0;
     const jobs = buildFlow(
       {
         ...input,
@@ -415,11 +466,12 @@ describe("Horários fixos", () => {
       library,
       user,
       Date.parse("2026-04-02T08:00:00.000Z"),
+      () => (draw++ % 2 === 0 ? 0 : 0.5),
     );
     expect(
       jobs
         .filter((job) => job.account_id === accounts[0])
-        .map((job) => job.scheduled_at),
+        .map((job) => job.flow_base_at),
     ).toEqual([
       "2026-04-02T18:00:00.000Z",
       "2026-04-03T09:00:00.000Z",
@@ -427,18 +479,19 @@ describe("Horários fixos", () => {
       "2026-04-04T09:00:00.000Z",
     ]);
     expect(
-      Date.parse(jobs.find((job) => job.account_id === accounts[1])!.scheduled_at!) -
+      Date.parse(jobs.find((job) => job.account_id === accounts[0])!.scheduled_at!) -
         Date.parse("2026-04-02T18:00:00.000Z"),
-    ).toBe(5000);
+    ).toBe(60_000);
   });
 
   it("trata schedule ausente como GAP, mesmo com slots no objeto", () => {
-    const plain = buildFlow(input, library, user, 0);
+    const plain = buildFlow(input, library, user, 0, () => 0.25);
     const labeled = buildFlow(
       { ...input, schedule: "gap", slots: ["09:00"], timeZone: "UTC" },
       library,
       user,
       0,
+      () => 0.25,
     );
     expect(labeled.map((job) => job.scheduled_at)).toEqual(
       plain.map((job) => job.scheduled_at),
@@ -476,7 +529,7 @@ describe("Horários fixos", () => {
       user,
       Date.parse("2026-04-02T09:00:00.000Z"),
     );
-    expect(rested.map((job) => job.scheduled_at)).toEqual([
+    expect(rested.map((job) => job.flow_base_at)).toEqual([
       "2026-04-02T10:00:00.000Z",
       "2026-04-02T11:00:00.000Z",
       "2026-04-02T12:00:00.000Z",
@@ -517,8 +570,9 @@ describe("Horários fixos", () => {
       library,
       user,
       Date.parse("2026-03-08T06:00:00.000Z"),
+      () => 0,
     );
-    expect(zoned(skipped[0].scheduled_at!, "America/New_York")).toBe(
+    expect(zoned(skipped[0].flow_base_at!, "America/New_York")).toBe(
       "2026-03-09 02:30",
     );
 
@@ -535,8 +589,10 @@ describe("Horários fixos", () => {
       library,
       user,
       Date.parse("2026-11-01T05:00:00.000Z"),
+      () => 0,
     );
-    expect(repeated[0].scheduled_at).toBe("2026-11-01T06:30:00.000Z");
+    expect(repeated[0].flow_base_at).toBe("2026-11-01T06:30:00.000Z");
+    expect(repeated[0].scheduled_at).toBe("2026-11-01T06:31:00.000Z");
     expect(
       slotInstants(
         1,
@@ -552,6 +608,7 @@ describe("Horários fixos", () => {
       {
         ...input,
         accountIds: [accounts[0]],
+        mediaIds: ["0", "1", "2", "3"],
         schedule: "slots",
         slots: ["10:00", "10:15", "10:30", "10:45", "11:00"],
         timeZone: "UTC",
@@ -563,7 +620,7 @@ describe("Horários fixos", () => {
       user,
       Date.parse("2026-04-02T08:00:00.000Z"),
     );
-    expect(jobs.map((job) => job.scheduled_at?.slice(11, 16))).toEqual([
+    expect(jobs.map((job) => job.flow_base_at?.slice(11, 16))).toEqual([
       "10:00",
       "10:15",
       "10:45",

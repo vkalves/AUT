@@ -227,6 +227,7 @@ describe("Fluxos interface", () => {
           schedule: "slots",
           slots: ["09:00", "12:30", "18:00", "21:00"],
           gapMinutes: 3,
+          gapPostDelay: true,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           startAt: null,
         }),
