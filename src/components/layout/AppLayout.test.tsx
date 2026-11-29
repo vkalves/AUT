@@ -25,11 +25,15 @@ describe("Avança — navegação preservada", () => {
     expect(within(quickNav).getAllByRole("link").map(a => a.getAttribute("href"))).toEqual(["/avanca", "/avanca/fluxos", "/avanca/scheduled", "/avanca/reels"]);
     expect(within(quickNav).getByRole("button", { name: "Mais opções" })).toBeInTheDocument();
   });
-  it("mantém todos os destinos expandidos e recolhidos", () => {
+  it("inicia minimizado, expande ao passar o mouse e minimiza ao retirar o mouse, mantendo todos os destinos acessíveis", () => {
     show();
+    const sidebar = screen.getByRole("complementary", { name: "Menu lateral" });
     const nav = screen.getByRole("navigation", { name: "Menu principal" });
-    expect(within(nav).getAllByRole("link").map(a => a.getAttribute("href"))).toEqual(destinations);
-    fireEvent.click(screen.getByRole("button", { name: "Recolher menu lateral" }));
+    const shell = sidebar.closest(".workspace-shell");
+
+    expect(shell).not.toHaveClass("shell-expanded");
+    expect(screen.getByRole("button", { name: "Expandir menu lateral" })).toHaveAttribute("aria-expanded", "false");
+
     const links = within(nav).getAllByRole("link");
     expect(links.map(a => a.getAttribute("href"))).toEqual(destinations);
     for (const link of links) {
@@ -37,8 +41,21 @@ describe("Avança — navegação preservada", () => {
       fireEvent.click(link);
       expect(screen.getByLabelText("Rota atual")).toHaveTextContent(link.getAttribute("href")!);
     }
+
+    fireEvent.mouseEnter(sidebar);
+    expect(shell).toHaveClass("shell-expanded");
+    expect(screen.getByRole("button", { name: "Recolher menu lateral" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).getByText("Agendamentos")).toBeInTheDocument();
+
+    fireEvent.mouseLeave(sidebar);
+    expect(shell).not.toHaveClass("shell-expanded");
+    expect(screen.getByRole("button", { name: "Expandir menu lateral" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(nav).queryByText("Agendamentos")).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Expandir menu lateral" }));
-    expect(within(nav).getByRole("link", { name: "Agendamentos" })).toBeInTheDocument();
+    expect(shell).toHaveClass("shell-expanded");
+    fireEvent.click(screen.getByRole("button", { name: "Recolher menu lateral" }));
+    expect(shell).not.toHaveClass("shell-expanded");
   });
   it("mantém todos os destinos no menu móvel e fecha ao navegar", () => {
     show();

@@ -169,10 +169,11 @@ function SideNav({
 }
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileFocusMode, setMobileFocusMode] = useState(false);
   const [profileTick, setProfileTick] = useState(0);
+  const desktopSidebarRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLElement>(null);
   const location = useLocation();
   const { signOut, user } = useAuth();
@@ -180,6 +181,21 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!desktopSidebarOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (
+        event.pointerType !== "mouse" &&
+        event.target instanceof Node &&
+        !desktopSidebarRef.current?.contains(event.target)
+      ) {
+        setDesktopSidebarOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
+  }, [desktopSidebarOpen]);
 
   useEffect(() => {
     const onProfileUpdate = () => setProfileTick((n) => n + 1);
@@ -275,9 +291,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         {/* Desktop Sidebar */}
         <aside
+          ref={desktopSidebarRef}
           id="desktop-workspace-menu"
           className="app-desktop-sidebar shell-rail hidden lg:flex"
           aria-label="Menu lateral"
+          onMouseEnter={() => setDesktopSidebarOpen(true)}
+          onMouseLeave={() => setDesktopSidebarOpen(false)}
         >
           <div className="shell-rail-top">
             <NavLink
@@ -294,7 +313,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               aria-expanded={desktopSidebarOpen}
               aria-controls="desktop-workspace-menu"
               onClick={() => setDesktopSidebarOpen((open) => !open)}
-              className="shell-icon-button shell-collapse-btn"
+              className={cn(
+                "shell-icon-button shell-collapse-btn",
+                !desktopSidebarOpen && "sr-only focus:not-sr-only",
+              )}
               title={desktopSidebarOpen ? "Recolher menu" : "Expandir menu"}
             >
               {desktopSidebarOpen ? (
@@ -337,7 +359,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={signOut}
-              className="shell-icon-button shell-rail-signout"
+              className={cn(
+                "shell-icon-button shell-rail-signout",
+                !desktopSidebarOpen && "sr-only focus:not-sr-only",
+              )}
               title="Sair da conta"
               aria-label="Sair da conta"
             >
