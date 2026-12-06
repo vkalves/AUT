@@ -1,0 +1,16 @@
+{
+  "name": "organizafy",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-04-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "VITE_AWS_API_URL": "https://u1qlecg8vl.execute-api.us-east-2.amazonaws.com",
+    "VITE_AWS_COGNITO_CLIENT_ID": "5vv5jjam04u8kqbfn9c4guhjv6",
+    "VITE_STORAGE_PROVIDER": "aws"
+  }
+}

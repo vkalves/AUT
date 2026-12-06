@@ -1,12 +1,16 @@
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import coreURL from "@ffmpeg/core?url";
-import wasmURL from "@ffmpeg/core/wasm?url";
 import {
   inspectFastRemuxMp4,
   videoCleanCommand,
   videoRemuxCommand,
 } from "./video-command";
 import { readBlobBytes } from "./read-blob";
+
+// A Cloudflare limita arquivos estáticos a 25 MiB. O WASM do FFmpeg tem 32 MB,
+// então é carregado do CDN em vez de ser empacotado no build.
+const FFMPEG_CORE_VERSION = "0.12.10";
+const wasmURL = `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/esm/ffmpeg-core.wasm`;
 
 export type CleaningProgress = (
   stage: "loading" | "encoding" | "verifying",
