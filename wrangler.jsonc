@@ -12,5 +12,9 @@
     "VITE_AWS_API_URL": "https://u1qlecg8vl.execute-api.us-east-2.amazonaws.com",
     "VITE_AWS_COGNITO_CLIENT_ID": "5vv5jjam04u8kqbfn9c4guhjv6",
     "VITE_STORAGE_PROVIDER": "aws"
-  }
+  },
+  "routes": [
+    { "pattern": "xn--avana-1ra.online/*", "zone_id": "e5c735c39c4e265fef841b7879427d3e" },
+    { "pattern": "www.xn--avana-1ra.online/*", "zone_id": "e5c735c39c4e265fef841b7879427d3e" }
+  ]
 }
