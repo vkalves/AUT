@@ -125,6 +125,12 @@ export function reason(error: unknown): Exclude<InsightsError, null> {
   }
   return "temporarily_unavailable";
 }
+export function isRateLimited(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = /^meta_(\d+)$/.exec(error.message)?.[1];
+  return code === "4" || code === "17" || code === "32" || code === "613" ||
+    code === "429";
+}
 function isVideo(item: Media) {
   return (
     item.media_type === "VIDEO" ||
@@ -132,11 +138,14 @@ function isVideo(item: Media) {
     item.media_product_type === "REELS"
   );
 }
-async function mediaInsights(id: string, graph: Graph) {
+async function mediaInsights(id: string, graph: Graph, viewsOnly = false) {
+  if (viewsOnly) {
+    return (await graph(`${id}/insights`, { metric: "views" })).data as Metric[];
+  }
   try {
     return (await graph(`${id}/insights`, { metric: MEDIA_METRICS })).data as Metric[];
   } catch (error) {
-    if (reason(error) === "permission_required") throw error;
+    if (reason(error) === "permission_required" || isRateLimited(error)) throw error;
     // One unsupported metric fails the whole call; retry the essential metric only.
     return (await graph(`${id}/insights`, { metric: "views" })).data as Metric[];
   }
@@ -149,6 +158,8 @@ export async function readVideoAnalytics(
 ) {
   let after = cursor;
   let insightsError: InsightsError = null;
+  let rateLimited = false;
+  let expansionRejectedFullMetrics = false;
   let media: Media[] = [];
   let paging: { next?: string; cursors?: { after?: string } } | undefined;
   for (let page = 0; page < MAX_EMPTY_PAGES; page++) {
@@ -164,24 +175,44 @@ export async function readVideoAnalytics(
           fields: `${BASE_FIELDS},insights.metric(${MEDIA_METRICS})`,
         });
       } catch (error) {
+        if (isRateLimited(error)) throw error;
         const failed = reason(error);
         if (failed === "permission_required") {
           insightsError = "permission_required";
           response = await graph(`${graphId}/media`, { ...params, fields: BASE_FIELDS });
         } else if (/^meta_100$/.test(error instanceof Error ? error.message : "")) {
           // Older photos/carousels on the same page can reject secondary insight metrics;
-          // retry core views,likes expansion before falling back to unexpanded media.
+          // retry core views,likes and then views-only expansion before falling back to unexpanded media.
           try {
             response = await graph(`${graphId}/media`, {
               ...params,
               fields: `${BASE_FIELDS},insights.metric(${CORE_MEDIA_METRICS})`,
             });
           } catch (coreErr) {
-            const coreFailed = reason(coreErr);
-            if (coreFailed === "permission_required" || insightsError === null) {
-              insightsError = coreFailed;
+            if (isRateLimited(coreErr)) throw coreErr;
+            if (/^meta_100$/.test(coreErr instanceof Error ? coreErr.message : "")) {
+              try {
+                response = await graph(`${graphId}/media`, {
+                  ...params,
+                  fields: `${BASE_FIELDS},insights.metric(views)`,
+                });
+              } catch (viewsErr) {
+                if (isRateLimited(viewsErr)) throw viewsErr;
+                expansionRejectedFullMetrics = true;
+                const viewsFailed = reason(viewsErr);
+                if (viewsFailed === "permission_required" || insightsError === null) {
+                  insightsError = viewsFailed;
+                }
+                response = await graph(`${graphId}/media`, { ...params, fields: BASE_FIELDS });
+              }
+            } else {
+              expansionRejectedFullMetrics = true;
+              const coreFailed = reason(coreErr);
+              if (coreFailed === "permission_required" || insightsError === null) {
+                insightsError = coreFailed;
+              }
+              response = await graph(`${graphId}/media`, { ...params, fields: BASE_FIELDS });
             }
-            response = await graph(`${graphId}/media`, { ...params, fields: BASE_FIELDS });
           }
         } else {
           if (insightsError === null) insightsError = failed;
@@ -206,11 +237,16 @@ export async function readVideoAnalytics(
         media.slice(offset, offset + 4).map(async (item) => {
           let insights = item.insights?.data;
           // Older/unsupported media can omit expanded insights. Isolate that failure
-          // to this video, and stop retries after a real permission denial.
-          if (!insights && insightsError !== "permission_required") {
+          // to this video, and stop retries after a real permission denial or rate limit.
+          if (!insights && insightsError !== "permission_required" && !rateLimited) {
             try {
-              insights = await mediaInsights(item.id, graph);
+              insights = await mediaInsights(
+                item.id,
+                graph,
+                expansionRejectedFullMetrics,
+              );
             } catch (error) {
+              if (isRateLimited(error)) rateLimited = true;
               const failed = reason(error);
               if (failed === "permission_required" || insightsError === null) {
                 insightsError = failed;
@@ -299,7 +335,9 @@ export async function readAccountOverview(
         return result.data as Metric[];
       } catch (error) {
         note(error);
-        if (insightsError === "permission_required") return [] as Metric[];
+        if (insightsError === "permission_required" || isRateLimited(error)) {
+          return [] as Metric[];
+        }
         // A metric unsupported for this account must not hide the others.
         const each = await Promise.allSettled(
           ACCOUNT_TOTAL_METRICS.map((name) =>

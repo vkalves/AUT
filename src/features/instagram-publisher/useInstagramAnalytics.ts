@@ -41,6 +41,7 @@ export async function fetchAnalyticsReport(
           try {
             const next = await publisherRequest<AnalyticsReport>("analytics", {
               account_id: account.account_id,
+              ...(allPages ? { force: true } : {}),
             });
             const result = next.accounts.find((item) =>
               item.account_id === account.account_id
@@ -115,7 +116,10 @@ export function useInstagramAnalytics(
           const old = previous.accounts.find((item) =>
             item.account_id === account.account_id
           );
-          if (!old || account.unavailable || account.complete) return account;
+          if (!old) return account;
+          // Preserve previously loaded metrics if a background poll hits a transient error/rate limit.
+          if (account.unavailable && !old.unavailable) return old;
+          if (account.unavailable || account.complete) return account;
           const overlaps = account.videos.some((video) =>
             old.videos.some((existing) => existing.id === video.id)
           );
@@ -136,9 +140,9 @@ export function useInstagramAnalytics(
       };
     },
     enabled: !!userId && enabled,
-    staleTime: refreshInterval ?? 30_000,
+    staleTime: refreshInterval ?? 120_000,
     refetchInterval: enabled ? refreshInterval : false,
-    refetchOnWindowFocus: enabled,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   async function loadMore() {

@@ -54,7 +54,7 @@ export function InstagramAnalytics() {
   const { report, loadingMore, loadMore, refreshMetrics } = useInstagramAnalytics(
     user?.id,
     true,
-    30_000,
+    300_000,
   );
   const [period, setPeriod] = useState("all");
   const [folder, setFolder] = useState("*");

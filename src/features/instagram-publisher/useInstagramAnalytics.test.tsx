@@ -194,3 +194,37 @@ it("explicit refresh consults older pages while interval refresh stays bounded",
   hook.unmount();
   client.clear();
 });
+
+it("preserves previously loaded metrics when a background poll returns a transiently unavailable account", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  client.setQueryData(["ig-analytics", "owner"], page(420), {
+    updatedAt: Date.now() - 120_000,
+  });
+  request.mockResolvedValueOnce({
+    checked_at: "2026-12-11",
+    accounts: [{
+      account_id: "a",
+      unavailable: true,
+      complete: false,
+      videos: [],
+    }],
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const hook = renderHook(() => useInstagramAnalytics("owner", true, 300_000), {
+    wrapper,
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(hook.result.current.report.data?.accounts[0]).toMatchObject({
+    unavailable: false,
+    videos: [{ id: "r", views: 420 }],
+  });
+  hook.unmount();
+  client.clear();
+});
+

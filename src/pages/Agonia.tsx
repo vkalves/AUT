@@ -563,7 +563,7 @@ export default function Agonia() {
     return "Olá! Seu espaço está pronto.";
   }, [dashHour]);
 
-  const { report: viewsReport, loadingMore: viewsLoadingMore, loadMore: loadMoreViews, refreshMetrics: refreshViews } = useInstagramAnalytics(user?.id, section === "dashboard", 60_000);
+  const { report: viewsReport, loadingMore: viewsLoadingMore, loadMore: loadMoreViews, refreshMetrics: refreshViews } = useInstagramAnalytics(user?.id, section === "dashboard", 300_000);
   const publishedToday = usePublishedReelsToday(user?.id, section === "dashboard", settings.timezone);
   const reels = useMemo(() => reelMetrics(accounts.map(a => a.id), viewsReport.data), [accounts, viewsReport.data]);
   const accountViewsMetrics = useMemo(() => {
@@ -1027,18 +1027,18 @@ export default function Agonia() {
             <div className="stat-card tone-purple">
               <span className="stat-icon"><Play className="h-4 w-4" /></span>
               <div className="label">Visualizações de Reels</div>
-              <div className="value" aria-label="Visualizações de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada minuto; use Atualizar métricas para consultar o histórico.">
+              <div className="value" aria-label="Visualizações de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada 5 minutos; use Atualizar métricas para consultar o histórico.">
                 {viewsReport.isPending ? "…" : reels.views.value?.toLocaleString("pt-BR") ?? "—"}
               </div>
-              <span className="col-span-2 text-xs text-muted-foreground">{viewsReport.isError ? "Falha ao atualizar" : viewsReport.isPending ? "Consultando Instagram…" : reels.views.value === null ? "Métrica indisponível" : reels.views.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada minuto"}</span>
+              <span className="col-span-2 text-xs text-muted-foreground">{viewsReport.isError ? "Falha ao atualizar" : viewsReport.isPending ? "Consultando Instagram…" : reels.views.value === null ? "Métrica indisponível" : reels.views.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada 5 min"}</span>
             </div>
             <div className="stat-card tone-blue">
               <span className="stat-icon"><Heart className="h-4 w-4" /></span>
               <div className="label">Curtidas de Reels</div>
-              <div className="value" aria-label="Curtidas de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada minuto; use Atualizar métricas para consultar o histórico.">
+              <div className="value" aria-label="Curtidas de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada 5 minutos; use Atualizar métricas para consultar o histórico.">
                 {viewsReport.isPending ? "…" : reels.likes.value?.toLocaleString("pt-BR") ?? "—"}
               </div>
-              <span className="col-span-2 text-xs text-muted-foreground">{viewsReport.isError ? "Falha ao atualizar" : viewsReport.isPending ? "Consultando Instagram…" : reels.likes.value === null ? "Métrica indisponível" : reels.likes.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada minuto"}</span>
+              <span className="col-span-2 text-xs text-muted-foreground">{viewsReport.isError ? "Falha ao atualizar" : viewsReport.isPending ? "Consultando Instagram…" : reels.likes.value === null ? "Métrica indisponível" : reels.likes.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada 5 min"}</span>
             </div>
             <div className="stat-card tone-green">
               <span className="stat-icon"><CheckCircle2 className="h-4 w-4" /></span>

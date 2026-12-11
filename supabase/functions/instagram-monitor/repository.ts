@@ -26,7 +26,9 @@ export function createMonitorRepository(
         typeof update.candidate === "string" &&
         typeof update.state === "string" &&
         update.candidate !== update.state;
-      const nextDelayMs = confirmingFailure ? 30_000 : 60_000;
+      // Keep healthy checks at 3 min (20 calls/hr/account) so Meta's 200/hr BUC
+      // quota stays available for publishing and analytics; confirm failures fast.
+      const nextDelayMs = confirmingFailure ? 30_000 : 180_000;
       checked(
         await db.from("ig_account_health").update({
           ...update,

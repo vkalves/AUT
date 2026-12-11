@@ -326,3 +326,53 @@ it("falls back to core views,likes media expansion on meta_100 and reads days_28
   expect(overview.insights).toMatchObject({ views: 320, reach: 210 });
 });
 
+it("falls back to views-only media expansion when views,likes also rejects with meta_100", async () => {
+  const graph = vi.fn(async (path: string, params: Record<string, string>) => {
+    if (path === "profile/media") {
+      if (params.fields.includes("insights.metric(views,likes")) {
+        throw new Error("meta_100");
+      }
+      if (params.fields.includes("insights.metric(views)")) {
+        return {
+          data: [{
+            id: "reel-views-only",
+            media_type: "VIDEO",
+            media_product_type: "REELS",
+            timestamp: "2026-12-01T10:00:00+0000",
+            like_count: 14,
+            insights: { data: [{ name: "views", values: [{ value: 780 }] }] },
+          }],
+        };
+      }
+    }
+    throw new Error(`unexpected ${path}`);
+  });
+  const media = await readVideoAnalytics("owner", "profile", graph);
+  expect(media.insights_error).toBeNull();
+  expect(media.videos[0]).toMatchObject({ id: "reel-views-only", views: 780, likes: 14 });
+  expect(graph).toHaveBeenCalledTimes(3);
+});
+
+it("stops retrying immediately on Meta rate-limit errors in video analytics and account overview", async () => {
+  const mediaGraph = vi.fn(async () => {
+    throw new Error("meta_4");
+  });
+  await expect(readVideoAnalytics("owner", "profile", mediaGraph)).rejects.toThrow("meta_4");
+  expect(mediaGraph).toHaveBeenCalledTimes(1);
+
+  const overviewGraph = vi.fn(async (path: string, params: Record<string, string>) => {
+    if (path === "profile") {
+      return { id: "profile", username: "acc", followers_count: 500, media_count: 10 };
+    }
+    if (path === "profile/insights" && params.metric_type === "total_value") {
+      throw new Error("meta_17");
+    }
+    throw new Error("meta_17");
+  });
+  const overview = await readAccountOverview("profile", overviewGraph);
+  expect(overview.profile?.followers_count).toBe(500);
+  // Only the 4 initial parallel calls (profile, totals, reach, follower_count) — no 7-metric fan-out.
+  expect(overviewGraph).toHaveBeenCalledTimes(4);
+});
+
+

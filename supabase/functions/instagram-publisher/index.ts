@@ -11,6 +11,7 @@ import {
   type AccountProfile,
   readAccountOverview,
   readVideoAnalytics,
+  reason as analyticsErrorReason,
 } from "./analytics.ts";
 import { dayWindow } from "./day-window.ts";
 import { readSharedFlowProgress } from "./shared-flow-progress.ts";
@@ -775,6 +776,23 @@ async function processJob(partition: WorkerPartition) {
   }
   return { processed: 1 };
 }
+const ANALYTICS_CACHE_TTL_MS = 90_000;
+const PUBLISHED_TODAY_CACHE_TTL_MS = 60_000;
+const analyticsCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+const publishedTodayCache = new Map<string, { expiresAt: number; payload: PublishedTodayReport }>();
+function cacheSet<T>(map: Map<string, { expiresAt: number; payload: T }>, key: string, payload: T, ttlMs: number, maxEntries: number) {
+  const now = Date.now();
+  if (map.size >= maxEntries) {
+    for (const [k, entry] of map) {
+      if (entry.expiresAt <= now) map.delete(k);
+    }
+    if (map.size >= maxEntries) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }
+  map.set(key, { expiresAt: now + ttlMs, payload });
+}
 Deno.serve(async (req) => {
   const origin = req.headers.get("origin") || "";
   const headers = {
@@ -908,6 +926,11 @@ Deno.serve(async (req) => {
       const timezone = typeof body.timezone === "string"
         ? body.timezone
         : "America/Fortaleza";
+      const pubCacheKey = `${user.id}:${timezone}`;
+      const cachedPub = body.force === true ? undefined : publishedTodayCache.get(pubCacheKey);
+      if (cachedPub && cachedPub.expiresAt > now) {
+        return reply(cachedPub.payload);
+      }
       const { start, end } = dayWindow(timezone, now);
       const owned = checked(
         await db.from("ig_publisher_connections").select("account_id").eq(
@@ -955,15 +978,17 @@ Deno.serve(async (req) => {
           ),
         );
       }
-      return reply(
-        {
-          accounts,
-          start_at: new Date(start).toISOString(),
-          end_at: new Date(end).toISOString(),
-          checked_at: new Date(now).toISOString(),
-          timezone,
-        } satisfies PublishedTodayReport,
-      );
+      const reportPayload: PublishedTodayReport = {
+        accounts,
+        start_at: new Date(start).toISOString(),
+        end_at: new Date(end).toISOString(),
+        checked_at: new Date(now).toISOString(),
+        timezone,
+      };
+      if (accounts.some((a) => !a.unavailable)) {
+        cacheSet(publishedTodayCache, pubCacheKey, reportPayload, PUBLISHED_TODAY_CACHE_TTL_MS, 200);
+      }
+      return reply(reportPayload);
     }
     if (body.action === "analytics") {
       const owned = checked(
@@ -977,25 +1002,47 @@ Deno.serve(async (req) => {
         accounts: owned.map(account => ({account_id:account.account_id,videos:[],complete:false,unavailable:false})),
       });
       const accounts = [];
+      const force = body.force === true;
       for (
         const account of owned.filter((a) =>
           !body.account_id || a.account_id === body.account_id
         )
       ) {
+        const after = typeof body.after === "string" && body.after.length <= 2000
+          ? body.after
+          : undefined;
+        const cacheKey = `${user.id}:${account.account_id}:${after ?? ""}`;
+        const cached = !force ? analyticsCache.get(cacheKey) : undefined;
+        if (cached && cached.expiresAt > Date.now()) {
+          accounts.push(cached.payload);
+          continue;
+        }
         try {
           const { c, token } = await credential(account.account_id);
           const read = (path: string, params: Record<string, string>) =>
             graph(path, token, params, false, c.provider);
-          const after = typeof body.after === "string" && body.after.length <= 2000
-            ? body.after
-            : undefined;
           // Account counters are only read with the first page; later pages only add videos.
-          const [result, overview] = await Promise.all([
+          // Run independently so a /media failure does not discard profile/followers overview.
+          const [videoOutcome, overviewOutcome] = await Promise.allSettled([
             readVideoAnalytics(account.account_id, c.graph_id, read, after),
             after
               ? Promise.resolve(null)
-              : readAccountOverview(c.graph_id, read).catch(() => null),
+              : readAccountOverview(c.graph_id, read),
           ]);
+          const overview = overviewOutcome.status === "fulfilled"
+            ? overviewOutcome.value
+            : null;
+          if (videoOutcome.status === "rejected" && !overview?.profile && !overview?.insights) {
+            throw videoOutcome.reason;
+          }
+          const result = videoOutcome.status === "fulfilled"
+            ? videoOutcome.value
+            : {
+              videos: [],
+              complete: false,
+              nextCursor: null,
+              insights_error: analyticsErrorReason(videoOutcome.reason),
+            };
           await syncLiveAccountHealth(account.account_id, user.id, { ok: true });
           const followersHistory = overview?.profile
             ? await recordFollowerSnapshot(
@@ -1029,7 +1076,7 @@ Deno.serve(async (req) => {
               }
             }
           }
-          accounts.push({
+          const entry = {
             account_id: account.account_id,
             ...result,
             insights_error: result.insights_error ??
@@ -1042,7 +1089,11 @@ Deno.serve(async (req) => {
               }
               : {}),
             unavailable: false,
-          });
+          };
+          if (videoOutcome.status === "fulfilled") {
+            cacheSet(analyticsCache, cacheKey, entry, ANALYTICS_CACHE_TTL_MS, 500);
+          }
+          accounts.push(entry);
         } catch (err) {
           const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
             ? err.message

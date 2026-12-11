@@ -58,7 +58,7 @@ describe("Avança — controles dos fluxos existentes", () => {
     await waitFor(() => expect(screen.getByLabelText("Visualizações de Reels")).toHaveTextContent("1.234"));
     expect(screen.getByLabelText("Curtidas de Reels")).toHaveTextContent("56");
     expect(document.querySelectorAll(".stats-grid .stat-card")).toHaveLength(6);
-    expect(mocks.analytics).toHaveBeenCalledWith("visual-qa", true, 60_000);
+    expect(mocks.analytics).toHaveBeenCalledWith("visual-qa", true, 300_000);
   });
   it("exibe a fila real e altera o resumo de publicações ao selecionar o período", async () => {
     const now = new Date();

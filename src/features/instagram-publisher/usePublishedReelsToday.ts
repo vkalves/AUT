@@ -25,8 +25,9 @@ export function usePublishedReelsToday(userId: string | undefined, enabled: bool
     queryKey: ["ig-published-today", userId, timezone, start],
     queryFn: () => publisherRequest<PublishedTodayReport>("published_today", { timezone }),
     enabled: !!userId && enabled,
-    staleTime: 20_000,
-    refetchInterval: enabled ? 20_000 : false,
+    staleTime: 120_000,
+    refetchInterval: enabled ? 120_000 : false,
+    refetchOnWindowFocus: false,
     retry: false,
     select: report => ({ ...report, ...publishedReelsTotal(report) }),
   });
