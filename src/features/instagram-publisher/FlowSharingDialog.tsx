@@ -17,7 +17,6 @@ type FlowParticipant = { account_id: string; username: string };
 type Invitation = {
   name: string;
   trial_reels?: boolean;
-  remaining_slots?: number;
   accounts: { id: string; username: string }[];
 };
 type AcceptResult = { added?: number; queued?: number };
@@ -108,10 +107,6 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
     });
   }
 
-  const remainingSlots = invitation?.remaining_slots;
-  const exceedsCapacity =
-    typeof remainingSlots === "number" && selected.length > remainingSlots;
-
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
@@ -195,20 +190,11 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                     </span>
                   )}
                 </div>
-                {typeof remainingSlots === "number" && remainingSlots === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    Este fluxo já atingiu o limite máximo de 50 contas conectadas.
-                  </p>
-                ) : invitation.accounts.length ? (
+                {invitation.accounts.length ? (
                   <>
                     <p className="text-sm text-muted-foreground">
                       O fluxo poderá publicar nos perfis selecionados conforme a programação definida pelo dono. As contas novas pulam a próxima postagem e começam na seguinte.
                     </p>
-                    {typeof remainingSlots === "number" && remainingSlots < invitation.accounts.length && (
-                      <p className="text-xs text-muted-foreground">
-                        Este fluxo aceita até {remainingSlots} nova(s) conta(s) no momento.
-                      </p>
-                    )}
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="text-muted-foreground">
                         {selected.length} de {invitation.accounts.length} selecionada(s)
@@ -289,12 +275,7 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                         );
                       })}
                     </div>
-                    {exceedsCapacity && (
-                      <p role="alert" className="text-xs text-destructive">
-                        Selecione no máximo {remainingSlots} conta(s) para respeitar o limite do fluxo.
-                      </p>
-                    )}
-                    <Button disabled={busy || !selected.length || exceedsCapacity} onClick={() => void perform(async () => {
+                    <Button disabled={busy || !selected.length} onClick={() => void perform(async () => {
                       const result = await publisherRequest<AcceptResult>("accept_flow_invite", {
                         code: code.trim(),
                         account_ids: selected,

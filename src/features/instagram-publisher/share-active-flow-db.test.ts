@@ -135,6 +135,7 @@ beforeAll(async () => {
   await db.exec(load("20261129000002_ig_account_followers_latest.sql"));
   await db.exec(load("20261129000003_guard_trial_reels.sql"));
   await db.exec(load("20261129000004_fix_share_active_flows.sql"));
+  await db.exec(load("20261129000005_remove_flow_account_limit.sql"));
 }, 30000);
 
 beforeEach(async () => {
@@ -197,14 +198,13 @@ describe("share active flow database lifecycle", () => {
     // Owner cannot join their own flow.
     await expect(rows("select public.ig_preview_flow_invite($1,$2)", [owner, code2])).rejects.toThrow("invalid_flow_invite");
 
-    // Guest previews and sees both connected accounts and remaining capacity.
-    const preview = (await rows<{ p: { name: string; trial_reels: boolean; remaining_slots: number; accounts: { id: string; username: string }[] } }>(
+    // Guest previews and sees both connected accounts.
+    const preview = (await rows<{ p: { name: string; trial_reels: boolean; accounts: { id: string; username: string }[] } }>(
       "select public.ig_preview_flow_invite($1,$2) as p",
       [guest, code2],
     ))[0].p;
     expect(preview.name).toBe("Campanha Ativa");
     expect(preview.trial_reels).toBe(false);
-    expect(preview.remaining_slots).toBe(49);
     expect(preview.accounts.map((a) => a.username)).toEqual(["guest_big", "guest_small"]);
 
     // Guest accepts with one account -> skips first slot, queues second slot.
@@ -281,7 +281,7 @@ describe("share active flow database lifecycle", () => {
     expect(accepted).toEqual({ added: 1, queued: 1 });
   });
 
-  it("enforces the 50-account limit with flow_account_limit_reached", async () => {
+  it("allows adding shared accounts beyond 50 without any flow account limit", async () => {
     const fiftyAccounts = Array.from({ length: 50 }, (_, idx) =>
       `00000000-0000-4000-8000-${String(idx + 100).padStart(12, "0")}`,
     );
@@ -291,15 +291,14 @@ describe("share active flow database lifecycle", () => {
     );
     const code = (await rows<{ code: string }>("select public.ig_create_flow_invite($1,$2) as code", [owner, flowId]))[0].code;
 
-    const preview = (await rows<{ p: { remaining_slots: number } }>(
-      "select public.ig_preview_flow_invite($1,$2) as p",
-      [guest, code],
-    ))[0].p;
-    expect(preview.remaining_slots).toBe(0);
+    const accepted = (await rows<{ r: { added: number; queued: number } }>(
+      "select public.ig_accept_flow_invite($1,$2,$3::uuid[]) as r",
+      [guest, code, [guestEligible, guestLowFollowers]],
+    ))[0].r;
+    expect(accepted).toEqual({ added: 2, queued: 2 });
 
-    await expect(
-      rows("select public.ig_accept_flow_invite($1,$2,$3::uuid[])", [guest, code, [guestEligible]]),
-    ).rejects.toThrow("flow_account_limit_reached");
+    const flowSettings = (await rows<{ settings: { accountIds: string[] } }>("select settings from public.ig_flows where id=$1", [flowId]))[0].settings;
+    expect(flowSettings.accountIds).toHaveLength(52);
   });
 
   it("keeps service-role-only execute permissions on all sharing RPCs", async () => {

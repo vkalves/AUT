@@ -1343,7 +1343,6 @@ Deno.serve(async (req) => {
       }
       if (
         !Array.isArray(body.account_ids) || body.account_ids.length < 1 ||
-        body.account_ids.length > 50 ||
         body.account_ids.some((id: unknown) =>
           typeof id !== "string" ||
           !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
@@ -1364,7 +1363,7 @@ Deno.serve(async (req) => {
     if (body.action === "add_flow_accounts") {
       if (
         !Array.isArray(body.account_ids) || !body.account_ids.length ||
-        body.account_ids.length > 50 || body.account_ids.some((id: unknown) =>
+        body.account_ids.some((id: unknown) =>
           typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)
         )
       ) {

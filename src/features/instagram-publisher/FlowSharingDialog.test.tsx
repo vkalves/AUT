@@ -64,7 +64,6 @@ describe("FlowSharingDialog", () => {
         return {
           name: "Fluxo Teste",
           trial_reels: true,
-          remaining_slots: 10,
           accounts: [{ id: "acc-1", username: "perfil_grande" }],
         };
       }

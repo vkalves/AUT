@@ -63,7 +63,6 @@ export function* buildFlowJobs(
   if (
     !Array.isArray(input.accountIds) ||
     !input.accountIds.length ||
-    input.accountIds.length > 50 ||
     new Set(input.accountIds).size !== input.accountIds.length
   ) {
     throw new Error("invalid_accounts");
