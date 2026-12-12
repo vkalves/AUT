@@ -6,7 +6,9 @@ vi.mock("@/lib/storage", () => ({ storage: { from: () => ({ remove: mocks.remove
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: (table: string) => {
   const result = mocks.results.shift() ?? { data: [], error: null };
   const query = {
-    select: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), neq: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(),
+    select: vi.fn().mockReturnThis(),
+    in: (column: string, value: unknown) => { mocks.filters.push({ table, column, value }); return query; },
+    neq: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(),
     eq: (column: string, value: unknown) => { mocks.filters.push({ table, column, value }); return query; },
     contains: (column: string, value: unknown) => { mocks.filters.push({ table, column, value }); return query; },
     then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve),
@@ -26,12 +28,17 @@ describe("media reference protection", () => {
     await expect(deleteMedia("media", "storage://user/image.jpg", "user")).rejects.toThrow("antes de excluí-la");
     expect(mocks.remove).not.toHaveBeenCalled();
   });
-  it("queries specific references on the server and scopes all checks to the owner", async () => {
+  it("queries specific references on the server and ignores historical failed/uncertain jobs", async () => {
     expect(await mediaInUse("media", "storage://user/image.jpg", "user")).toBe(false);
     expect(mocks.filters.filter((f) => f.column === "user_id")).toHaveLength(5);
     expect(mocks.filters).toContainEqual({ table: "ig_flows", column: "settings", value: { mediaIds: ["media"] } });
     expect(mocks.filters).toContainEqual({ table: "ig_flows", column: "settings->>coverId", value: "media" });
     expect(mocks.filters).toContainEqual({ table: "ig_publication_jobs", column: "cover_url", value: "storage://user/image.jpg" });
+    const jobStatusFilters = mocks.filters.filter((f) => f.table === "ig_publication_jobs" && f.column === "status");
+    expect(jobStatusFilters).toEqual([
+      { table: "ig_publication_jobs", column: "status", value: ["scheduled", "processing"] },
+      { table: "ig_publication_jobs", column: "status", value: ["scheduled", "processing"] },
+    ]);
   });
   it("fails closed if reference checks fail", async () => {
     mocks.results[3] = { data: null, error: new Error("database unavailable") };

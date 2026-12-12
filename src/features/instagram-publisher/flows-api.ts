@@ -341,7 +341,7 @@ export async function setMedia(
     .eq("id", id);
   if (error) throw new Error("Não foi possível salvar a mídia.");
 }
-export async function mediaInUse(id: string, url: string, userId: string) {
+export async function mediaInUseReason(id: string, url: string, userId: string): Promise<string | null> {
   const [activeFlows, activeCovers, pendingJobs, pendingCovers, pendingDrafts] = await Promise.all([
     db
       .from("ig_flows")
@@ -357,19 +357,21 @@ export async function mediaInUse(id: string, url: string, userId: string) {
       .in("state", ["active", "paused"])
       .eq("settings->>coverId", id)
       .limit(1),
+    // Only scheduled/processing jobs still need the file to publish.
+    // Historical failed/uncertain jobs from finished or cancelled flows must not trap media forever.
     db
       .from("ig_publication_jobs")
       .select("id")
       .eq("user_id", userId)
       .contains("media_urls", [url])
-      .in("status", ["scheduled", "processing", "failed", "uncertain"])
+      .in("status", ["scheduled", "processing"])
       .limit(1),
     db
       .from("ig_publication_jobs")
       .select("id")
       .eq("user_id", userId)
       .eq("cover_url", url)
-      .in("status", ["scheduled", "processing", "failed", "uncertain"])
+      .in("status", ["scheduled", "processing"])
       .limit(1),
     db
       .from("instagram_publication_drafts")
@@ -382,12 +384,20 @@ export async function mediaInUse(id: string, url: string, userId: string) {
 
   if (activeFlows.error || activeCovers.error || pendingJobs.error || pendingCovers.error || pendingDrafts.error)
     throw new Error("Não foi possível verificar se esta mídia está em uso.");
-  return Boolean(
-    activeFlows.data?.length || activeCovers.data?.length ||
-    pendingJobs.data?.length ||
-    pendingCovers.data?.length ||
-    pendingDrafts.data?.length
-  );
+  if (activeFlows.data?.length || activeCovers.data?.length) {
+    return "Esta mídia está em uso em uma campanha ativa ou pausada. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+  }
+  if (pendingJobs.data?.length || pendingCovers.data?.length) {
+    return "Esta mídia está em uma postagem agendada ou em processamento. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+  }
+  if (pendingDrafts.data?.length) {
+    return "Esta mídia está em um rascunho ativo. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+  }
+  return null;
+}
+
+export async function mediaInUse(id: string, url: string, userId: string) {
+  return Boolean(await mediaInUseReason(id, url, userId));
 }
 
 export async function loadLibraryMedia(userId: string): Promise<Media[]> {
@@ -407,17 +417,17 @@ export async function deleteMedia(id: string, url: string, userId: string) {
   const prefix = `storage://${userId}/`;
   if (!url.startsWith(prefix) || url.includes(".."))
     throw new Error("Não foi possível validar o arquivo desta mídia.");
-  if (await mediaInUse(id, url, userId))
-    throw new Error(
-      "Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.",
-    );
+  const blockedReason = await mediaInUseReason(id, url, userId);
+  if (blockedReason) throw new Error(blockedReason);
 
   const path = url.slice("storage://".length);
   const { error: storageError } = await storage
     .from("instagram-publisher")
     .remove([path]);
   if (storageError)
-    throw new Error("Não foi possível excluir o arquivo da mídia.");
+    throw new Error(
+      `Não foi possível excluir o arquivo da mídia${storageError.message ? ` (${storageError.message})` : "."}`,
+    );
 
   const { data, error } = await db
     .from("ig_flow_library")
@@ -428,7 +438,7 @@ export async function deleteMedia(id: string, url: string, userId: string) {
     .maybeSingle();
   if (error || !data)
     throw new Error(
-      "O arquivo foi excluído, mas não foi possível remover o registro da biblioteca.",
+      `O arquivo foi excluído, mas não foi possível remover o registro da biblioteca${error?.message ? ` (${error.message})` : "."}`,
     );
 }
 export async function savePrefs(prefs: Prefs) {
