@@ -56,4 +56,51 @@ describe("shared flow participant monitoring", () => {
     const { db } = database({ failure: true });
     await expect(readSharedFlowProgress(db, "guest")).rejects.toThrow("database_error");
   });
+  it("shows soonest upcoming scheduled posts alongside recent published posts when many future posts exist", async () => {
+    const futureScheduled = Array.from({ length: 30 }, (_, i) => ({
+      id: `sched-${String(i).padStart(2, "0")}`,
+      flow_id: "flow",
+      account_id: "account",
+      shared_account_owner: "guest",
+      status: "scheduled",
+      format: "Reel",
+      scheduled_at: new Date(Date.UTC(2026, 11, 20, 30 - i, 0, 0)).toISOString(),
+      published_at: null,
+    }));
+    const pastPublished = Array.from({ length: 5 }, (_, i) => ({
+      id: `pub-${i}`,
+      flow_id: "flow",
+      account_id: "account",
+      shared_account_owner: "guest",
+      status: "published",
+      format: "Reel",
+      scheduled_at: new Date(Date.UTC(2026, 11, 10, 10 - i, 0, 0)).toISOString(),
+      published_at: new Date(Date.UTC(2026, 11, 10, 10 - i, 0, 0)).toISOString(),
+    }));
+    const allRows = [...futureScheduled, ...pastPublished];
+    const db = {
+      rpc: async () => ({ data: [{ flow_id: "flow", flow_name: "Original", account_id: "account", username: "myprofile" }], error: null }),
+      from(table: string) {
+        let start = 0, end = Infinity;
+        const q = {
+          select() { return q; },
+          eq() { return q; },
+          order() { return q; },
+          range(a: number, b: number) { start = a; end = b; return q; },
+          maybeSingle: async () => ({ data: table === "ig_flows" ? { state: "active" } : { account_id: "account" }, error: null }),
+          then(resolve: (value: unknown) => unknown) {
+            return Promise.resolve({ data: allRows.slice(start, end + 1), error: null }).then(resolve);
+          },
+        };
+        return q;
+      },
+    } as unknown as Parameters<typeof readSharedFlowProgress>[0];
+    const [report] = await readSharedFlowProgress(db, "guest");
+    expect(report.counts).toEqual({ scheduled: 30, published: 5 });
+    expect(report.next_at).toBe(futureScheduled[29].scheduled_at);
+    expect(report.recent).toHaveLength(20);
+    // Soonest scheduled post is first, and all 5 published posts are preserved.
+    expect(report.recent[0].id).toBe("sched-29");
+    expect(report.recent.filter((j) => j.status === "published")).toHaveLength(5);
+  });
 });

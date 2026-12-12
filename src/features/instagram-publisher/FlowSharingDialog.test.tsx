@@ -1,0 +1,95 @@
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FlowSharingDialog } from "./FlowSharingDialog";
+
+const request = vi.hoisted(() => vi.fn());
+vi.mock("./api", () => ({ publisherRequest: request }));
+
+function mount(target: { id: string; name: string } | null, onChanged = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    onChanged,
+    ...render(
+      <QueryClientProvider client={client}>
+        <FlowSharingDialog target={target} userId="user-1" onClose={vi.fn()} onChanged={onChanged} />
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+describe("FlowSharingDialog", () => {
+  beforeEach(() => {
+    request.mockReset();
+  });
+
+  it("lets the flow owner generate, regenerate, and remove participating shared accounts", async () => {
+    request.mockImplementation(async (action: string) => {
+      if (action === "list_flow_participants") {
+        return [{ account_id: "acc-guest", username: "convidado" }];
+      }
+      if (action === "create_flow_invite") {
+        return { code: "a".repeat(32) };
+      }
+      if (action === "revoke_shared_flow_account") {
+        return { ok: true };
+      }
+      return [];
+    });
+
+    const { onChanged } = mount({ id: "flow-1", name: "Campanha Principal" });
+
+    expect(await screen.findByText("@convidado")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Gerar código" }));
+    expect(await screen.findByDisplayValue("a".repeat(32))).toBeInTheDocument();
+
+    // Regenerating replaces the code with a new one.
+    request.mockImplementationOnce(async () => ({ code: "b".repeat(32) }));
+    fireEvent.click(screen.getByRole("button", { name: "Gerar novo código" }));
+    expect(await screen.findByDisplayValue("b".repeat(32))).toBeInTheDocument();
+
+    // Owner removes participating account.
+    fireEvent.click(screen.getByRole("button", { name: "Remover conta" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(request).toHaveBeenCalledWith("revoke_shared_flow_account", {
+      id: "flow-1",
+      account_id: "acc-guest",
+    });
+  });
+
+  it("lets a guest preview a Reels Teste invite, select accounts, and see sync counts", async () => {
+    request.mockImplementation(async (action: string) => {
+      if (action === "list_shared_flow_accounts") return [];
+      if (action === "preview_flow_invite") {
+        return {
+          name: "Fluxo Teste",
+          trial_reels: true,
+          remaining_slots: 10,
+          accounts: [{ id: "acc-1", username: "perfil_grande" }],
+        };
+      }
+      if (action === "accept_flow_invite") {
+        return { added: 1, queued: 4 };
+      }
+      return [];
+    });
+
+    const { onChanged } = mount(null);
+
+    fireEvent.change(screen.getByLabelText("Código do fluxo"), {
+      target: { value: `  ${"c".repeat(32)}  ` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Buscar fluxo" }));
+
+    expect(await screen.findByText("Reels Teste (+200 seguidores)")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("@perfil_grande"));
+    fireEvent.click(screen.getByRole("button", { name: "Autorizar e sincronizar contas" }));
+
+    expect(await screen.findByText("1 conta(s) sincronizada(s) com o fluxo (4 postagem(ns) na fila).")).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith("accept_flow_invite", {
+      code: "c".repeat(32),
+      account_ids: ["acc-1"],
+    });
+    expect(onChanged).toHaveBeenCalled();
+  });
+});

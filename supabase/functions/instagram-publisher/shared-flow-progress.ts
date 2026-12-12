@@ -38,7 +38,9 @@ export async function readSharedFlowProgress(db: Database, userId: string): Prom
     if (!flow) continue;
     const counts: Record<string, number> = {};
     let nextAt: string | null = null;
-    const recent: SharedFlowProgress["recent"] = [];
+    let nextAtMs = Infinity;
+    const recentCompleted: SharedFlowProgress["recent"] = [];
+    const upcomingScheduled: SharedFlowProgress["recent"] = [];
     for (let start = 0; ; start += 500) {
       const jobs = checked(await db.from("ig_publication_jobs")
         .select("id,status,format,scheduled_at,published_at")
@@ -49,11 +51,30 @@ export async function readSharedFlowProgress(db: Database, userId: string): Prom
       if (!jobs) throw new Error("database_error");
       for (const job of jobs) {
         counts[job.status] = (counts[job.status] ?? 0) + 1;
-        if (job.status === "scheduled" && (!nextAt || job.scheduled_at < nextAt)) nextAt = job.scheduled_at;
-        if (recent.length < 20) recent.push(job);
+        if (job.status === "scheduled") {
+          const ts = Date.parse(job.scheduled_at);
+          if (!nextAt || (Number.isFinite(ts) && ts < nextAtMs) || (!Number.isFinite(ts) && job.scheduled_at < nextAt)) {
+            nextAt = job.scheduled_at;
+            nextAtMs = ts;
+          }
+          upcomingScheduled.push(job);
+          if (upcomingScheduled.length > 20) {
+            upcomingScheduled.sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id.localeCompare(b.id));
+            upcomingScheduled.length = 20;
+          }
+        } else if (recentCompleted.length < 20) {
+          recentCompleted.push(job);
+        }
       }
       if (jobs.length < 500) break;
     }
+    upcomingScheduled.sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id.localeCompare(b.id));
+    const upcomingTake = Math.min(upcomingScheduled.length, Math.max(5, 20 - recentCompleted.length));
+    const completedTake = Math.min(recentCompleted.length, 20 - upcomingTake);
+    const recent = [
+      ...upcomingScheduled.slice(0, upcomingTake),
+      ...recentCompleted.slice(0, completedTake),
+    ];
     // Recheck current membership so revocation during a long read removes access.
     const active = checked(await db.from("ig_flow_shared_accounts").select("account_id")
       .eq("flow_id", share.flow_id).eq("account_id", share.account_id)

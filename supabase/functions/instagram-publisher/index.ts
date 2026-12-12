@@ -47,6 +47,9 @@ function checked<T>({ data, error }: { data: T; error: unknown }): T {
       "invalid_accounts",
       "account_not_connected",
       "flow_too_large",
+      "trial_followers_required",
+      "flow_account_limit_reached",
+      "invalid_trial_media",
     ].includes(String(error.message))
   ) throw new Error(String(error.message));
   if (error) throw new Error("database_error");
@@ -1284,6 +1287,7 @@ Deno.serve(async (req) => {
     }
     if (
       body.action === "create_flow_invite" ||
+      body.action === "list_flow_participants" ||
       body.action === "revoke_shared_flow_account"
     ) {
       const validId = (value: unknown) =>
@@ -1298,6 +1302,16 @@ Deno.serve(async (req) => {
           }),
         );
         return reply({ code });
+      }
+      if (body.action === "list_flow_participants") {
+        return reply(
+          checked(
+            await db.rpc("ig_list_flow_participants", {
+              p_user: user.id,
+              p_flow: body.id,
+            }),
+          ),
+        );
       }
       if (!validId(body.account_id)) throw new Error("invalid_accounts");
       checked(
