@@ -28,4 +28,23 @@ describe("participant progress panel", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.queryByRole("region", { name: "Acompanhamento de fluxos compartilhados" })).not.toBeInTheDocument();
   });
+  it("starts collapsed in a compact summary bar when more than 3 accounts are shared and expands on click", async () => {
+    request.mockResolvedValue(
+      Array.from({ length: 5 }, (_, i) => ({
+        flow_id: "flow",
+        flow_name: "1 bianca",
+        state: "active",
+        account_id: `acc-${i}`,
+        username: `perfil_${i}`,
+        counts: { published: 1, scheduled: 10 },
+        next_at: "2026-12-12T15:00:00Z",
+        recent: [],
+      })),
+    );
+    show();
+    expect(await screen.findByText(/5 conta\(s\) · 5 publicado\(s\) · 50 na fila/)).toBeInTheDocument();
+    expect(screen.queryByText("1 bianca · @perfil_0")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver contas (5)" }));
+    expect(screen.getByText("1 bianca · @perfil_0")).toBeInTheDocument();
+  });
 });

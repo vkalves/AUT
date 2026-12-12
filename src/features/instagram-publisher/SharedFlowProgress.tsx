@@ -1,5 +1,8 @@
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { publisherRequest } from "./api";
 import type { SharedFlowProgress as Progress } from "../../../supabase/functions/instagram-publisher/shared-flow-progress";
 
@@ -8,42 +11,194 @@ const labels: Record<string, string> = {
   scheduled: "Na fila", processing: "Publicando", published: "Publicado",
   failed: "Falhou", uncertain: "Precisa de revisão", cancelled: "Cancelado",
 };
+
 function date(value: string) {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
 export function SharedFlowProgress({ userId }: { userId: string }) {
+  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
+  const [filter, setFilter] = useState("");
   const query = useQuery({
     queryKey: ["ig-shared-flow-progress", userId],
     queryFn: () => publisherRequest<Progress[]>("shared_flow_progress"),
     refetchInterval: 30000,
   });
-  if (query.isSuccess && !query.data?.length) return null;
-  return <section className="operation-panel ig-panel space-y-3" aria-label="Acompanhamento de fluxos compartilhados">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-sm font-semibold">Fluxos compartilhados comigo</h2>
-      <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Atualizar acompanhamento</Button>
-    </div>
-    {query.isLoading && <p role="status" className="text-sm">Carregando acompanhamento…</p>}
-    {query.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível atualizar o acompanhamento. Tente novamente.</p> :
-      !query.isLoading && !query.data?.length && <p className="text-sm text-muted-foreground">Ao participar de um fluxo e autorizar suas contas, o acompanhamento aparecerá aqui.</p>}
-    {!query.isError && query.data?.map(item => <article key={item.flow_id + item.account_id} className="space-y-2 rounded-md border border-border p-3">
-      <h3 className="text-sm font-medium">{item.flow_name} · @{item.username}</h3>
-      <p className="text-sm">{labels[item.state] ?? item.state}</p>
-      <p className="text-xs text-muted-foreground">
-        {item.counts.published ?? 0} publicado(s) · {item.counts.scheduled ?? 0} na fila · {item.counts.processing ?? 0} publicando · {(item.counts.failed ?? 0) + (item.counts.uncertain ?? 0)} para revisão · {item.counts.cancelled ?? 0} cancelado(s)
-      </p>
-      {item.next_at && <p className="text-xs">Próximo horário previsto: {date(item.next_at)}{item.state !== "active" && " · aguardando retomada do fluxo"}</p>}
-      <details>
-        <summary className="cursor-pointer text-sm">Ver últimas publicações e agendamentos</summary>
-        <ul className="mt-2 space-y-2 text-xs">
-          {item.recent.map(job => <li key={job.id} className="flex flex-wrap justify-between gap-2 border-t border-border pt-2">
-            <span>{job.format} · {labels[job.status] ?? job.status}</span>
-            <span>{job.published_at ? `Publicado em ${date(job.published_at)}` : `Previsto para ${date(job.scheduled_at)}`}</span>
-          </li>)}
-        </ul>
-        {!item.recent.length && <p className="mt-2 text-xs text-muted-foreground">Nenhuma publicação registrada para esta conta neste fluxo.</p>}
-      </details>
-    </article>)}
-  </section>;
+
+  const items = query.data ?? [];
+  const summary = useMemo(() => {
+    let published = 0;
+    let scheduled = 0;
+    let processing = 0;
+    let review = 0;
+    let nextAt: string | null = null;
+    let nextAtMs = Infinity;
+    const flowIds = new Set<string>();
+    for (const item of items) {
+      flowIds.add(item.flow_id);
+      published += item.counts.published ?? 0;
+      scheduled += item.counts.scheduled ?? 0;
+      processing += item.counts.processing ?? 0;
+      review += (item.counts.failed ?? 0) + (item.counts.uncertain ?? 0);
+      if (item.next_at) {
+        const ts = Date.parse(item.next_at);
+        if (!nextAt || (Number.isFinite(ts) && ts < nextAtMs)) {
+          nextAt = item.next_at;
+          nextAtMs = ts;
+        }
+      }
+    }
+    return { flows: flowIds.size, accounts: items.length, published, scheduled, processing, review, nextAt };
+  }, [items]);
+
+  const filtered = useMemo(() => {
+    const term = filter.trim().toLowerCase();
+    if (!term) return items;
+    return items.filter(
+      (item) =>
+        item.username.toLowerCase().includes(term) ||
+        item.flow_name.toLowerCase().includes(term),
+    );
+  }, [items, filter]);
+
+  if (query.isSuccess && !items.length) return null;
+
+  const isExpanded = expandedOverride ?? items.length <= 3;
+
+  return (
+    <section
+      className="operation-panel ig-panel space-y-2 !p-3"
+      aria-label="Acompanhamento de fluxos compartilhados"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          {items.length > 0 ? (
+            <button
+              type="button"
+              className="flex items-center gap-1.5 text-left text-xs font-semibold text-foreground hover:opacity-80"
+              aria-expanded={isExpanded}
+              onClick={() => setExpandedOverride(!isExpanded)}
+            >
+              {isExpanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+              <span>Fluxos compartilhados comigo</span>
+            </button>
+          ) : (
+            <h2 className="text-xs font-semibold">Fluxos compartilhados comigo</h2>
+          )}
+          {!query.isError && items.length > 0 && (!isExpanded || items.length > 1) && (
+            <span className="text-[11px] tabular-nums text-muted-foreground">
+              {summary.accounts} conta(s) · {summary.published} publicado(s) · {summary.scheduled} na fila
+              {summary.processing > 0 ? ` · ${summary.processing} publicando` : ""}
+              {summary.review > 0 ? ` · ${summary.review} revisão` : ""}
+              {summary.nextAt ? ` · Próx: ${date(summary.nextAt)}` : ""}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {!query.isError && items.length > 3 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={() => setExpandedOverride(!isExpanded)}
+            >
+              {isExpanded ? "Recolher" : `Ver contas (${items.length})`}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-xs"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw size={12} className="mr-1" aria-hidden="true" />
+            Atualizar acompanhamento
+          </Button>
+        </div>
+      </div>
+
+      {query.isLoading && <p role="status" className="text-xs text-muted-foreground">Carregando acompanhamento…</p>}
+      {query.isError && (
+        <p role="alert" className="text-xs text-destructive">
+          Não foi possível atualizar o acompanhamento. Tente novamente.
+        </p>
+      )}
+
+      {!query.isError && items.length > 0 && isExpanded && (
+        <div className="space-y-2 pt-1">
+          {items.length > 6 && (
+            <Input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="Filtrar por @conta ou nome do fluxo…"
+              aria-label="Filtrar contas compartilhadas"
+              className="h-7 max-w-xs text-xs"
+            />
+          )}
+          <div className="grid max-h-72 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+            {filtered.map((item) => (
+              <article
+                key={item.flow_id + item.account_id}
+                className="space-y-1 rounded-md border border-border/80 bg-background/40 px-2.5 py-2"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <h3 className="truncate text-xs font-medium" title={`${item.flow_name} · @${item.username}`}>
+                    {item.flow_name} · @{item.username}
+                  </h3>
+                  <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {labels[item.state] ?? item.state}
+                  </span>
+                </div>
+                <p className="text-[11px] tabular-nums text-muted-foreground">
+                  {item.counts.published ?? 0} publicado(s) · {item.counts.scheduled ?? 0} na fila
+                  {(item.counts.processing ?? 0) > 0 ? ` · ${item.counts.processing} publicando` : ""}
+                  {(item.counts.failed ?? 0) + (item.counts.uncertain ?? 0) > 0
+                    ? ` · ${(item.counts.failed ?? 0) + (item.counts.uncertain ?? 0)} revisão`
+                    : ""}
+                  {(item.counts.cancelled ?? 0) > 0 ? ` · ${item.counts.cancelled} cancelado(s)` : ""}
+                </p>
+                {item.next_at && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Próx: {date(item.next_at)}
+                    {item.state !== "active" && " · aguardando retomada do fluxo"}
+                  </p>
+                )}
+                <details className="pt-0.5">
+                  <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
+                    Ver últimas publicações e agendamentos
+                  </summary>
+                  <ul className="mt-1.5 max-h-36 space-y-1 overflow-y-auto text-[11px]">
+                    {item.recent.map((job) => (
+                      <li
+                        key={job.id}
+                        className="flex flex-wrap justify-between gap-1 border-t border-border/60 pt-1"
+                      >
+                        <span>
+                          {job.format} · {labels[job.status] ?? job.status}
+                        </span>
+                        <span className="tabular-nums text-muted-foreground">
+                          {job.published_at
+                            ? `Publicado em ${date(job.published_at)}`
+                            : `Previsto para ${date(job.scheduled_at)}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {!item.recent.length && (
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      Nenhuma publicação registrada para esta conta neste fluxo.
+                    </p>
+                  )}
+                </details>
+              </article>
+            ))}
+          </div>
+          {!filtered.length && (
+            <p className="text-xs text-muted-foreground">Nenhuma conta encontrada para "{filter}".</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
