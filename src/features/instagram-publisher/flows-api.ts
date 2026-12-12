@@ -345,18 +345,18 @@ export async function mediaInUseReason(id: string, url: string, userId: string):
   const [activeFlows, activeCovers, pendingJobs, pendingCovers, pendingDrafts] = await Promise.all([
     db
       .from("ig_flows")
-      .select("id")
+      .select("id,name,state")
       .eq("user_id", userId)
       .in("state", ["active", "paused"])
       .contains("settings", { mediaIds: [id] })
-      .limit(1),
+      .limit(10),
     db
       .from("ig_flows")
-      .select("id")
+      .select("id,name,state")
       .eq("user_id", userId)
       .in("state", ["active", "paused"])
       .eq("settings->>coverId", id)
-      .limit(1),
+      .limit(10),
     // Only scheduled/processing jobs still need the file to publish.
     // Historical failed/uncertain jobs from finished or cancelled flows must not trap media forever.
     db
@@ -384,8 +384,24 @@ export async function mediaInUseReason(id: string, url: string, userId: string):
 
   if (activeFlows.error || activeCovers.error || pendingJobs.error || pendingCovers.error || pendingDrafts.error)
     throw new Error("Não foi possível verificar se esta mídia está em uso.");
-  if (activeFlows.data?.length || activeCovers.data?.length) {
-    return "Esta mídia está em uso em uma campanha ativa ou pausada. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+
+  // Flows previously hidden via deleteFlow() may still have stale active/paused rows in DB
+  // if the server stop/delete call failed earlier. Stop them and do not block media deletion.
+  const deletedFlowIds = new Set(readLocalDeletedFlowIds(userId));
+  const rawFlowRefs = [
+    ...((activeFlows.data as unknown as { id: string; name?: string | null; state?: string | null }[] | null) ?? []),
+    ...((activeCovers.data as unknown as { id: string; name?: string | null; state?: string | null }[] | null) ?? []),
+  ];
+  const zombieFlowIds = [...new Set(rawFlowRefs.filter((f) => deletedFlowIds.has(f.id)).map((f) => f.id))];
+  if (zombieFlowIds.length > 0) {
+    await Promise.all(zombieFlowIds.map((flowId) => cancelFlow(flowId).catch(() => null)));
+  }
+  const liveFlowRefs = rawFlowRefs.filter((f) => !deletedFlowIds.has(f.id));
+  if (liveFlowRefs.length > 0) {
+    const first = liveFlowRefs[0];
+    const label = first.name?.trim() ? ` "${first.name.trim()}"` : "";
+    const status = first.state === "paused" ? "pausada" : "ativa";
+    return `Esta mídia está em uso na campanha${label} (${status}). Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.`;
   }
   if (pendingJobs.data?.length || pendingCovers.data?.length) {
     return "Esta mídia está em uma postagem agendada ou em processamento. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
