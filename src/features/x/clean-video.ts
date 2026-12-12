@@ -8,9 +8,14 @@ import {
 import { readBlobBytes } from "./read-blob";
 
 // A Cloudflare limita arquivos estáticos a 25 MiB. O WASM do FFmpeg tem 32 MB,
-// então é carregado do CDN em vez de ser empacotado no build.
+// então é carregado do CDN com fallback e persistido no Cache API do navegador.
 const FFMPEG_CORE_VERSION = "0.12.10";
-const wasmURL = `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/esm/ffmpeg-core.wasm`;
+const FFMPEG_CACHE_NAME = `avanca-ffmpeg-core-${FFMPEG_CORE_VERSION}`;
+const wasmURLs = [
+  `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/esm/ffmpeg-core.wasm`,
+  `https://unpkg.com/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/esm/ffmpeg-core.wasm`,
+];
+const wasmURL = wasmURLs[0];
 
 export type CleaningProgress = (
   stage: "loading" | "encoding" | "verifying",
@@ -28,15 +33,59 @@ const waiters: Array<(reused: FFmpeg | undefined) => void> = [];
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let cachedRuntimeUrls: Promise<{ coreURL: string; wasmURL: string }> | null = null;
 
-async function fetchBlobUrl(url: string, mime: string): Promise<string> {
-  const response = await fetch(url, { cache: "force-cache" });
-  if (!response.ok) throw new Error("wasm_fetch_failed");
-  const buffer = await response.arrayBuffer();
+function effectiveConcurrency(): number {
+  if (
+    typeof navigator === "undefined" ||
+    (typeof import.meta !== "undefined" &&
+      (import.meta as { env?: { MODE?: string } }).env?.MODE === "test")
+  ) {
+    return VIDEO_CLEAN_CONCURRENCY;
+  }
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const cores = navigator.hardwareConcurrency;
+  if ((typeof memory === "number" && memory <= 4) || (typeof cores === "number" && cores <= 4)) {
+    return 2;
+  }
+  return VIDEO_CLEAN_CONCURRENCY;
+}
+
+async function fetchCachedBytes(urls: string[]): Promise<ArrayBuffer> {
+  const cacheKey = urls[0];
+  let cache: Cache | null = null;
+  if (typeof caches !== "undefined") {
+    try {
+      cache = await caches.open(FFMPEG_CACHE_NAME);
+      const hit = await cache.match(cacheKey);
+      if (hit && hit.ok) {
+        return await hit.arrayBuffer();
+      }
+    } catch {
+      cache = null;
+    }
+  }
+  let lastError: unknown;
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, { cache: "force-cache" });
+      if (!response.ok) throw new Error(`wasm_fetch_failed_${response.status}`);
+      if (cache) {
+        void cache.put(cacheKey, response.clone()).catch(() => {});
+      }
+      return await response.arrayBuffer();
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error("wasm_fetch_failed");
+}
+
+async function fetchBlobUrl(urls: string[], mime: string): Promise<string> {
+  const buffer = await fetchCachedBytes(urls);
   return URL.createObjectURL(new Blob([buffer], { type: mime }));
 }
 
-// Fetch the 32 MB FFmpeg WASM core once into RAM blob: URLs so all 3 concurrent
-// workers instantiate from memory instead of competing on 3 parallel downloads.
+// Fetch the 32 MB FFmpeg WASM core once into persistent Cache API + RAM blob: URLs
+// so all concurrent workers instantiate from memory and reloads stay instant.
 function getRuntimeUrls(): Promise<{ coreURL: string; wasmURL: string }> {
   if (
     typeof window === "undefined" ||
@@ -48,8 +97,8 @@ function getRuntimeUrls(): Promise<{ coreURL: string; wasmURL: string }> {
   }
   if (!cachedRuntimeUrls) {
     cachedRuntimeUrls = Promise.all([
-      fetchBlobUrl(coreURL, "text/javascript"),
-      fetchBlobUrl(wasmURL, "application/wasm"),
+      fetchBlobUrl([coreURL], "text/javascript"),
+      fetchBlobUrl(wasmURLs, "application/wasm"),
     ])
       .then(([core, wasm]) => ({ coreURL: core, wasmURL: wasm }))
       .catch(() => {
@@ -67,7 +116,7 @@ export function warmVideoCleaner(): void {
 
 function acquireEngine(): Promise<FFmpeg> {
   clearTimeout(idleTimer);
-  if (activeCount < VIDEO_CLEAN_CONCURRENCY) {
+  if (activeCount < effectiveConcurrency()) {
     activeCount += 1;
     return Promise.resolve(idleEngines.pop() ?? new FFmpeg());
   }

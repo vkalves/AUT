@@ -100,7 +100,11 @@ export function stripMp4MetadataBoxes(input: Uint8Array, { inPlace = false, requ
       if (!Number.isSafeInteger(size) || size < header || p + size > end) throw invalid();
       const kind = tag(bytes, p + 4), body = p + header, limit = p + size;
       if (depth === 0) seen.add(kind);
-      if (["udta", "meta", "uuid", "free", "skip", "id32", "Xtra", "hnti", "hinf", "emsg"].includes(kind)) {
+      if ([
+        "udta", "meta", "uuid", "free", "skip", "id32", "Xtra", "hnti", "hinf", "emsg",
+        "loci", "cprt", "auth", "titl", "dscp", "perf", "gnre", "yrrc", "kywd", "rtng",
+        "albm", "clsf", "chpl", "keys", "ilst",
+      ].includes(kind)) {
         bytes.set([102, 114, 101, 101], p + 4); // free: harmless zero padding
         bytes.fill(0, body, limit);
       } else if (["moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"].includes(kind)) {
@@ -119,7 +123,9 @@ export function stripMp4MetadataBoxes(input: Uint8Array, { inPlace = false, requ
         bytes.fill(0, body + 4, body + 4 + dates);
       } else if (kind === "hdlr") {
         if (body + 24 > limit) throw invalid();
-        bytes.fill(0, body + 24, limit); // Track display name
+        // Zero ISO reserved / QuickTime manufacturer bytes (12..24) and track display name (24..limit),
+        // keeping version/flags (0..4), pre_defined (4..8) and handler_type (8..12) intact.
+        bytes.fill(0, body + 12, limit);
       }
       p = limit;
     }

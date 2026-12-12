@@ -78,6 +78,36 @@ describe("second-pass metadata removal", () => {
     expect(new TextDecoder().decode(result)).not.toContain("PRIVATE");
     expect(result.length).toBe(input.length);
   });
+  it("clears 3GPP/QuickTime location/asset metadata boxes and hdlr manufacturer bytes while keeping handler_type", () => {
+    const hdlrBody = concat(
+      new Uint8Array(8),
+      text("vide"),
+      text("appl"),
+      new Uint8Array(8),
+      text("Core Media Video"),
+    );
+    const input = concat(
+      box("ftyp", text("isom")),
+      box(
+        "moov",
+        concat(
+          box("loci", text("PRIVATE GPS COORDS")),
+          box("cprt", text("PRIVATE AUTHOR")),
+          box("keys", text("PRIVATE KEY")),
+          box("ilst", text("PRIVATE ITEM")),
+          box("trak", box("mdia", box("hdlr", hdlrBody))),
+        ),
+      ),
+      box("mdat", text("PIXELS")),
+    );
+    const result = stripVideoMetadata(input);
+    const decoded = new TextDecoder().decode(result);
+    expect(decoded).not.toContain("PRIVATE");
+    expect(decoded).not.toContain("appl");
+    expect(decoded).not.toContain("Core Media Video");
+    expect(decoded).toContain("vide");
+    expect(result.length).toBe(input.length);
+  });
   it("refuses invalid MP4 lengths or missing media boxes", () => {
     expect(()=>stripVideoMetadata(box("moov"))).toThrow();
     expect(()=>stripVideoMetadata(concat(u32(1000),text("moov")))).toThrow();

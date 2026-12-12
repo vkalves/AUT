@@ -255,6 +255,17 @@ export default function Flows({
     folder: string;
     index: number;
   })[]>([]);
+  const failedUploadJobs = useRef(
+    new Map<
+      number,
+      UploadSource & {
+        name: string;
+        userId: string;
+        kind: Media["kind"];
+        folder: string;
+      }
+    >(),
+  );
   const nextUploadIndex = useRef(0);
   const [uploadInProgress, setUploadInProgress] = useState(false);
   const [flowId, setFlowId] = useState(() => crypto.randomUUID());
@@ -503,7 +514,15 @@ export default function Flows({
     }
     const isFreshBatch =
       activeUploadWorkers.current === 0 && pendingUploads.current.length === 0;
-    const sources: UploadSource[] = sourceUrl ? [{ reelUrl: sourceUrl }] : files.map(file => ({ file }));
+    if (isFreshBatch) failedUploadJobs.current.clear();
+    const rawSources: UploadSource[] = sourceUrl
+      ? [{ reelUrl: sourceUrl }]
+      : files.map(file => ({ file }));
+    // Prioritize fast images ahead of slower video transcodes so mixed batches feel instant.
+    const sources: UploadSource[] = [
+      ...rawSources.filter(s => s.file?.type.startsWith("image/")),
+      ...rawSources.filter(s => !s.file?.type.startsWith("image/")),
+    ];
     const jobs = sources.map(source => ({
       ...source,
       name: source.file?.name ?? `Reel ${parseReelUrl(source.reelUrl).shortcode}`,
@@ -561,11 +580,29 @@ export default function Flows({
             );
             batchCounters.current.saved += result.ids.length;
             batchCounters.current.errors += result.errors.length;
+            if (result.errors.length > 0) {
+              failedUploadJobs.current.set(job.index, {
+                ...(job.file ? { file: job.file } : { reelUrl: job.reelUrl! }),
+                name: job.name,
+                userId: job.userId,
+                kind: job.kind,
+                folder: job.folder,
+              });
+            } else {
+              failedUploadJobs.current.delete(job.index);
+            }
             if (job.kind !== "cover" && result.ids.length > 0) {
               setSelected(previous => [...new Set([...previous, ...result.ids])]);
             }
           } catch (error) {
             batchCounters.current.errors += 1;
+            failedUploadJobs.current.set(job.index, {
+              ...(job.file ? { file: job.file } : { reelUrl: job.reelUrl! }),
+              name: job.name,
+              userId: job.userId,
+              kind: job.kind,
+              folder: job.folder,
+            });
             const message = error instanceof Error ? error.message : "Não foi possível processar o arquivo.";
             setUploadItems(previous => previous.map(entry => entry.index === job.index
               ? { ...entry, status: "error", message } : entry));
@@ -598,6 +635,30 @@ export default function Flows({
     );
     if (needed <= 0) return;
     await Promise.all(Array.from({ length: needed }, () => runUploadWorker()));
+  }
+
+  function retryFailedUpload(targetIndex?: number) {
+    if (!user || uploadInProgress) return;
+    const entries = targetIndex !== undefined
+      ? (failedUploadJobs.current.has(targetIndex)
+        ? [[targetIndex, failedUploadJobs.current.get(targetIndex)!] as const]
+        : [])
+      : [...failedUploadJobs.current.entries()];
+    if (!entries.length) return;
+    const filesToRetry: File[] = [];
+    const reelsToRetry: string[] = [];
+    let targetKind: Media["kind"] = kind;
+    for (const [idx, failed] of entries) {
+      failedUploadJobs.current.delete(idx);
+      targetKind = failed.kind;
+      if (failed.file) filesToRetry.push(failed.file);
+      else if (failed.reelUrl) reelsToRetry.push(failed.reelUrl);
+    }
+    setUploadItems(previous =>
+      previous.filter(item => !entries.some(([idx]) => idx === item.index)),
+    );
+    if (filesToRetry.length) void upload(filesToRetry, targetKind);
+    for (const url of reelsToRetry) void upload([], targetKind, url);
   }
 
   function readSlots(draft: string) {
@@ -1462,49 +1523,95 @@ export default function Flows({
             </div>
 
             {/* Fila de upload (dispensável após concluir) */}
-            {!!uploadItems.length && (
-              <section aria-label="Fila de upload" className="ig-upload-queue">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground">
-                    {uploadItems.filter((item) => item.status === "done").length}/
-                    {uploadItems.length} mídia(s) pronta(s)
-                    {uploadItems.some((item) => item.status === "processing") &&
-                      ` · ${uploadItems.filter((item) => item.status === "processing").length} limpando agora`}
-                    {` · ${uploadItems.filter(item => item.status === "pending").length} na fila`}
-                  </span>
-                  {!uploadInProgress && (
-                    <button
-                      type="button"
-                      onClick={() => setUploadItems([])}
-                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                    >
-                      <X size={12} /> Fechar
-                    </button>
-                  )}
-                </div>
-                <ol className="max-h-28 space-y-1 overflow-y-auto pt-1.5">
-                  {uploadItems.map((item) => (
-                    <li
-                      key={item.index}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="truncate text-muted-foreground">
-                        {item.name}
-                      </span>
-                      <span
-                        className={
-                          item.status === "error"
-                            ? "shrink-0 text-destructive"
-                            : "shrink-0 text-muted-foreground"
-                        }
+            {!!uploadItems.length && (() => {
+              const doneCount = uploadItems.filter((item) => item.status === "done").length;
+              const processingCount = uploadItems.filter((item) => item.status === "processing").length;
+              const pendingCount = uploadItems.filter((item) => item.status === "pending").length;
+              const errorCount = uploadItems.filter((item) => item.status === "error").length;
+              const completedCount = doneCount + errorCount;
+              const pct = Math.round((completedCount / uploadItems.length) * 100);
+              return (
+                <section aria-label="Fila de upload" className="ig-upload-queue">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      {doneCount}/{uploadItems.length} mídia(s) pronta(s)
+                      {processingCount > 0 && ` · ${processingCount} limpando agora`}
+                      {` · ${pendingCount} na fila`}
+                      {errorCount > 0 && ` · ${errorCount} com erro`}
+                    </span>
+                    {!uploadInProgress && (
+                      <div className="flex items-center gap-2">
+                        {errorCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => retryFailedUpload()}
+                            className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-white/10"
+                          >
+                            <RefreshCw size={11} /> Reenviar falhas
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            failedUploadJobs.current.clear();
+                            setUploadItems([]);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          <X size={12} /> Fechar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={pct}
+                  >
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <ol className="max-h-32 space-y-1 overflow-y-auto pt-1.5">
+                    {uploadItems.map((item) => (
+                      <li
+                        key={item.index}
+                        className="flex items-center justify-between gap-2 text-xs"
                       >
-                        {item.message}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            )}
+                        <span className="truncate text-muted-foreground">
+                          {item.name}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span
+                            className={
+                              item.status === "error"
+                                ? "text-destructive"
+                                : item.status === "done"
+                                  ? "text-emerald-400"
+                                  : "text-muted-foreground"
+                            }
+                          >
+                            {item.message}
+                          </span>
+                          {item.status === "error" && !uploadInProgress && failedUploadJobs.current.has(item.index) && (
+                            <button
+                              type="button"
+                              onClick={() => retryFailedUpload(item.index)}
+                              className="inline-flex items-center gap-1 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-foreground hover:bg-white/10"
+                            >
+                              <RefreshCw size={10} /> Tentar novamente
+                            </button>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              );
+            })()}
 
             <LocalMediaPreviews files={chosenFiles} />
 
