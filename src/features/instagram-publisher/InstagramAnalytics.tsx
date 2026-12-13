@@ -19,6 +19,11 @@ import {
 } from "./useInstagramAnalytics";
 import type { VideoMetric } from "../../../supabase/functions/instagram-publisher/analytics";
 import { Button } from "@/components/ui/button";
+import { MediaPreview } from "./MediaPreview";
+import {
+  aggregateMediaMetrics,
+  loadPublishedMediaLookup,
+} from "./top-media-metrics";
 
 const number = (n: number) => n.toLocaleString("pt-BR");
 const signed = (n: number) => `${n >= 0 ? "+" : ""}${number(n)}`;
@@ -141,6 +146,33 @@ export function InstagramAnalytics() {
   );
   const likedVideos = videos.filter((v): v is VideoMetric & { likes: number } =>
     validCount(v.likes),
+  );
+  const [showAllTopMedia, setShowAllTopMedia] = useState(false);
+
+  const allReportVideoIds = useMemo(() => {
+    const ids = (report.data?.accounts ?? [])
+      .flatMap((a) => a.videos)
+      .map((v) => v.id)
+      .filter(Boolean);
+    return [...new Set(ids)].sort();
+  }, [report.data]);
+
+  const mediaLookup = useQuery({
+    queryKey: ["ig-published-media-lookup", user?.id, allReportVideoIds.join(",")],
+    queryFn: () => loadPublishedMediaLookup(user!.id, allReportVideoIds),
+    enabled: !!user && allReportVideoIds.length > 0,
+    staleTime: 120_000,
+    retry: false,
+  });
+
+  const topMedia = useMemo(
+    () =>
+      aggregateMediaMetrics(
+        videos,
+        mediaLookup.data?.jobsByMediaId ?? {},
+        mediaLookup.data?.libraryByUrl ?? {},
+      ),
+    [videos, mediaLookup.data],
   );
 
   const isReelVideo = (v: VideoMetric) =>
@@ -948,6 +980,137 @@ export function InstagramAnalytics() {
                 </table>
               </div>
             </div>
+          </div>
+
+          {/* Top Media Ranking aggregated across all accounts */}
+          <div
+            data-testid="top-media-ranking"
+            aria-label="Mídias com mais visualizações"
+            className="rounded-xl border border-border bg-card p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-medium">
+                  Mídias com mais visualizações
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Total de visualizações, curtidas e postagens da mesma mídia somadas em todas as contas filtradas.
+                </p>
+              </div>
+              {topMedia.length > 10 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setShowAllTopMedia((prev) => !prev)}
+                >
+                  {showAllTopMedia
+                    ? "Mostrar top 10"
+                    : `Ver todas (${topMedia.length})`}
+                </Button>
+              )}
+            </div>
+
+            {mediaLookup.isLoading ? (
+              <p className="py-3 text-xs text-muted-foreground">
+                Agrupando métricas por mídia…
+              </p>
+            ) : !topMedia.length ? (
+              <p className="py-3 text-xs text-muted-foreground">
+                Nenhuma mídia publicada pela plataforma encontrada neste período/filtro.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {(() => {
+                  const maxViews = Math.max(1, topMedia[0]?.totalViews ?? 1);
+                  const visible = showAllTopMedia ? topMedia : topMedia.slice(0, 10);
+                  return visible.map((item, idx) => {
+                    const pct =
+                      item.totalViews > 0
+                        ? Math.max(4, Math.round((item.totalViews / maxViews) * 100))
+                        : 0;
+                    return (
+                      <div
+                        key={item.mediaUrl}
+                        data-testid="top-media-row"
+                        className="rounded-lg border border-border bg-background/40 p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold shrink-0 ${
+                                idx === 0
+                                  ? "bg-primary text-primary-foreground"
+                                  : "border border-border text-muted-foreground"
+                              }`}
+                            >
+                              {idx + 1}º
+                            </span>
+                            {item.thumbnailUrl ? (
+                              <img
+                                src={item.thumbnailUrl}
+                                alt=""
+                                aria-hidden="true"
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                className="h-10 w-8 rounded-md object-cover shrink-0 border border-border/60"
+                              />
+                            ) : (
+                              <span className="h-10 w-8 overflow-hidden rounded-md shrink-0 border border-border/60">
+                                <MediaPreview
+                                  url={item.coverUrl || item.mediaUrl}
+                                  label={item.label}
+                                  minimal
+                                />
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <strong
+                                className="block truncate text-xs font-medium"
+                                title={item.label}
+                              >
+                                {item.label}
+                              </strong>
+                              <span className="block text-[11px] text-muted-foreground">
+                                {item.folder ? `${item.folder} · ` : ""}
+                                {item.postCount}{" "}
+                                {item.postCount === 1 ? "publicação" : "publicações"} em{" "}
+                                {item.accountCount}{" "}
+                                {item.accountCount === 1 ? "conta" : "contas"}
+                                {item.avgViewsPerPost !== null
+                                  ? ` · Média ${number(item.avgViewsPerPost)}/post`
+                                  : ""}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 space-y-0.5">
+                            <strong className="block text-xs font-semibold tabular-nums">
+                              {number(item.totalViews)} vis.
+                            </strong>
+                            <span className="block text-[11px] tabular-nums text-muted-foreground">
+                              {number(item.totalLikes)} curt.
+                              {item.totalComments > 0
+                                ? ` · ${number(item.totalComments)} com.`
+                                : ""}
+                            </span>
+                          </div>
+                        </div>
+                        <div
+                          className="h-1 overflow-hidden rounded-full bg-muted"
+                          aria-hidden="true"
+                        >
+                          <div
+                            className="h-full rounded-full bg-primary"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            )}
           </div>
         </>
       )}
