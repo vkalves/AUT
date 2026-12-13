@@ -933,6 +933,50 @@ Deno.serve(async (req) => {
       const account_id = checked(saved);
       return reply({ account_id, username: profile.username });
     }
+    async function listAccessibleAnalyticsAccounts(userId: string) {
+      const owned = checked(
+        await db.from("ig_publisher_connections").select("account_id,user_id").eq(
+          "user_id",
+          userId,
+        ),
+      ) ?? [];
+      const ownedFlows = checked(
+        await db.from("ig_flows").select("id").eq("user_id", userId),
+      ) ?? [];
+      const ownedFlowIds = ownedFlows.map((f: { id: string }) => f.id);
+      const sharedRows: { account_id: string; account_owner: string }[] = [];
+      for (let i = 0; i < ownedFlowIds.length; i += 100) {
+        const chunk = ownedFlowIds.slice(i, i + 100);
+        const rows = checked(
+          await db
+            .from("ig_flow_shared_accounts")
+            .select("account_id,account_owner")
+            .in("flow_id", chunk),
+        ) ?? [];
+        sharedRows.push(...(rows as { account_id: string; account_owner: string }[]));
+      }
+      const accountMap = new Map<
+        string,
+        { account_id: string; owner_id: string; shared: boolean }
+      >();
+      for (const row of owned as { account_id: string; user_id: string }[]) {
+        accountMap.set(row.account_id, {
+          account_id: row.account_id,
+          owner_id: row.user_id,
+          shared: false,
+        });
+      }
+      for (const row of sharedRows) {
+        if (!accountMap.has(row.account_id)) {
+          accountMap.set(row.account_id, {
+            account_id: row.account_id,
+            owner_id: row.account_owner,
+            shared: true,
+          });
+        }
+      }
+      return [...accountMap.values()];
+    }
     if (body.action === "published_today") {
       const now = Date.now();
       const timezone = typeof body.timezone === "string"
@@ -944,17 +988,12 @@ Deno.serve(async (req) => {
         return reply(cachedPub.payload);
       }
       const { start, end } = dayWindow(timezone, now);
-      const owned = checked(
-        await db.from("ig_publisher_connections").select("account_id").eq(
-          "user_id",
-          user.id,
-        ),
-      ) ?? [];
+      const accessible = await listAccessibleAnalyticsAccounts(user.id);
       const accounts: PublishedTodayReport["accounts"] = [];
-      for (let offset = 0; offset < owned.length; offset += 4) {
+      for (let offset = 0; offset < accessible.length; offset += 4) {
         accounts.push(
           ...await Promise.all(
-            owned.slice(offset, offset + 4).map(async (account) => {
+            accessible.slice(offset, offset + 4).map(async (account) => {
               try {
                 const { c, token } = await credential(account.account_id);
                 const result = await readPublishedReelsToday(
@@ -964,7 +1003,7 @@ Deno.serve(async (req) => {
                   timezone,
                   now,
                 );
-                await syncLiveAccountHealth(account.account_id, user.id, { ok: true });
+                await syncLiveAccountHealth(account.account_id, account.owner_id, { ok: true });
                 return {
                   account_id: account.account_id,
                   ...result,
@@ -974,7 +1013,7 @@ Deno.serve(async (req) => {
                 const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
                   ? err.message
                   : "network_error";
-                await syncLiveAccountHealth(account.account_id, user.id, {
+                await syncLiveAccountHealth(account.account_id, account.owner_id, {
                   ok: false,
                   code,
                   includePermissions: false,
@@ -1003,45 +1042,7 @@ Deno.serve(async (req) => {
       return reply(reportPayload);
     }
     if (body.action === "analytics") {
-      const owned = checked(
-        await db.from("ig_publisher_connections").select("account_id,user_id").eq(
-          "user_id",
-          user.id,
-        ),
-      ) ?? [];
-      const ownedFlows = checked(
-        await db.from("ig_flows").select("id").eq("user_id", user.id),
-      ) ?? [];
-      const ownedFlowIds = ownedFlows.map((f: { id: string }) => f.id);
-      const sharedRows = ownedFlowIds.length
-        ? (checked(
-          await db
-            .from("ig_flow_shared_accounts")
-            .select("account_id,account_owner")
-            .in("flow_id", ownedFlowIds),
-        ) ?? [])
-        : [];
-      const accountMap = new Map<
-        string,
-        { account_id: string; owner_id: string; shared: boolean }
-      >();
-      for (const row of owned as { account_id: string; user_id: string }[]) {
-        accountMap.set(row.account_id, {
-          account_id: row.account_id,
-          owner_id: row.user_id,
-          shared: false,
-        });
-      }
-      for (const row of sharedRows as { account_id: string; account_owner: string }[]) {
-        if (!accountMap.has(row.account_id)) {
-          accountMap.set(row.account_id, {
-            account_id: row.account_id,
-            owner_id: row.account_owner,
-            shared: true,
-          });
-        }
-      }
-      const accessible = [...accountMap.values()];
+      const accessible = await listAccessibleAnalyticsAccounts(user.id);
       if (body.list_only === true) {
         return reply({
           metadata_only: true,
@@ -1130,6 +1131,36 @@ Deno.serve(async (req) => {
               }
             }
           }
+          let fallbackProfile: {
+            username: string;
+            name: null;
+            followers_count: null;
+            follows_count: null;
+            media_count: null;
+            profile_picture_url: null;
+          } | null = null;
+          if (account.shared && !overview?.profile?.username) {
+            try {
+              const accRow = await db
+                .from("instagram_accounts")
+                .select("username")
+                .eq("id", account.account_id)
+                .eq("user_id", account.owner_id)
+                .maybeSingle();
+              if (typeof accRow.data?.username === "string" && accRow.data.username) {
+                fallbackProfile = {
+                  username: accRow.data.username,
+                  name: null,
+                  followers_count: null,
+                  follows_count: null,
+                  media_count: null,
+                  profile_picture_url: null,
+                };
+              }
+            } catch {
+              // Ignore fallback username errors.
+            }
+          }
           const entry = {
             account_id: account.account_id,
             shared: account.shared,
@@ -1138,10 +1169,12 @@ Deno.serve(async (req) => {
               (overview?.insights_error === "permission_required" ? "permission_required" : null),
             ...(overview
               ? {
-                profile: overview.profile,
+                profile: overview.profile ?? fallbackProfile,
                 overview: overview.insights,
                 followers_history: followersHistory ?? [],
               }
+              : fallbackProfile
+              ? { profile: fallbackProfile }
               : {}),
             unavailable: false,
           };

@@ -570,11 +570,28 @@ export default function Agonia() {
 
   const { report: viewsReport, loadingMore: viewsLoadingMore, loadMore: loadMoreViews, refreshMetrics: refreshViews } = useInstagramAnalytics(user?.id, section === "dashboard", 300_000);
   const publishedToday = usePublishedReelsToday(user?.id, section === "dashboard", settings.timezone);
-  const reels = useMemo(() => reelMetrics(accounts.map(a => a.id), viewsReport.data), [accounts, viewsReport.data]);
+  const dashboardAccounts = useMemo(() => {
+    const byId = new Map<string, { id: string; username: string; shared: boolean }>();
+    for (const acc of accounts) {
+      byId.set(acc.id, { id: acc.id, username: acc.username, shared: false });
+    }
+    for (const rep of viewsReport.data?.accounts ?? []) {
+      if (!byId.has(rep.account_id)) {
+        byId.set(rep.account_id, {
+          id: rep.account_id,
+          username: rep.profile?.username || rep.account_id,
+          shared: !!rep.shared,
+        });
+      }
+    }
+    return [...byId.values()];
+  }, [accounts, viewsReport.data]);
+  const reels = useMemo(() => reelMetrics(dashboardAccounts.map(a => a.id), viewsReport.data), [dashboardAccounts, viewsReport.data]);
   const accountViewsMetrics = useMemo(() => {
-    const rankedAccounts = accounts.map((acc) => ({
+    const rankedAccounts = dashboardAccounts.map((acc) => ({
       id: acc.id,
       username: acc.username,
+      shared: acc.shared,
       model: accountMeta[acc.id]?.modelName ?? null,
       folder: accountMeta[acc.id]?.folder?.trim() || "",
     }));
@@ -582,7 +599,7 @@ export default function Agonia() {
     const byModel = selectedModel === "all" ? rankedAccounts : rankedAccounts.filter((acc) => acc.model?.toLowerCase() === selectedModel || acc.model?.toLowerCase() === target);
     const filtered = selectedDashboardFolder === "*" ? byModel : byModel.filter((acc) => acc.folder === selectedDashboardFolder);
     return { ...accountViewsRanking(filtered, viewsReport.data), accountIds: filtered.map(account => account.id) };
-  }, [accounts, accountMeta, viewsReport.data, selectedModel, selectedDashboardFolder]);
+  }, [dashboardAccounts, accountMeta, viewsReport.data, selectedModel, selectedDashboardFolder]);
 
 
   async function refreshAll() {
@@ -1084,12 +1101,12 @@ export default function Agonia() {
               </div>
             </div>
 
-            <InsightsPermissionNotice report={viewsReport.data} accounts={accounts} />
+            <InsightsPermissionNotice report={viewsReport.data} accounts={dashboardAccounts} />
             <div className="dash-ranking-data">
             <DashboardViewsChart report={viewsReport.data} accountIds={accountViewsMetrics.accountIds} />
             <div className="dash-ranking-detail">
             <h3 className="dash-top-accounts">Top contas <span>(visualizações)</span></h3>
-            {accounts.length === 0 ? (
+            {dashboardAccounts.length === 0 ? (
               <div className="empty">
                 Conecte uma conta do Instagram para consultar as visualizações dos seus vídeos.
               </div>
@@ -1117,6 +1134,11 @@ export default function Agonia() {
                       <div className="flex items-center gap-2 min-w-0">
                         {row.views !== null ? getRankBadge(index + 1) : <span className="text-xs text-muted-foreground">—</span>}
                         <Instagram className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate" title={`@${row.username}`}>@{row.username}</span>
+                        {row.shared && (
+                          <span className="shrink-0 rounded-full border border-border px-1.5 py-0.2 text-[10px] text-muted-foreground">
+                            Compartilhada
+                          </span>
+                        )}
                       </div>
                       <strong>
                         {row.views?.toLocaleString("pt-BR") ?? (viewsReport.isPending ? "Aguardando" : "Indisponível")}{" "}
@@ -1147,7 +1169,7 @@ export default function Agonia() {
             <details className="dash-ranking-tools">
               <summary>Filtros e métricas</summary>
             <div className="flex flex-wrap items-center gap-3 text-xs">
-              <button type="button" className="button button-secondary" disabled={viewsReport.isFetching || viewsLoadingMore || accounts.length === 0} onClick={() => void refreshViews()}>{viewsReport.isFetching ? "Atualizando métricas…" : "Atualizar métricas"}</button>
+              <button type="button" className="button button-secondary" disabled={viewsReport.isFetching || viewsLoadingMore || dashboardAccounts.length === 0} onClick={() => void refreshViews()}>{viewsReport.isFetching ? "Atualizando métricas…" : "Atualizar métricas"}</button>
               {accountViewsMetrics.hasMore && <button type="button" className="button button-secondary" disabled={viewsReport.isFetching || viewsLoadingMore} onClick={() => void loadMoreViews()}>{viewsLoadingMore ? "Carregando vídeos…" : "Carregar mais vídeos"}</button>}
               <Link to="/avanca/visualizacoes" className="underline">Ver métricas</Link>
             </div>

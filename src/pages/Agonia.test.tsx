@@ -193,3 +193,56 @@ it("does not show first-access guidance for an already connected account", async
   expect(screen.queryByText("Primeiro acesso? Conecte seu Instagram")).not.toBeInTheDocument();
 });
 
+it("shows metrics and ranking for shared flow accounts on the dashboard", async () => {
+  vi.mocked(listAccounts).mockResolvedValueOnce([]);
+  mocks.analytics.mockReturnValue({
+    report: {
+      data: {
+        checked_at: "2026-12-13T20:00:00Z",
+        accounts: [
+          {
+            account_id: "shared-1",
+            shared: true,
+            complete: true,
+            unavailable: false,
+            profile: {
+              username: "convidada_fluxo",
+              name: null,
+              followers_count: 500,
+              follows_count: null,
+              media_count: 1,
+              profile_picture_url: null,
+            },
+            videos: [
+              {
+                id: "vid-1",
+                account_id: "shared-1",
+                caption: "Reel compartilhado",
+                timestamp: "2026-12-13T18:00:00Z",
+                media_product_type: "REELS",
+                views: 4200,
+                likes: 310,
+                comments: 12,
+                permalink: null,
+                thumbnail_url: null,
+              },
+            ],
+          },
+        ],
+      },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+    },
+    loadingMore: false,
+    loadMore: vi.fn(),
+    refreshMetrics: vi.fn(),
+  });
+  show("dashboard");
+  expect((await screen.findAllByText("@convidada_fluxo")).length).toBeGreaterThan(0);
+  expect(screen.getByText("Compartilhada")).toBeInTheDocument();
+  expect(screen.getByLabelText("Visualizações de Reels")).toHaveTextContent("4.200");
+  expect(screen.getByLabelText("Curtidas de Reels")).toHaveTextContent("310");
+});
+
+

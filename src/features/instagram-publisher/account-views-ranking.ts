@@ -1,6 +1,6 @@
 import type { AnalyticsReport } from "./useInstagramAnalytics";
 
-type Account = { id: string; username: string; model?: string | null };
+type Account = { id: string; username: string; model?: string | null; shared?: boolean };
 export function accountViewsRanking(
   accounts: Account[],
   report: AnalyticsReport | undefined,
