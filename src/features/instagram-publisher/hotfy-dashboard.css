@@ -77,6 +77,20 @@
   overflow: hidden;
   background: hsl(var(--card));
 }
+.ig-pulse.ig-pulse-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1024px) {
+  .ig-pulse.ig-pulse-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ig-pulse.ig-pulse-5 .ig-stat:nth-child(4) {
+    border-left: 0;
+  }
+  .ig-pulse.ig-pulse-5 .ig-stat:nth-child(n + 4) {
+    border-top: 1px solid hsl(var(--border));
+  }
+}
 .ig-stat {
   text-align: left;
   padding: 18px 20px;
@@ -328,13 +342,17 @@ button.ig-pill:hover {
     align-items: flex-start;
     flex-direction: column;
   }
-  .ig-pulse {
+  .ig-pulse,
+  .ig-pulse.ig-pulse-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ig-stat {
     padding: 14px 16px;
   }
-  .ig-stat:nth-child(3) {
+  .ig-pulse.ig-pulse-5 .ig-stat:nth-child(4) {
+    border-left: 1px solid hsl(var(--border));
+  }
+  .ig-stat:nth-child(odd) {
     border-left: 0;
   }
   .ig-stat:nth-child(n + 3) {

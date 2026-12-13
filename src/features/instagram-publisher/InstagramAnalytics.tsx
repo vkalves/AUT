@@ -143,8 +143,14 @@ export function InstagramAnalytics() {
     validCount(v.likes),
   );
 
+  const isReelVideo = (v: VideoMetric) =>
+    v.media_product_type === "REELS" || v.media_product_type == null;
+
   const summarizeAccount = (a: AccountReport) => {
     const accountVideos = videos.filter((v) => v.account_id === a.account_id);
+    const accountReels = accountVideos.filter(isReelVideo);
+    const reelsCount: number | null =
+      a.unavailable && accountReels.length === 0 ? null : accountReels.length;
     const rows = measured.filter((v) => v.account_id === a.account_id);
     const likesRows = accountVideos.filter((v): v is VideoMetric & { likes: number } =>
       validCount(v.likes),
@@ -176,6 +182,7 @@ export function InstagramAnalytics() {
       ...a,
       folder: accountMeta[a.account_id]?.folder?.trim() || "",
       videoCount: accountVideos.length,
+      reelsCount,
       count: rows.length,
       total: viewsTotal,
       likesCount: likesRows.length,
@@ -216,6 +223,7 @@ export function InstagramAnalytics() {
       const withViews = items.filter((i) => i.cardViews !== null);
       const withLikes = items.filter((i) => i.cardLikes !== null);
       const withFollowers = items.filter((i) => i.followers !== null);
+      const withReels = items.filter((i) => i.reelsCount !== null);
       return {
         folder: group.folder,
         label: group.label,
@@ -229,6 +237,9 @@ export function InstagramAnalytics() {
           : null,
         followers: withFollowers.length
           ? withFollowers.reduce((s, i) => s + (i.followers ?? 0), 0)
+          : null,
+        reels: withReels.length
+          ? withReels.reduce((s, i) => s + (i.reelsCount ?? 0), 0)
           : null,
       };
     });
@@ -284,6 +295,7 @@ export function InstagramAnalytics() {
   const activeWithViews = accountTotals.filter((a) => a.cardViews !== null);
   const activeWithLikes = accountTotals.filter((a) => a.cardLikes !== null);
   const activeWithFollowers = accountTotals.filter((a) => a.followers !== null);
+  const activeWithReels = accountTotals.filter((a) => a.reelsCount !== null);
   const kpiViews = measured.length
     ? measured.reduce((s, v) => s + v.views, 0)
     : activeWithViews.length
@@ -297,6 +309,12 @@ export function InstagramAnalytics() {
   const kpiFollowers = activeWithFollowers.length
     ? activeWithFollowers.reduce((s, a) => s + (a.followers ?? 0), 0)
     : null;
+  const kpiReels = activeWithReels.length
+    ? activeWithReels.reduce((s, a) => s + (a.reelsCount ?? 0), 0)
+    : null;
+  const hasPartialReels = accounts.some((a) => !a.complete || a.unavailable);
+  const reelsPeriodLabel =
+    period === "all" ? "No histórico carregado" : `Nos últimos ${period} dias`;
   const totalNewFollowers28d = accountTotals.reduce(
     (acc, a) => {
       if (a.newFollowers28d !== null) {
@@ -507,8 +525,8 @@ export function InstagramAnalytics() {
             </p>
           )}
 
-          {/* 4 clean executive KPIs */}
-          <div className="ig-pulse">
+          {/* 5 clean executive KPIs */}
+          <div className="ig-pulse ig-pulse-5">
             <div className="ig-stat">
               <span>Visualizações</span>
               <strong>{kpiViews !== null ? number(kpiViews) : "—"}</strong>
@@ -525,6 +543,15 @@ export function InstagramAnalytics() {
                 {likedVideos.length > 0
                   ? `Média ${number(Math.round((kpiLikes ?? 0) / likedVideos.length))}/vídeo`
                   : "Total acumulado"}
+              </small>
+            </div>
+            <div className="ig-stat" data-testid="kpi-reels-posted">
+              <span>Reels postados</span>
+              <strong>{kpiReels !== null ? number(kpiReels) : "—"}</strong>
+              <small>
+                {hasPartialReels
+                  ? `${reelsPeriodLabel} (parcial)`
+                  : reelsPeriodLabel}
               </small>
             </div>
             <div className="ig-stat">
@@ -621,6 +648,10 @@ export function InstagramAnalytics() {
                         {" · "}
                         {group.followers !== null
                           ? `${number(group.followers)} seg.`
+                          : "—"}
+                        {" · "}
+                        {group.reels !== null
+                          ? `${number(group.reels)} ${group.reels === 1 ? "reel" : "reels"}`
                           : "—"}
                       </p>
                       <div className="flex flex-wrap gap-1">
@@ -861,6 +892,7 @@ export function InstagramAnalytics() {
                       <th>Visualizações</th>
                       <th>Curtidas</th>
                       <th>Seguidores</th>
+                      <th>Reels</th>
                       <th>Status</th>
                     </tr>
                   </thead>
@@ -899,6 +931,9 @@ export function InstagramAnalytics() {
                         </td>
                         <td className="tabular-nums">
                           {a.followers !== null ? number(a.followers) : "—"}
+                        </td>
+                        <td className="tabular-nums">
+                          {a.reelsCount !== null ? number(a.reelsCount) : "—"}
                         </td>
                         <td className="text-muted-foreground">
                           {a.unavailable

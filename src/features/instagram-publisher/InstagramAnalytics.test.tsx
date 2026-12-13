@@ -321,16 +321,18 @@ describe("Views, likes, followers and folder organization", () => {
 
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row");
-    // @alfa has 0 videos and complete=true -> views=0, likes=0, status=Concluída (not Indisponível!)
+    // @alfa has 0 videos and complete=true -> views=0, likes=0, reels=0, status=Concluída (not Indisponível!)
     const alfaRow = rows.find((r) => r.textContent?.includes("@alfa"))!;
     expect(within(alfaRow).getAllByRole("cell")[2]).toHaveTextContent("0");
     expect(within(alfaRow).getAllByRole("cell")[3]).toHaveTextContent("0");
-    expect(within(alfaRow).getAllByRole("cell")[5]).toHaveTextContent("Concluída");
+    expect(within(alfaRow).getAllByRole("cell")[5]).toHaveTextContent("0");
+    expect(within(alfaRow).getAllByRole("cell")[6]).toHaveTextContent("Concluída");
 
     // @beta has a freshly published Reel with real-time likes=7 and views pending -> Processando…
     const betaRow = rows.find((r) => r.textContent?.includes("@beta"))!;
     expect(within(betaRow).getAllByRole("cell")[2]).toHaveTextContent("Processando…");
     expect(within(betaRow).getAllByRole("cell")[3]).toHaveTextContent("7");
+    expect(within(betaRow).getAllByRole("cell")[5]).toHaveTextContent("1");
   });
 
   it("shows general followers ranking when no folder is selected and scopes ranking to the selected folder", async () => {
@@ -426,5 +428,58 @@ describe("Views, likes, followers and folder organization", () => {
       within(panel).getByText("Ranking geral de seguidores"),
     ).toBeInTheDocument();
     expect(within(panel).getAllByTestId("followers-ranking-row")).toHaveLength(3);
+  });
+
+  it("displays total Reels posted in the KPI card, folder summaries, and account table while excluding non-Reel feed videos", async () => {
+    const recent = new Date(Date.now() - 2 * 86400000).toISOString();
+    const older = new Date(Date.now() - 45 * 86400000).toISOString();
+    saveAccountFolders("owner", ["Fitness"]);
+    saveAccountMeta("owner", {
+      a: { model: "M1", folder: "Fitness", dailyTarget: 5, notes: "" },
+      b: { model: "M2", folder: "", dailyTarget: 5, notes: "" },
+    });
+    request.mockResolvedValueOnce({
+      checked_at: new Date().toISOString(),
+      accounts: [
+        {
+          account_id: "a",
+          complete: true,
+          unavailable: false,
+          videos: [
+            { ...video("r1", "a", 200), timestamp: recent, media_product_type: "REELS" },
+            { ...video("r2", "a", 150), timestamp: older, media_product_type: "REELS" },
+            { ...video("feed-vid", "a", 500), timestamp: recent, media_product_type: "FEED" },
+          ],
+        },
+        {
+          account_id: "b",
+          complete: true,
+          unavailable: false,
+          videos: [
+            { ...video("r3", "b", 300), timestamp: recent, media_product_type: "REELS" },
+          ],
+        },
+      ],
+    });
+    renderAnalytics();
+
+    const kpi = await screen.findByTestId("kpi-reels-posted");
+    expect(kpi).toHaveTextContent("Reels postados");
+    expect(kpi).toHaveTextContent("3");
+    expect(kpi).toHaveTextContent("No histórico carregado");
+
+    const table = screen.getByRole("table");
+    const rows = within(table).getAllByRole("row");
+    const alfaRow = rows.find((r) => r.textContent?.includes("@alfa"))!;
+    const betaRow = rows.find((r) => r.textContent?.includes("@beta"))!;
+    expect(within(alfaRow).getAllByRole("cell")[5]).toHaveTextContent("2");
+    expect(within(betaRow).getAllByRole("cell")[5]).toHaveTextContent("1");
+
+    // Filter to last 7 days -> older reel r2 is excluded, leaving 2 reels total
+    fireEvent.change(screen.getByLabelText("Vídeos publicados"), {
+      target: { value: "7" },
+    });
+    expect(kpi).toHaveTextContent("2");
+    expect(kpi).toHaveTextContent("Nos últimos 7 dias");
   });
 });
