@@ -373,7 +373,7 @@ export default function Agonia() {
   const [schedFormatFilter, setSchedFormatFilter] = useState("all");
   const [schedSearch, setSchedSearch] = useState("");
   const [schedPage, setSchedPage] = useState(1);
-  const [pubTab, setPubTab] = useState<"all" | "scheduled" | "published" | "failed">("all");
+  const [pubTab, setPubTab] = useState<"all" | "scheduled" | "published" | "failed" | "cancelled">("all");
   const [pubFolderFilter, setPubFolderFilter] = useState("*");
   const [pubAccountFilter, setPubAccountFilter] = useState("");
   const [pubFormatFilter, setPubFormatFilter] = useState("all");
@@ -2927,7 +2927,13 @@ export default function Agonia() {
                                   )}
                                   <div className="list-main">
                                     <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                                      <strong>@{accountNames.get(post.account_id) || "conta"}</strong>
+                                      <strong>
+                                        {accountNames.get(post.account_id)
+                                          ? `@${accountNames.get(post.account_id)}`
+                                          : post.flow_id
+                                            ? "Conta compartilhada"
+                                            : "Conta"}
+                                      </strong>
                                       {statusBadge(post.status)}
                                       <span
                                         style={{
@@ -3060,19 +3066,23 @@ export default function Agonia() {
 
           {(() => {
             const todayIso = new Date().toLocaleDateString("sv-SE");
+            const activePosts = posts.filter((p) => p.status !== "cancelled");
             const publishedAll = posts.filter((p) => p.status === "published");
             const publishedTodayCount = publishedAll.filter(
               (p) => (p.published_at || p.scheduled_at) && new Date(p.published_at || p.scheduled_at!).toLocaleDateString("sv-SE") === todayIso,
             ).length;
             const scheduledAll = posts.filter((p) => p.status === "scheduled" || p.status === "processing");
             const failedAll = posts.filter((p) => p.status === "failed" || p.status === "uncertain");
+            const cancelledAll = posts.filter((p) => p.status === "cancelled");
 
             const term = pubSearch.trim().toLowerCase();
             const filtered = posts
               .filter((p) => {
+                if (pubTab === "all" && p.status === "cancelled") return false;
                 if (pubTab === "scheduled" && p.status !== "scheduled" && p.status !== "processing") return false;
                 if (pubTab === "published" && p.status !== "published") return false;
                 if (pubTab === "failed" && p.status !== "failed" && p.status !== "uncertain") return false;
+                if (pubTab === "cancelled" && p.status !== "cancelled") return false;
                 if (pubAccountFilter && p.account_id !== pubAccountFilter) return false;
                 if (pubFolderFilter !== "*") {
                   const folder = accountMeta[p.account_id]?.folder?.trim() || "";
@@ -3088,9 +3098,14 @@ export default function Agonia() {
                 return true;
               })
               .sort((a, b) => {
-                const ta = Date.parse(a.published_at || a.scheduled_at || a.created_at) || 0;
-                const tb = Date.parse(b.published_at || b.scheduled_at || b.created_at) || 0;
-                return pubTab === "scheduled" ? ta - tb : tb - ta;
+                if (pubTab === "scheduled") {
+                  const ta = Date.parse(a.scheduled_at || a.created_at) || 0;
+                  const tb = Date.parse(b.scheduled_at || b.created_at) || 0;
+                  return ta - tb;
+                }
+                const ta = Date.parse(a.published_at || a.created_at || a.scheduled_at || "") || 0;
+                const tb = Date.parse(b.published_at || b.created_at || b.scheduled_at || "") || 0;
+                return tb - ta;
               });
 
             const pageSize = 25;
@@ -3153,9 +3168,9 @@ export default function Agonia() {
                       setPubPage(1);
                     }}
                   >
-                    <div className="label">Total carregado</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : posts.length}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>Registros recentes</div>
+                    <div className="label">Ativos e publicados</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : activePosts.length}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>Sem cancelados</div>
                   </button>
                 </div>
 
@@ -3164,10 +3179,11 @@ export default function Agonia() {
                     <div className="filter-tabs">
                       {(
                         [
-                          ["all", "Todos", posts.length],
-                          ["scheduled", "Agendados", scheduledAll.length],
+                          ["all", "Todos", activePosts.length],
                           ["published", "Publicados", publishedAll.length],
+                          ["scheduled", "Agendados", scheduledAll.length],
                           ["failed", "Falharam", failedAll.length],
+                          ["cancelled", "Cancelados", cancelledAll.length],
                         ] as const
                       ).map(([key, label, count]) => (
                         <button
@@ -3277,6 +3293,15 @@ export default function Agonia() {
                         <tbody>
                           {slice.map((post) => {
                             const flowName = post.flow_id ? flowById.get(post.flow_id)?.name : null;
+                            const knownUsername = accountNames.get(post.account_id);
+                            const accountDisplay = knownUsername
+                              ? `@${knownUsername}`
+                              : post.error_code === "account_disconnected"
+                                ? "Conta desconectada"
+                                : post.flow_id
+                                  ? "Conta compartilhada"
+                                  : "Conta removida";
+                            const isFailure = post.status === "failed" || post.status === "uncertain";
                             return (
                               <tr key={post.id}>
                                 <td>
@@ -3309,7 +3334,7 @@ export default function Agonia() {
                                     </div>
                                   </div>
                                 </td>
-                                <td>@{accountNames.get(post.account_id) || "conta"}</td>
+                                <td className={knownUsername ? undefined : "muted"}>{accountDisplay}</td>
                                 <td style={{ fontVariantNumeric: "tabular-nums" }}>
                                   {post.scheduled_at
                                     ? new Date(post.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
@@ -3321,9 +3346,8 @@ export default function Agonia() {
                                     : "—"}
                                 </td>
                                 <td>{statusBadge(post.status)}</td>
-                                <td className={post.error_code ? "text-destructive" : "muted"}>
+                                <td className={isFailure ? "text-destructive" : "muted"}>
                                   {waitingMessage(post)}
-                                  {post.error_code ? ` (${post.error_code})` : ""}
                                   {post.status === "scheduled" &&
                                     post.flow_id &&
                                     flowById.get(post.flow_id)?.state === "paused" && (

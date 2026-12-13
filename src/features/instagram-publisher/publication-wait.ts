@@ -16,6 +16,13 @@ export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_er
     if (post.scheduled_at && Date.parse(post.scheduled_at) < now - 120_000) return "Horário atingido. Aguardando a fila e o intervalo da conta.";
     return "Pronto para o horário agendado.";
   }
+  if (post.status === "cancelled") {
+    if (post.error_code === "account_disconnected") return "Cancelado: conta desconectada.";
+    if (post.error_code === "flow_access_revoked") return "Cancelado: acesso ao fluxo removido.";
+    if (post.error_code === "flow_entry_skipped") return "Pulada ao entrar no fluxo.";
+    if (post.error_code === "media_skipped_after_error") return "Pulada após falha anterior nesta mídia.";
+    return "Publicação cancelada.";
+  }
   if (post.error_code) return `Erro: ${post.error_code}`;
-  return post.status === "cancelled" ? "Publicação cancelada." : "Rascunho ainda não agendado.";
+  return "Rascunho ainda não agendado.";
 }
