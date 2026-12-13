@@ -9,7 +9,7 @@ vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/api")>(),
   listAccounts: vi.fn().mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]),
   connections: vi.fn().mockResolvedValue([{ account_id: "a", paused: false, reconnect_required: false }]),
-  listPosts: vi.fn().mockResolvedValue([]), savePost: mocks.save, publisherRequest: mocks.request, uploadMedia: mocks.upload,
+  listPosts: vi.fn().mockResolvedValue([]), listQueuePosts: vi.fn().mockResolvedValue([]), savePost: mocks.save, publisherRequest: mocks.request, uploadMedia: mocks.upload,
 }));
 vi.mock("@/features/instagram-publisher/flows-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/flows-api")>(),
@@ -21,7 +21,7 @@ vi.mock("@/features/instagram-publisher/usePublishedReelsToday", () => ({ usePub
 vi.mock("@/features/instagram-publisher/account-api", () => ({ loadAccountPhotos: vi.fn().mockResolvedValue([]) }));
 import Agonia from "./Agonia";
 import { loadSettings, saveAccountFolders, saveAccountMeta } from "@/features/agonia/schedule";
-import { listAccounts, listPosts } from "@/features/instagram-publisher/api";
+import { listAccounts, listQueuePosts } from "@/features/instagram-publisher/api";
 import type { Post } from "@/features/instagram-publisher/model";
 
 const clients: QueryClient[] = [];
@@ -69,7 +69,7 @@ describe("Avança — controles dos fluxos existentes", () => {
       format: "Reel", media_urls: [], scheduled_at: null, status: "published",
       created_at: yesterday, updated_at: yesterday, published_at: yesterday,
     };
-    vi.mocked(listPosts).mockResolvedValueOnce([post, {
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([post, {
       ...post, id: "queued", caption: "Reel agendado para amanhã", status: "scheduled", published_at: null, scheduled_at: tomorrow,
     }]);
     show("dashboard");

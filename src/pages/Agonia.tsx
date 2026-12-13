@@ -74,7 +74,7 @@ import {
   cancelPost,
   connections,
   listAccounts,
-  listPosts,
+  listQueuePosts,
   publisherRequest,
   savePost,
   saveAccountNotes,
@@ -220,7 +220,7 @@ export default function Agonia() {
   });
   const postsQuery = useQuery({
     queryKey: ["instagram-publisher", user?.id],
-    queryFn: () => listPosts(user!.id),
+    queryFn: () => listQueuePosts(user!.id),
     enabled: !!user,
     refetchInterval: 20_000,
   });
@@ -370,9 +370,14 @@ export default function Agonia() {
   const [schedAppFilter, setSchedAppFilter] = useState("");
   const [schedFolderFilter, setSchedFolderFilter] = useState("*");
   const [schedAccountFilter, setSchedAccountFilter] = useState("");
+  const [schedFormatFilter, setSchedFormatFilter] = useState("all");
+  const [schedSearch, setSchedSearch] = useState("");
+  const [schedPage, setSchedPage] = useState(1);
   const [pubTab, setPubTab] = useState<"all" | "scheduled" | "published" | "failed">("all");
   const [pubFolderFilter, setPubFolderFilter] = useState("*");
   const [pubAccountFilter, setPubAccountFilter] = useState("");
+  const [pubFormatFilter, setPubFormatFilter] = useState("all");
+  const [pubSearch, setPubSearch] = useState("");
   const [pubPage, setPubPage] = useState(1);
 
   // Diagnostic Reel Test state
@@ -2602,11 +2607,18 @@ export default function Agonia() {
               <div className="eyebrow">Fila persistente</div>
               <h1 className="page-title">Agendamentos</h1>
               <p className="page-subtitle">
-                Jobs persistentes no servidor, sem depender de setTimeout no
-                navegador.
+                Acompanhe os próximos envios em ordem cronológica por dia, pasta e conta.
               </p>
             </div>
             <div className="actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={postsQuery.isFetching}
+                onClick={() => void refreshAll()}
+              >
+                {postsQuery.isFetching ? "Atualizando…" : "Atualizar"}
+              </button>
               <Link className="button button-secondary" to="/avanca/stories">
                 Novo Story
               </Link>
@@ -2636,168 +2648,363 @@ export default function Agonia() {
             </div>
           </header>
 
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2 className="panel-title">Próximos jobs</h2>
-                <p className="panel-copy">
-                  Escolha um App Meta, uma pasta ou uma conta para visualizar e cancelar
-                  somente a fila desejada.
-                </p>
-              </div>
-            </div>
-
-            <div className="schedule-filters">
-              <div className="field">
-                <label htmlFor="scheduled-app-filter">App Meta</label>
-                <select
-                  id="scheduled-app-filter"
-                  value={schedAppFilter}
-                  onChange={(e) => setSchedAppFilter(e.target.value)}
-                >
-                  <option value="">Todos os apps</option>
-                  {metaApps.map((app) => (
-                    <option key={app.id} value={app.id}>
-                      {app.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="scheduled-folder-filter">Pasta</label>
-                <select
-                  id="scheduled-folder-filter"
-                  value={schedFolderFilter}
-                  onChange={(e) => {
-                    setSchedFolderFilter(e.target.value);
-                    setSchedAccountFilter("");
-                  }}
-                >
-                  <option value="*">Todas as pastas</option>
-                  {allKnownFolders.map((folder) => (
-                    <option key={folder} value={folder}>
-                      {folder}
-                    </option>
-                  ))}
-                  <option value="">Sem pasta</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="scheduled-account-filter">Conta</label>
-                <select
-                  id="scheduled-account-filter"
-                  value={schedAccountFilter}
-                  onChange={(e) => setSchedAccountFilter(e.target.value)}
-                >
-                  <option value="">Todas as contas</option>
-                  {accountFolderGroups
-                    .filter((g) => schedFolderFilter === "*" || g.folder === schedFolderFilter)
-                    .map((group) => (
-                      <optgroup key={group.folder || "__no_folder__"} label={group.label}>
-                        {group.accounts.map((acc) => (
-                          <option key={acc.id} value={acc.id}>
-                            @{acc.username}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                </select>
-              </div>
-              <div className="schedule-filter-actions">
-                <button
-                  type="button"
-                  className="button button-secondary"
-                  onClick={() => {
-                    setSchedAppFilter("");
-                    setSchedFolderFilter("*");
-                    setSchedAccountFilter("");
-                  }}
-                >
-                  Limpar filtros
+          {postsQuery.isError && (
+            <div role="alert" className="panel" style={{ borderColor: "hsl(var(--destructive) / 0.5)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <span className="text-sm text-destructive">
+                  {postsQuery.error instanceof Error ? postsQuery.error.message : "Não foi possível carregar os agendamentos."}
+                </span>
+                <button type="button" className="button button-secondary" onClick={() => void postsQuery.refetch()}>
+                  Tentar novamente
                 </button>
               </div>
             </div>
+          )}
 
-            {(() => {
-              const filtered = posts.filter((p) => {
-                if (p.status !== "scheduled" && p.status !== "processing") return false;
-                if (schedAccountFilter && p.account_id !== schedAccountFilter) return false;
-                if (schedFolderFilter !== "*") {
-                  const folder = accountMeta[p.account_id]?.folder?.trim() || "";
-                  if (folder !== schedFolderFilter) return false;
-                }
-                return true;
+          {(() => {
+            const allActive = posts
+              .filter((p) => p.status === "scheduled" || p.status === "processing")
+              .sort((a, b) => {
+                const ta = a.scheduled_at ? Date.parse(a.scheduled_at) : 0;
+                const tb = b.scheduled_at ? Date.parse(b.scheduled_at) : 0;
+                return ta - tb;
               });
-              return (
-                <>
+            const todayIso = new Date().toLocaleDateString("sv-SE");
+            const tomorrowDate = new Date();
+            tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+            const tomorrowIso = tomorrowDate.toLocaleDateString("sv-SE");
+            const todayCount = allActive.filter((p) => p.scheduled_at && new Date(p.scheduled_at).toLocaleDateString("sv-SE") === todayIso).length;
+            const processingCount = allActive.filter((p) => p.status === "processing").length;
+            const nextJob = allActive[0] ?? null;
+            const queuedAccounts = new Set(allActive.map((p) => p.account_id)).size;
+
+            const term = schedSearch.trim().toLowerCase();
+            const filtered = allActive.filter((p) => {
+              if (schedAccountFilter && p.account_id !== schedAccountFilter) return false;
+              if (schedFolderFilter !== "*") {
+                const folder = accountMeta[p.account_id]?.folder?.trim() || "";
+                if (folder !== schedFolderFilter) return false;
+              }
+              if (schedFormatFilter !== "all" && p.format !== schedFormatFilter) return false;
+              if (term) {
+                const uname = (accountNames.get(p.account_id) || "").toLowerCase();
+                const flowName = (p.flow_id ? flowById.get(p.flow_id)?.name || "" : "").toLowerCase();
+                const hay = `${uname} ${p.caption || ""} ${flowName}`.toLowerCase();
+                if (!hay.includes(term)) return false;
+              }
+              return true;
+            });
+
+            const pageSize = 30;
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            const safePage = Math.min(schedPage, totalPages);
+            const slice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+            const dayGroups = new Map<string, { label: string; items: Post[] }>();
+            for (const post of slice) {
+              const d = post.scheduled_at ? new Date(post.scheduled_at) : null;
+              const key = d && Number.isFinite(d.getTime()) ? d.toLocaleDateString("sv-SE") : "no-date";
+              if (!dayGroups.has(key)) {
+                let label = "Sem horário";
+                if (d && Number.isFinite(d.getTime())) {
+                  const fmt = d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
+                  label = key === todayIso ? `Hoje · ${fmt}` : key === tomorrowIso ? `Amanhã · ${fmt}` : fmt;
+                }
+                dayGroups.set(key, { label, items: [] });
+              }
+              dayGroups.get(key)!.items.push(post);
+            }
+
+            return (
+              <>
+                <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", marginBottom: 16 }}>
+                  <div className="stat-card">
+                    <div className="label">Na fila</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : allActive.length}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {processingCount > 0 ? `${processingCount} publicando agora` : "Próximos até 300 envios"}
+                    </div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="label">Próximo envio</div>
+                    <div className="value" style={{ fontSize: 20 }}>
+                      {nextJob?.scheduled_at
+                        ? new Date(nextJob.scheduled_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+                        : "—"}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {nextJob ? `@${accountNames.get(nextJob.account_id) || "conta"} · ${nextJob.format}` : "Fila livre"}
+                    </div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="label">Previstos para hoje</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : todayCount}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>No horário local</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="label">Contas na fila</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : queuedAccounts}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>Perfis com envio pendente</div>
+                  </div>
+                </div>
+
+                <section className="panel">
+                  <div className="panel-header">
+                    <div>
+                      <h2 className="panel-title">Próximos envios</h2>
+                      <p className="panel-copy">
+                        Ordenados do próximo horário para frente. Filtre por busca, pasta, conta ou formato.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="schedule-filters">
+                    <div className="field" style={{ minWidth: 200, flex: "1 1 200px" }}>
+                      <label htmlFor="scheduled-search">Buscar</label>
+                      <input
+                        id="scheduled-search"
+                        type="text"
+                        placeholder="@conta, legenda ou fluxo…"
+                        value={schedSearch}
+                        onChange={(e) => {
+                          setSchedSearch(e.target.value);
+                          setSchedPage(1);
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="scheduled-app-filter">App Meta</label>
+                      <select
+                        id="scheduled-app-filter"
+                        value={schedAppFilter}
+                        onChange={(e) => {
+                          setSchedAppFilter(e.target.value);
+                          setSchedPage(1);
+                        }}
+                      >
+                        <option value="">Todos os apps</option>
+                        {metaApps.map((app) => (
+                          <option key={app.id} value={app.id}>
+                            {app.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="scheduled-folder-filter">Pasta</label>
+                      <select
+                        id="scheduled-folder-filter"
+                        value={schedFolderFilter}
+                        onChange={(e) => {
+                          setSchedFolderFilter(e.target.value);
+                          setSchedAccountFilter("");
+                          setSchedPage(1);
+                        }}
+                      >
+                        <option value="*">Todas as pastas</option>
+                        {allKnownFolders.map((folder) => (
+                          <option key={folder} value={folder}>
+                            {folder}
+                          </option>
+                        ))}
+                        <option value="">Sem pasta</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="scheduled-account-filter">Conta</label>
+                      <select
+                        id="scheduled-account-filter"
+                        value={schedAccountFilter}
+                        onChange={(e) => {
+                          setSchedAccountFilter(e.target.value);
+                          setSchedPage(1);
+                        }}
+                      >
+                        <option value="">Todas as contas</option>
+                        {accountFolderGroups
+                          .filter((g) => schedFolderFilter === "*" || g.folder === schedFolderFilter)
+                          .map((group) => (
+                            <optgroup key={group.folder || "__no_folder__"} label={group.label}>
+                              {group.accounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  @{acc.username}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="scheduled-format-filter">Formato</label>
+                      <select
+                        id="scheduled-format-filter"
+                        value={schedFormatFilter}
+                        onChange={(e) => {
+                          setSchedFormatFilter(e.target.value);
+                          setSchedPage(1);
+                        }}
+                      >
+                        <option value="all">Todos</option>
+                        <option value="Reel">Reel</option>
+                        <option value="Story">Story</option>
+                        <option value="Feed">Feed</option>
+                        <option value="Carrossel">Carrossel</option>
+                      </select>
+                    </div>
+                    <div className="schedule-filter-actions">
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        onClick={() => {
+                          setSchedAppFilter("");
+                          setSchedFolderFilter("*");
+                          setSchedAccountFilter("");
+                          setSchedFormatFilter("all");
+                          setSchedSearch("");
+                          setSchedPage(1);
+                        }}
+                      >
+                        Limpar filtros
+                      </button>
+                    </div>
+                  </div>
+
                   <p className="schedule-filter-summary">
-                    Exibindo <strong>{filtered.length}</strong> job(s) na fila
+                    Exibindo <strong>{filtered.length}</strong> agendamento(s) na fila
                   </p>
-                  {filtered.length === 0 ? (
+
+                  {postsQuery.isLoading ? (
+                    <div className="empty">Carregando agendamentos…</div>
+                  ) : filtered.length === 0 ? (
                     <div className="empty">
-                      Nenhum job pendente para os filtros selecionados.
+                      Nenhum agendamento pendente para os filtros selecionados.
                     </div>
                   ) : (
-                    <div className="list">
-                      {filtered.map((post) => (
-                        <div key={post.id} className="list-row">
-                          {(post.cover_url || post.media_urls[0]) && <span className="video-thumb scheduled-cover"><MediaPreview url={post.cover_url || post.media_urls[0]} label={`Capa de ${mediaLabel(post)}`} minimal /></span>}
-                          <div className="list-main">
-                            <strong>
-                              @{accountNames.get(post.account_id) || "conta"}
+                    <div className="space-y-5">
+                      {[...dayGroups.entries()].map(([dayKey, group]) => (
+                        <div key={dayKey} className="space-y-2">
+                          <div className="flex items-center justify-between border-b border-border/60 pb-1">
+                            <strong className="text-xs uppercase tracking-wide text-muted-foreground">
+                              {group.label}
                             </strong>
-                            <span>
-                              {mediaLabel(post)}
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              {group.items.length} envio(s)
                             </span>
-                            <span className="text-xs text-muted-foreground">{waitingMessage(post)}</span>
                           </div>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 10,
-                            }}
-                          >
-                            {statusBadge(post.status)}
-                            <span className="muted" style={{ fontSize: 12 }}>
-                              {post.scheduled_at
-                                ? new Date(post.scheduled_at).toLocaleString(
-                                    "pt-BR",
-                                  )
-                                : "Agora"}
-                            </span>
-                            {post.status === "scheduled" && (
-                              <button
-                                type="button"
-                                className="button button-secondary"
-                                style={{ padding: "7px 11px", fontSize: 12 }}
-                                onClick={async () => {
-                                  if (!user) return;
-                                  try {
-                                    await cancelPost(post, user.id);
-                                    await refreshAll();
-                                    toast.success("Agendamento cancelado.");
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Erro ao cancelar.",
-                                    );
-                                  }
-                                }}
-                              >
-                                Cancelar
-                              </button>
-                            )}
+                          <div className="list">
+                            {group.items.map((post) => {
+                              const flowName = post.flow_id ? flowById.get(post.flow_id)?.name : null;
+                              const timeStr = post.scheduled_at
+                                ? new Date(post.scheduled_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+                                : "Agora";
+                              return (
+                                <div key={post.id} className="list-row">
+                                  <div
+                                    style={{
+                                      minWidth: 62,
+                                      textAlign: "center",
+                                      padding: "6px 8px",
+                                      borderRadius: 8,
+                                      border: "1px solid hsl(var(--border))",
+                                      background: "hsl(var(--background) / 0.5)",
+                                    }}
+                                  >
+                                    <div style={{ fontWeight: 700, fontSize: 14, fontVariantNumeric: "tabular-nums" }}>
+                                      {timeStr}
+                                    </div>
+                                    <div className="muted" style={{ fontSize: 10 }}>
+                                      {post.format}
+                                    </div>
+                                  </div>
+                                  {(post.cover_url || post.media_urls[0]) && (
+                                    <span className="video-thumb scheduled-cover">
+                                      <MediaPreview
+                                        url={post.cover_url || post.media_urls[0]}
+                                        label={`Capa de ${mediaLabel(post)}`}
+                                        minimal
+                                      />
+                                    </span>
+                                  )}
+                                  <div className="list-main">
+                                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                      <strong>@{accountNames.get(post.account_id) || "conta"}</strong>
+                                      {statusBadge(post.status)}
+                                      <span
+                                        style={{
+                                          fontSize: 10,
+                                          padding: "1px 7px",
+                                          borderRadius: 999,
+                                          border: "1px solid hsl(var(--border))",
+                                          color: "hsl(var(--muted-foreground))",
+                                        }}
+                                      >
+                                        {flowName ? `Fluxo: ${flowName}` : post.flow_id ? "Fluxo" : "Manual"}
+                                      </span>
+                                    </div>
+                                    <span className="text-xs">{mediaLabel(post)}</span>
+                                    <span className="text-xs text-muted-foreground">{waitingMessage(post)}</span>
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                    {post.status === "scheduled" && (
+                                      <button
+                                        type="button"
+                                        className="button button-secondary"
+                                        style={{ padding: "7px 11px", fontSize: 12 }}
+                                        onClick={async () => {
+                                          if (!user) return;
+                                          try {
+                                            await cancelPost(post, user.id);
+                                            await refreshAll();
+                                            toast.success("Agendamento cancelado.");
+                                          } catch (err) {
+                                            toast.error(
+                                              err instanceof Error ? err.message : "Erro ao cancelar.",
+                                            );
+                                          }
+                                        }}
+                                      >
+                                        Cancelar
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
-                </>
-              );
-            })()}
-          </section>
+
+                  {totalPages > 1 && (
+                    <div className="pagination">
+                      <span className="muted">
+                        Página {safePage} de {totalPages} · {filtered.length} agendamento(s)
+                      </span>
+                      <div className="pagination-actions">
+                        <button
+                          type="button"
+                          disabled={safePage <= 1}
+                          onClick={() => setSchedPage((p) => Math.max(1, p - 1))}
+                          className="button button-secondary"
+                        >
+                          Anterior
+                        </button>
+                        <button
+                          type="button"
+                          disabled={safePage >= totalPages}
+                          onClick={() => setSchedPage((p) => Math.min(totalPages, p + 1))}
+                          className="button button-secondary"
+                        >
+                          Próxima
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </>
+            );
+          })()}
         </>
       )}
 
@@ -2809,14 +3016,25 @@ export default function Agonia() {
               <div className="eyebrow">Biblioteca</div>
               <h1 className="page-title">Publicações</h1>
               <p className="page-subtitle">
-                Histórico de Reels, Stories, status da Meta e tentativas de
-                publicação.
+                Visão clara do que já foi publicado, do que está na fila e de eventuais erros.
               </p>
             </div>
             <div className="actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={postsQuery.isFetching}
+                onClick={() => void refreshAll()}
+              >
+                {postsQuery.isFetching ? "Atualizando…" : "Atualizar"}
+              </button>
               <details className="avanca-secondary-actions">
                 <summary>Mais opções</summary>
-                <div className="avanca-secondary-menu"><Link className="button button-secondary" to="/avanca/reels-test">Publicar Reel de teste</Link></div>
+                <div className="avanca-secondary-menu">
+                  <Link className="button button-secondary" to="/avanca/reels-test">
+                    Publicar Reel de teste
+                  </Link>
+                </div>
               </details>
               <Link className="button button-secondary" to="/avanca/stories">
                 Novo Story
@@ -2827,101 +3045,218 @@ export default function Agonia() {
             </div>
           </header>
 
-          <section className="panel">
-            <div className="toolbar flex flex-wrap items-center justify-between gap-3">
-              <div className="filter-tabs">
-                {(
-                  [
-                    ["all", "Todos"],
-                    ["scheduled", "Agendados"],
-                    ["published", "Publicados"],
-                    ["failed", "Falharam"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`filter-tab ${pubTab === key ? "active" : ""}`}
-                    onClick={() => {
-                      setPubTab(key);
-                      setPubPage(1);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Filtrar publicações por pasta"
-                  className="ops-filter"
-                  value={pubFolderFilter}
-                  onChange={(e) => {
-                    setPubFolderFilter(e.target.value);
-                    setPubAccountFilter("");
-                    setPubPage(1);
-                  }}
-                >
-                  <option value="*">Pastas: todas</option>
-                  {allKnownFolders.map((folder) => (
-                    <option key={folder} value={folder}>
-                      {folder}
-                    </option>
-                  ))}
-                  <option value="">Sem pasta</option>
-                </select>
-                <select
-                  aria-label="Filtrar publicações por conta"
-                  className="ops-filter"
-                  value={pubAccountFilter}
-                  onChange={(e) => {
-                    setPubAccountFilter(e.target.value);
-                    setPubPage(1);
-                  }}
-                >
-                  <option value="">Todas as contas</option>
-                  {accountFolderGroups
-                    .filter((g) => pubFolderFilter === "*" || g.folder === pubFolderFilter)
-                    .map((group) => (
-                      <optgroup key={group.folder || "__no_folder__"} label={group.label}>
-                        {group.accounts.map((acc) => (
-                          <option key={acc.id} value={acc.id}>
-                            @{acc.username}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                </select>
+          {postsQuery.isError && (
+            <div role="alert" className="panel" style={{ borderColor: "hsl(var(--destructive) / 0.5)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <span className="text-sm text-destructive">
+                  {postsQuery.error instanceof Error ? postsQuery.error.message : "Não foi possível carregar as publicações."}
+                </span>
+                <button type="button" className="button button-secondary" onClick={() => void postsQuery.refetch()}>
+                  Tentar novamente
+                </button>
               </div>
             </div>
+          )}
 
-            {(() => {
-              const filtered = posts.filter((p) => {
-                if (pubTab === "scheduled" && p.status !== "scheduled" && p.status !== "processing")
-                  return false;
+          {(() => {
+            const todayIso = new Date().toLocaleDateString("sv-SE");
+            const publishedAll = posts.filter((p) => p.status === "published");
+            const publishedTodayCount = publishedAll.filter(
+              (p) => (p.published_at || p.scheduled_at) && new Date(p.published_at || p.scheduled_at!).toLocaleDateString("sv-SE") === todayIso,
+            ).length;
+            const scheduledAll = posts.filter((p) => p.status === "scheduled" || p.status === "processing");
+            const failedAll = posts.filter((p) => p.status === "failed" || p.status === "uncertain");
+
+            const term = pubSearch.trim().toLowerCase();
+            const filtered = posts
+              .filter((p) => {
+                if (pubTab === "scheduled" && p.status !== "scheduled" && p.status !== "processing") return false;
                 if (pubTab === "published" && p.status !== "published") return false;
-                if (pubTab === "failed" && p.status !== "failed" && p.status !== "uncertain")
-                  return false;
+                if (pubTab === "failed" && p.status !== "failed" && p.status !== "uncertain") return false;
                 if (pubAccountFilter && p.account_id !== pubAccountFilter) return false;
                 if (pubFolderFilter !== "*") {
                   const folder = accountMeta[p.account_id]?.folder?.trim() || "";
                   if (folder !== pubFolderFilter) return false;
                 }
+                if (pubFormatFilter !== "all" && p.format !== pubFormatFilter) return false;
+                if (term) {
+                  const uname = (accountNames.get(p.account_id) || "").toLowerCase();
+                  const flowName = (p.flow_id ? flowById.get(p.flow_id)?.name || "" : "").toLowerCase();
+                  const hay = `${uname} ${p.caption || ""} ${flowName} ${p.error_code || ""}`.toLowerCase();
+                  if (!hay.includes(term)) return false;
+                }
                 return true;
+              })
+              .sort((a, b) => {
+                const ta = Date.parse(a.published_at || a.scheduled_at || a.created_at) || 0;
+                const tb = Date.parse(b.published_at || b.scheduled_at || b.created_at) || 0;
+                return pubTab === "scheduled" ? ta - tb : tb - ta;
               });
-              const pageSize = 25;
-              const totalPages = Math.max(
-                1,
-                Math.ceil(filtered.length / pageSize),
-              );
-              const slice = filtered.slice(
-                (pubPage - 1) * pageSize,
-                pubPage * pageSize,
-              );
 
-              return (
-                <>
-                  {slice.length === 0 ? (
+            const pageSize = 25;
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            const safePage = Math.min(pubPage, totalPages);
+            const slice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+            return (
+              <>
+                <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", marginBottom: 16 }}>
+                  <button
+                    type="button"
+                    className="stat-card"
+                    style={{ textAlign: "left", cursor: "pointer" }}
+                    onClick={() => {
+                      setPubTab("published");
+                      setPubPage(1);
+                    }}
+                  >
+                    <div className="label">Publicados recentes</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : publishedAll.length}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>{publishedTodayCount} hoje</div>
+                  </button>
+                  <button
+                    type="button"
+                    className="stat-card"
+                    style={{ textAlign: "left", cursor: "pointer" }}
+                    onClick={() => {
+                      setPubTab("scheduled");
+                      setPubPage(1);
+                    }}
+                  >
+                    <div className="label">Na fila</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : scheduledAll.length}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>Agendados e publicando</div>
+                  </button>
+                  <button
+                    type="button"
+                    className="stat-card"
+                    style={{ textAlign: "left", cursor: "pointer" }}
+                    onClick={() => {
+                      setPubTab("failed");
+                      setPubPage(1);
+                    }}
+                  >
+                    <div className="label">Falharam / Atenção</div>
+                    <div className="value" style={failedAll.length > 0 ? { color: "hsl(var(--destructive))" } : undefined}>
+                      {postsQuery.isLoading ? "…" : failedAll.length}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {failedAll.length > 0 ? "Clique para revisar" : "Sem falhas recentes"}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="stat-card"
+                    style={{ textAlign: "left", cursor: "pointer" }}
+                    onClick={() => {
+                      setPubTab("all");
+                      setPubPage(1);
+                    }}
+                  >
+                    <div className="label">Total carregado</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : posts.length}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>Registros recentes</div>
+                  </button>
+                </div>
+
+                <section className="panel">
+                  <div className="toolbar flex flex-wrap items-center justify-between gap-3">
+                    <div className="filter-tabs">
+                      {(
+                        [
+                          ["all", "Todos", posts.length],
+                          ["scheduled", "Agendados", scheduledAll.length],
+                          ["published", "Publicados", publishedAll.length],
+                          ["failed", "Falharam", failedAll.length],
+                        ] as const
+                      ).map(([key, label, count]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`filter-tab ${pubTab === key ? "active" : ""}`}
+                          onClick={() => {
+                            setPubTab(key);
+                            setPubPage(1);
+                          }}
+                        >
+                          {label} ({count})
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        aria-label="Buscar publicações"
+                        className="ops-filter"
+                        style={{ minWidth: 190 }}
+                        placeholder="Buscar @conta, legenda, erro…"
+                        value={pubSearch}
+                        onChange={(e) => {
+                          setPubSearch(e.target.value);
+                          setPubPage(1);
+                        }}
+                      />
+                      <select
+                        aria-label="Filtrar publicações por pasta"
+                        className="ops-filter"
+                        value={pubFolderFilter}
+                        onChange={(e) => {
+                          setPubFolderFilter(e.target.value);
+                          setPubAccountFilter("");
+                          setPubPage(1);
+                        }}
+                      >
+                        <option value="*">Pastas: todas</option>
+                        {allKnownFolders.map((folder) => (
+                          <option key={folder} value={folder}>
+                            {folder}
+                          </option>
+                        ))}
+                        <option value="">Sem pasta</option>
+                      </select>
+                      <select
+                        aria-label="Filtrar publicações por conta"
+                        className="ops-filter"
+                        value={pubAccountFilter}
+                        onChange={(e) => {
+                          setPubAccountFilter(e.target.value);
+                          setPubPage(1);
+                        }}
+                      >
+                        <option value="">Todas as contas</option>
+                        {accountFolderGroups
+                          .filter((g) => pubFolderFilter === "*" || g.folder === pubFolderFilter)
+                          .map((group) => (
+                            <optgroup key={group.folder || "__no_folder__"} label={group.label}>
+                              {group.accounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  @{acc.username}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                      </select>
+                      <select
+                        aria-label="Filtrar publicações por formato"
+                        className="ops-filter"
+                        value={pubFormatFilter}
+                        onChange={(e) => {
+                          setPubFormatFilter(e.target.value);
+                          setPubPage(1);
+                        }}
+                      >
+                        <option value="all">Formatos: todos</option>
+                        <option value="Reel">Reel</option>
+                        <option value="Story">Story</option>
+                        <option value="Feed">Feed</option>
+                        <option value="Carrossel">Carrossel</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {postsQuery.isLoading ? (
+                    <div className="empty">Carregando publicações…</div>
+                  ) : slice.length === 0 ? (
                     <div className="empty">
                       Nenhum registro encontrado neste filtro.
                     </div>
@@ -2940,74 +3275,85 @@ export default function Agonia() {
                           </tr>
                         </thead>
                         <tbody>
-                          {slice.map((post) => (
-                            <tr key={post.id}>
-                              <td>
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 10,
-                                  }}
-                                >
-                                  <span className="video-thumb publication-cover">
-                                    {post.cover_url || post.media_urls[0] ? <MediaPreview url={post.cover_url || post.media_urls[0]} label={`Capa de ${mediaLabel(post)}`} minimal /> : <Film className="h-4 w-4" />}
-                                  </span>
-                                  <span
-                                    style={{
-                                      maxWidth: 220,
-                                      overflow: "hidden",
-                                      textOverflow: "ellipsis",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
-                                    <strong>{mediaLabel(post)}</strong>
-                                  </span>
-                                </div>
-                              </td>
-                              <td>
-                                @{accountNames.get(post.account_id) || "conta"}
-                              </td>
-                              <td>
-                                {post.scheduled_at
-                                  ? new Date(post.scheduled_at).toLocaleString(
-                                      "pt-BR",
-                                    )
-                                  : "—"}
-                              </td>
-                              <td>
-                                {post.published_at
-                                  ? new Date(post.published_at).toLocaleString(
-                                      "pt-BR",
-                                    )
-                                  : "—"}
-                              </td>
-                              <td>{statusBadge(post.status)}</td>
-                              <td className="muted">
-                                {waitingMessage(post)}
-                                {post.status === "scheduled" && post.flow_id && flowById.get(post.flow_id)?.state === "paused" && <Link to="/avanca/fluxos" className="block mt-1 underline underline-offset-4">Revisar fluxo</Link>}
-                              </td>
-                              <td>
-                                {post.status === "scheduled" ? (
-                                  <button
-                                    type="button"
-                                    className="button button-secondary"
-                                    style={{ padding: "6px 10px", fontSize: 11 }}
-                                    onClick={async () => {
-                                      if (!user) return;
-                                      await cancelPost(post, user.id);
-                                      await refreshAll();
-                                      toast.success("Cancelado.");
-                                    }}
-                                  >
-                                    Cancelar
-                                  </button>
-                                ) : (
-                                  <span className="muted">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
+                          {slice.map((post) => {
+                            const flowName = post.flow_id ? flowById.get(post.flow_id)?.name : null;
+                            return (
+                              <tr key={post.id}>
+                                <td>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                    <span className="video-thumb publication-cover">
+                                      {post.cover_url || post.media_urls[0] ? (
+                                        <MediaPreview
+                                          url={post.cover_url || post.media_urls[0]}
+                                          label={`Capa de ${mediaLabel(post)}`}
+                                          minimal
+                                        />
+                                      ) : (
+                                        <Film className="h-4 w-4" />
+                                      )}
+                                    </span>
+                                    <div style={{ maxWidth: 240, minWidth: 0 }}>
+                                      <strong
+                                        style={{
+                                          display: "block",
+                                          overflow: "hidden",
+                                          textOverflow: "ellipsis",
+                                          whiteSpace: "nowrap",
+                                        }}
+                                      >
+                                        {mediaLabel(post)}
+                                      </strong>
+                                      <span className="muted" style={{ fontSize: 11 }}>
+                                        {post.format} · {flowName ? `Fluxo: ${flowName}` : post.flow_id ? "Fluxo" : "Manual"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td>@{accountNames.get(post.account_id) || "conta"}</td>
+                                <td style={{ fontVariantNumeric: "tabular-nums" }}>
+                                  {post.scheduled_at
+                                    ? new Date(post.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
+                                    : "—"}
+                                </td>
+                                <td style={{ fontVariantNumeric: "tabular-nums" }}>
+                                  {post.published_at
+                                    ? new Date(post.published_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
+                                    : "—"}
+                                </td>
+                                <td>{statusBadge(post.status)}</td>
+                                <td className={post.error_code ? "text-destructive" : "muted"}>
+                                  {waitingMessage(post)}
+                                  {post.error_code ? ` (${post.error_code})` : ""}
+                                  {post.status === "scheduled" &&
+                                    post.flow_id &&
+                                    flowById.get(post.flow_id)?.state === "paused" && (
+                                      <Link to="/avanca/fluxos" className="block mt-1 underline underline-offset-4">
+                                        Revisar fluxo
+                                      </Link>
+                                    )}
+                                </td>
+                                <td>
+                                  {post.status === "scheduled" ? (
+                                    <button
+                                      type="button"
+                                      className="button button-secondary"
+                                      style={{ padding: "6px 10px", fontSize: 11 }}
+                                      onClick={async () => {
+                                        if (!user) return;
+                                        await cancelPost(post, user.id);
+                                        await refreshAll();
+                                        toast.success("Cancelado.");
+                                      }}
+                                    >
+                                      Cancelar
+                                    </button>
+                                  ) : (
+                                    <span className="muted">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -3015,13 +3361,12 @@ export default function Agonia() {
 
                   <div className="pagination">
                     <span className="muted">
-                      Página {pubPage} de {totalPages} · {filtered.length}{" "}
-                      registro(s)
+                      Página {safePage} de {totalPages} · {filtered.length} registro(s)
                     </span>
                     <div className="pagination-actions">
                       <button
                         type="button"
-                        disabled={pubPage <= 1}
+                        disabled={safePage <= 1}
                         onClick={() => setPubPage((p) => Math.max(1, p - 1))}
                         className="button button-secondary"
                       >
@@ -3029,20 +3374,18 @@ export default function Agonia() {
                       </button>
                       <button
                         type="button"
-                        disabled={pubPage >= totalPages}
-                        onClick={() =>
-                          setPubPage((p) => Math.min(totalPages, p + 1))
-                        }
+                        disabled={safePage >= totalPages}
+                        onClick={() => setPubPage((p) => Math.min(totalPages, p + 1))}
                         className="button button-secondary"
                       >
                         Próxima
                       </button>
                     </div>
                   </div>
-                </>
-              );
-            })()}
-          </section>
+                </section>
+              </>
+            );
+          })()}
         </>
       )}
 
