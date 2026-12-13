@@ -1,10 +1,26 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { publisherRequest } from "./api";
 import type { SharedFlowProgress as Progress } from "../../../supabase/functions/instagram-publisher/shared-flow-progress";
+
+type LeaveTarget = {
+  flowId: string;
+  flowName: string;
+  accountId: string;
+  username: string;
+  accountIds: string[];
+};
 
 const labels: Record<string, string> = {
   active: "Ativo", paused: "Pausado", stopped: "Cancelado", completed: "Concluído",
@@ -16,9 +32,20 @@ function date(value: string) {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function SharedFlowProgress({ userId }: { userId: string }) {
+export function SharedFlowProgress({
+  userId,
+  onChanged,
+}: {
+  userId: string;
+  onChanged?: () => void;
+}) {
+  const queryClient = useQueryClient();
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
   const [filter, setFilter] = useState("");
+  const [leaveTarget, setLeaveTarget] = useState<LeaveTarget | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState("");
+  const [notice, setNotice] = useState("");
   const query = useQuery({
     queryKey: ["ig-shared-flow-progress", userId],
     queryFn: () => publisherRequest<Progress[]>("shared_flow_progress"),
@@ -26,6 +53,61 @@ export function SharedFlowProgress({ userId }: { userId: string }) {
   });
 
   const items = query.data ?? [];
+
+  function openLeaveDialog(item: Progress) {
+    const accountIds = items
+      .filter((entry) => entry.flow_id === item.flow_id)
+      .map((entry) => entry.account_id);
+    setLeaveError("");
+    setLeaveTarget({
+      flowId: item.flow_id,
+      flowName: item.flow_name,
+      accountId: item.account_id,
+      username: item.username,
+      accountIds: accountIds.length ? accountIds : [item.account_id],
+    });
+  }
+
+  async function confirmLeave(accountIds: string[], singleUsername?: string) {
+    if (!leaveTarget || !accountIds.length) return;
+    const { flowId, flowName } = leaveTarget;
+    setLeaving(true);
+    setLeaveError("");
+    setNotice("");
+    let removed = 0;
+    try {
+      for (const accountId of accountIds) {
+        await publisherRequest("revoke_shared_flow_account", {
+          id: flowId,
+          account_id: accountId,
+        });
+        removed += 1;
+      }
+      setLeaveTarget(null);
+      setNotice(
+        singleUsername
+          ? `@${singleUsername} saiu do fluxo "${flowName}".`
+          : `Você saiu do fluxo "${flowName}" (${removed} conta(s) removida(s)).`,
+      );
+    } catch (failure) {
+      setLeaveError(
+        failure instanceof Error
+          ? failure.message
+          : "Não foi possível sair do fluxo compartilhado.",
+      );
+    } finally {
+      setLeaving(false);
+      if (removed > 0) {
+        void queryClient.invalidateQueries({
+          queryKey: ["ig-shared-flow-progress", userId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["ig-shared-flow-accounts", userId],
+        });
+        onChanged?.();
+      }
+    }
+  }
   const summary = useMemo(() => {
     let published = 0;
     let scheduled = 0;
@@ -124,6 +206,11 @@ export function SharedFlowProgress({ userId }: { userId: string }) {
           Não foi possível atualizar o acompanhamento. Tente novamente.
         </p>
       )}
+      {notice && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {notice}
+        </p>
+      )}
 
       {!query.isError && items.length > 0 && isExpanded && (
         <div className="space-y-2 pt-1">
@@ -191,6 +278,20 @@ export function SharedFlowProgress({ userId }: { userId: string }) {
                     </p>
                   )}
                 </details>
+                <div className="flex justify-end border-t border-border/50 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    disabled={leaving}
+                    aria-label={`Sair do fluxo ${item.flow_name} com @${item.username}`}
+                    onClick={() => openLeaveDialog(item)}
+                  >
+                    <LogOut size={12} className="mr-1" aria-hidden="true" />
+                    Sair do fluxo
+                  </Button>
+                </div>
               </article>
             ))}
           </div>
@@ -199,6 +300,84 @@ export function SharedFlowProgress({ userId }: { userId: string }) {
           )}
         </div>
       )}
+
+      <Dialog
+        open={Boolean(leaveTarget)}
+        onOpenChange={(open) => {
+          if (!open && !leaving) {
+            setLeaveTarget(null);
+            setLeaveError("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Sair do fluxo compartilhado</DialogTitle>
+            <DialogDescription>
+              {leaveTarget && leaveTarget.accountIds.length > 1
+                ? `Você tem ${leaveTarget.accountIds.length} contas participando de "${leaveTarget.flowName}". As postagens ainda agendadas para as contas removidas serão canceladas.`
+                : leaveTarget
+                  ? `A conta @${leaveTarget.username} deixará o fluxo "${leaveTarget.flowName}". As postagens ainda agendadas para ela neste fluxo serão canceladas.`
+                  : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {leaveError && (
+            <p role="alert" className="text-xs text-destructive">
+              {leaveError}
+            </p>
+          )}
+          <DialogFooter className="flex-wrap gap-2 sm:space-x-0">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={leaving}
+              onClick={() => {
+                setLeaveTarget(null);
+                setLeaveError("");
+              }}
+            >
+              Cancelar
+            </Button>
+            {leaveTarget && leaveTarget.accountIds.length > 1 ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={leaving}
+                  onClick={() =>
+                    void confirmLeave([leaveTarget.accountId], leaveTarget.username)
+                  }
+                >
+                  Remover apenas @{leaveTarget.username}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={leaving}
+                  onClick={() => void confirmLeave(leaveTarget.accountIds)}
+                >
+                  {leaving
+                    ? "Saindo…"
+                    : `Sair com todas (${leaveTarget.accountIds.length})`}
+                </Button>
+              </>
+            ) : (
+              leaveTarget && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={leaving}
+                  onClick={() =>
+                    void confirmLeave([leaveTarget.accountId], leaveTarget.username)
+                  }
+                >
+                  {leaving ? "Saindo…" : "Sair do fluxo"}
+                </Button>
+              )
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

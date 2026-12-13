@@ -929,7 +929,15 @@ export default function Flows({
           void cache.invalidateQueries({ queryKey: ["ig-shared-flow-progress", user.id] });
           void onCreated();
         }} />}
-      {user && <SharedFlowProgress userId={user.id} />}
+      {user && (
+        <SharedFlowProgress
+          userId={user.id}
+          onChanged={() => {
+            void query.refetch();
+            void onCreated();
+          }}
+        />
+      )}
       <Dialog open={!!syncFlowId} onOpenChange={open => { if (!open && !busy) setSyncFlowId(null); }}>
         <DialogContent>
           <DialogHeader>
