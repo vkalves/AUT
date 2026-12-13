@@ -482,4 +482,41 @@ describe("Views, likes, followers and folder organization", () => {
     expect(kpi).toHaveTextContent("2");
     expect(kpi).toHaveTextContent("Nos últimos 7 dias");
   });
+
+  it("displays metrics and Compartilhada badge for accounts participating in shared flows", async () => {
+    request.mockResolvedValueOnce({
+      checked_at: new Date().toISOString(),
+      accounts: [
+        {
+          account_id: "shared-acc-1",
+          shared: true,
+          complete: true,
+          unavailable: false,
+          profile: {
+            username: "parceiro_ig",
+            name: "Parceiro",
+            followers_count: 5400,
+            follows_count: 100,
+            media_count: 12,
+            profile_picture_url: null,
+          },
+          overview: null,
+          videos: [
+            {
+              ...video("sh-r1", "shared-acc-1", 4200),
+              likes: 310,
+              media_product_type: "REELS",
+            },
+          ],
+        },
+      ],
+    });
+    renderAnalytics();
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("@parceiro_ig")).toBeInTheDocument();
+    expect(within(table).getByText("Compartilhada")).toBeInTheDocument();
+    expect(within(table).getByText("4.200")).toBeInTheDocument();
+    expect(within(table).getByText("5.400")).toBeInTheDocument();
+  });
 });

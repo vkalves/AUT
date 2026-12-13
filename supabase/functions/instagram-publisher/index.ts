@@ -1004,29 +1004,71 @@ Deno.serve(async (req) => {
     }
     if (body.action === "analytics") {
       const owned = checked(
-        await db.from("ig_publisher_connections").select("account_id").eq(
+        await db.from("ig_publisher_connections").select("account_id,user_id").eq(
           "user_id",
           user.id,
         ),
       ) ?? [];
-      if (body.list_only === true) return reply({
-        metadata_only: true, checked_at: new Date().toISOString(),
-        accounts: owned.map(account => ({account_id:account.account_id,videos:[],complete:false,unavailable:false})),
-      });
+      const ownedFlows = checked(
+        await db.from("ig_flows").select("id").eq("user_id", user.id),
+      ) ?? [];
+      const ownedFlowIds = ownedFlows.map((f: { id: string }) => f.id);
+      const sharedRows = ownedFlowIds.length
+        ? (checked(
+          await db
+            .from("ig_flow_shared_accounts")
+            .select("account_id,account_owner")
+            .in("flow_id", ownedFlowIds),
+        ) ?? [])
+        : [];
+      const accountMap = new Map<
+        string,
+        { account_id: string; owner_id: string; shared: boolean }
+      >();
+      for (const row of owned as { account_id: string; user_id: string }[]) {
+        accountMap.set(row.account_id, {
+          account_id: row.account_id,
+          owner_id: row.user_id,
+          shared: false,
+        });
+      }
+      for (const row of sharedRows as { account_id: string; account_owner: string }[]) {
+        if (!accountMap.has(row.account_id)) {
+          accountMap.set(row.account_id, {
+            account_id: row.account_id,
+            owner_id: row.account_owner,
+            shared: true,
+          });
+        }
+      }
+      const accessible = [...accountMap.values()];
+      if (body.list_only === true) {
+        return reply({
+          metadata_only: true,
+          checked_at: new Date().toISOString(),
+          accounts: accessible.map((account) => ({
+            account_id: account.account_id,
+            shared: account.shared,
+            videos: [],
+            complete: false,
+            unavailable: false,
+          })),
+        });
+      }
       const accounts = [];
       const force = body.force === true;
       for (
-        const account of owned.filter((a) =>
+        const account of accessible.filter((a) =>
           !body.account_id || a.account_id === body.account_id
         )
       ) {
         const after = typeof body.after === "string" && body.after.length <= 2000
           ? body.after
           : undefined;
-        const cacheKey = `${user.id}:${account.account_id}:${after ?? ""}`;
+        const cacheKey = `${account.owner_id}:${account.account_id}:${after ?? ""}`;
         const cached = !force ? analyticsCache.get(cacheKey) : undefined;
         if (cached && cached.expiresAt > Date.now()) {
-          accounts.push(cached.payload);
+          accounts.push({ ...cached.payload, shared: account.shared });
           continue;
         }
         try {
@@ -1055,10 +1097,10 @@ Deno.serve(async (req) => {
               nextCursor: null,
               insights_error: analyticsErrorReason(videoOutcome.reason),
             };
-          await syncLiveAccountHealth(account.account_id, user.id, { ok: true });
+          await syncLiveAccountHealth(account.account_id, account.owner_id, { ok: true });
           const followersHistory = overview?.profile
             ? await recordFollowerSnapshot(
-              user.id,
+              account.owner_id,
               account.account_id,
               overview.profile,
               overview.insights,
@@ -1082,7 +1124,7 @@ Deno.serve(async (req) => {
                   .from("instagram_accounts")
                   .update(patch)
                   .eq("id", account.account_id)
-                  .eq("user_id", user.id);
+                  .eq("user_id", account.owner_id);
               } catch {
                 // Best-effort profile cache sync must never fail analytics.
               }
@@ -1090,6 +1132,7 @@ Deno.serve(async (req) => {
           }
           const entry = {
             account_id: account.account_id,
+            shared: account.shared,
             ...result,
             insights_error: result.insights_error ??
               (overview?.insights_error === "permission_required" ? "permission_required" : null),
@@ -1110,13 +1153,42 @@ Deno.serve(async (req) => {
           const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
             ? err.message
             : "network_error";
-          await syncLiveAccountHealth(account.account_id, user.id, {
+          await syncLiveAccountHealth(account.account_id, account.owner_id, {
             ok: false,
             code,
             includePermissions: false,
           });
+          let fallbackUsername: string | null = null;
+          if (account.shared) {
+            try {
+              const accRow = await db
+                .from("instagram_accounts")
+                .select("username")
+                .eq("id", account.account_id)
+                .eq("user_id", account.owner_id)
+                .maybeSingle();
+              if (typeof accRow.data?.username === "string") {
+                fallbackUsername = accRow.data.username;
+              }
+            } catch {
+              // Ignore fallback username errors.
+            }
+          }
           accounts.push({
             account_id: account.account_id,
+            shared: account.shared,
+            ...(fallbackUsername
+              ? {
+                profile: {
+                  username: fallbackUsername,
+                  name: null,
+                  followers_count: null,
+                  follows_count: null,
+                  media_count: null,
+                  profile_picture_url: null,
+                },
+              }
+              : {}),
             videos: [],
             complete: false,
             unavailable: true,

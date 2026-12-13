@@ -861,9 +861,16 @@ export function InstagramAnalytics() {
                                 />
                               )}
                               <div className="min-w-0">
-                                <strong className="block truncate text-xs font-medium">
-                                  {name(row.account_id)}
-                                </strong>
+                                <div className="flex items-center gap-1.5">
+                                  <strong className="block truncate text-xs font-medium">
+                                    {name(row.account_id)}
+                                  </strong>
+                                  {row.shared && (
+                                    <span className="shrink-0 rounded-full border border-border px-1.5 py-0.2 text-[10px] text-muted-foreground">
+                                      Compartilhada
+                                    </span>
+                                  )}
+                                </div>
                                 <span className="text-[11px] text-muted-foreground">
                                   {row.folder || "Sem pasta"}
                                   {row.newFollowers28d !== null
@@ -944,6 +951,11 @@ export function InstagramAnalytics() {
                               />
                             )}
                             <strong>{name(a.account_id)}</strong>
+                            {a.shared && (
+                              <span className="rounded-full border border-border px-1.5 py-0.2 text-[10px] text-muted-foreground">
+                                Compartilhada
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="text-muted-foreground">

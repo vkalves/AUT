@@ -16,6 +16,7 @@ export type FollowerHistoryPoint = {
 export type AnalyticsReport = {
   accounts: {
     account_id: string;
+    shared?: boolean;
     videos: VideoMetric[];
     complete: boolean;
     nextCursor?: string | null;
