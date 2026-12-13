@@ -28,6 +28,7 @@ beforeAll(async()=>{
  await db.exec(definition(file("migrations/20261113085700_share_active_instagram_flows.sql"),'ig_flow_destination_ready'));
  await db.exec(file("migrations/20261116191940_flow_queue_recovery.sql"));
  await db.exec(file("migrations/20261128000000_flow_random_delay_1_15_all_modes.sql"));
+ await db.exec(file("migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql"));
 },30000);
 beforeEach(async()=>{
  await db.exec('truncate ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
@@ -171,5 +172,50 @@ describe('flow queue recovery in Postgres',()=>{
   expect(cDelay).toBeGreaterThanOrEqual(60_000);
   expect(cDelay).toBeLessThanOrEqual(900_000);
   expect(bDelay).not.toBe(cDelay);
+  await db.exec(file("migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql"));
+ });
+ it('advances a loop flow for healthy accounts even while another account is paused with pending jobs',async()=>{
+  const pausedAcc='00000000-0000-4000-8000-000000000020';
+  await db.query('insert into ig_publisher_connections(account_id,user_id,paused) values($1,$2,true)',[pausedAcc,u]);
+  await db.query("update ig_flows set settings=$2::jsonb where id=$1",[f,JSON.stringify({accountIds:[a,pausedAcc],repeat:'loop',gapMinutes:60})]);
+  // Healthy account `a` already published its cycle; paused account still has a preserved scheduled job.
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,published_at) values($1,$2,$3,array['v1.mp4'],'published',now()-interval '2 hours',now()-interval '2 hours')",[u,a,f]);
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,next_attempt_at) values($1,$2,$3,array['v1.mp4'],'scheduled',now()-interval '1 hour',now()-interval '1 hour')",[u,pausedAcc,f]);
+
+  const due=await rows<{id:string}>('select id from ig_campaign_due()');
+  expect(due.map(r=>r.id)).toEqual([f]);
+  // The paused account's pending job is preserved untouched.
+  expect((await rows("select status from ig_publication_jobs where account_id=$1",[pausedAcc]))[0].status).toBe('scheduled');
+ });
+ it('does not let a previously failed media block subsequent scheduled slots in ig_claim_job_partition',async()=>{
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,next_attempt_at) values($1,$2,$3,array['bad.mp4'],'failed',now()-interval '30 minutes',now()-interval '30 minutes')",[u,a,f]);
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,next_attempt_at) values($1,$2,$3,array['bad.mp4'],'scheduled',now()-interval '20 minutes',now()-interval '20 minutes')",[u,a,f]);
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,next_attempt_at) values($1,$2,$3,array['good.mp4'],'scheduled',now()-interval '10 minutes',now()-interval '10 minutes')",[u,a,f]);
+
+  const claimed=await rows<{media_urls:string[]}>('select media_urls from ig_claim_job_partition(gen_random_uuid(),0,1)');
+  expect(claimed).toHaveLength(1);
+  expect(claimed[0].media_urls).toEqual(['good.mp4']);
+ });
+ it('serves accounts fairly via last_worker_at instead of starving newer accounts behind retries',async()=>{
+  const accB='00000000-0000-4000-8000-000000000021';
+  await db.query('insert into ig_publisher_connections(account_id,user_id) values($1,$2)',[accB,u]);
+  await db.query('update ig_publisher_connections set last_worker_at=now() where account_id=$1',[a]);
+  // Account `a` has an older scheduled_at, but `accB` has never been served yet (last_worker_at IS NULL).
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,next_attempt_at) values($1,$2,$3,array['v1.mp4'],'scheduled',now()-interval '20 minutes',now()-interval '20 minutes')",[u,a,f]);
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,next_attempt_at) values($1,$2,$3,array['v2.mp4'],'scheduled',now()-interval '5 minutes',now()-interval '5 minutes')",[u,accB,f]);
+
+  const claimed=await rows<{account_id:string}>('select account_id from ig_claim_job_partition(gen_random_uuid(),0,1)');
+  expect(claimed).toHaveLength(1);
+  expect(claimed[0].account_id).toBe(accB);
+ });
+ it('does not let an earlier job in error retry backoff block a later due slot',async()=>{
+  // Earlier slot errored and is waiting in backoff (next_attempt_at in the future).
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,error_code,scheduled_at,flow_base_at,next_attempt_at) values($1,$2,$3,array['stuck.mp4'],'scheduled','meta_500',now()-interval '20 minutes',now()-interval '20 minutes',now()+interval '10 minutes')",[u,a,f]);
+  // Later slot is due now and ready.
+  await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,flow_base_at,next_attempt_at) values($1,$2,$3,array['on-time.mp4'],'scheduled',now()-interval '1 minute',now()-interval '1 minute',now()-interval '1 minute')",[u,a,f]);
+
+  const claimed=await rows<{media_urls:string[]}>('select media_urls from ig_claim_job_partition(gen_random_uuid(),0,1)');
+  expect(claimed).toHaveLength(1);
+  expect(claimed[0].media_urls).toEqual(['on-time.mp4']);
  });
 });

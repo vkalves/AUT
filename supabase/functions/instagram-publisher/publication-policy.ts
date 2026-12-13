@@ -29,7 +29,7 @@ export class GraphFailure extends Error {
   }
 }
 
-const retryable = new Set(["network_error", "database_error", "meta_500", "meta_502", "meta_503", "meta_504", "meta_1", "meta_2", "meta_4", "meta_17", "meta_32", "meta_613", "meta_429"]);
+const retryable = new Set(["network_error", "database_error", "storage_error", "meta_500", "meta_502", "meta_503", "meta_504", "meta_1", "meta_2", "meta_4", "meta_17", "meta_32", "meta_613", "meta_429"]);
 export function canRetryBeforePublication(error: unknown, code: string, publishStarted: boolean) {
   // Never infer that a failed response means media_publish was not accepted.
   // Safe retries before that boundary do not permanently discard media after 30 calls.

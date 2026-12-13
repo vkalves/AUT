@@ -23,9 +23,11 @@ export async function stageJobs<T>(
   return { plan_id: planId, batches };
 }
 
+export type DrainStepResult = { processed: number; claimed?: boolean };
+
 // A failed account must not abort the rest of the tick. No unbounded Promise.all.
 export async function drainQueue(
-  process: () => Promise<{ processed: number }>,
+  process: () => Promise<DrainStepResult>,
   options: {
     concurrency?: number;
     maxJobs?: number;
@@ -43,7 +45,12 @@ export async function drainQueue(
         try {
           const result = await process();
           processed += result.processed;
-          if (!result.processed) break;
+          if (
+            result.claimed === false ||
+            (result.claimed === undefined && !result.processed)
+          ) {
+            break;
+          }
         } catch {
           errors++;
           // Avoid hammering the database when claims fail.

@@ -55,6 +55,21 @@ describe("bounded queue preparation and execution", () => {
     }, { concurrency: 1, budgetMs: 200, now: () => time });
     expect(calls).toBe(2);
   });
+  it("keeps draining when a claimed job is skipped and stops only when queue is empty", async () => {
+    const queue = [
+      { processed: 0, claimed: true },
+      { processed: 1, claimed: true },
+      { processed: 1, claimed: true },
+      { processed: 0, claimed: false },
+    ];
+    let index = 0;
+    const result = await drainQueue(
+      async () => queue[index++] ?? { processed: 0, claimed: false },
+      { concurrency: 1, maxJobs: 10 },
+    );
+    expect(result).toEqual({ processed: 2, errors: 0 });
+    expect(index).toBe(4);
+  });
   it("reads beyond the first database page", async () => {
     const values = Array.from({ length: 1501 }, (_, i) => i);
     expect(await readPages(async (from, to) => values.slice(from, to + 1)))

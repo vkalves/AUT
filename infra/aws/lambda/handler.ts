@@ -476,6 +476,8 @@ async function runScheduledWorkers(): Promise<ApiGatewayV2Result> {
 
   if (workerKey) {
     const pubHandler = functionRegistry.get("instagram-publisher");
+    const monHandler = functionRegistry.get("instagram-monitor");
+
     if (pubHandler) {
       const maintRes = await pubHandler(
         new Request(`${API_URL}/functions/v1/instagram-publisher`, {
@@ -485,33 +487,42 @@ async function runScheduledWorkers(): Promise<ApiGatewayV2Result> {
         }),
       );
       results.maintenance = await maintRes.json().catch(() => null);
-
-      const workerRes = await pubHandler(
-        new Request(`${API_URL}/functions/v1/instagram-publisher`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
-          body: JSON.stringify({ action: "worker", shard: 0, shards: 1 }),
-        }),
-      );
-      results.instagram_publisher = await workerRes.json().catch(() => null);
     }
 
-    const monHandler = functionRegistry.get("instagram-monitor");
-    if (monHandler) {
-      const monRes = await monHandler(
-        new Request(`${API_URL}/functions/v1/instagram-monitor`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
-          body: JSON.stringify({ action: "worker" }),
-        }),
-      );
-      results.instagram_monitor = await monRes.json().catch(() => null);
-    }
+    await Promise.all([
+      pubHandler
+        ? pubHandler(
+            new Request(`${API_URL}/functions/v1/instagram-publisher`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
+              body: JSON.stringify({ action: "worker", shard: 0, shards: 1 }),
+            }),
+          )
+            .then((res) => res.json().catch(() => null))
+            .then((data) => {
+              results.instagram_publisher = data;
+            })
+        : Promise.resolve(),
+      monHandler
+        ? monHandler(
+            new Request(`${API_URL}/functions/v1/instagram-monitor`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
+              body: JSON.stringify({ action: "worker" }),
+            }),
+          )
+            .then((res) => res.json().catch(() => null))
+            .then((data) => {
+              results.instagram_monitor = data;
+            })
+        : Promise.resolve(),
+      cleanupExpiredDeliveries().catch(() => null),
+    ]);
   } else {
     results.error = "missing_ig_worker_key";
+    await cleanupExpiredDeliveries().catch(() => null);
   }
 
-  await cleanupExpiredDeliveries().catch(() => null);
   console.info(JSON.stringify({ event: "aws_scheduled_workers", results }));
 
   return {

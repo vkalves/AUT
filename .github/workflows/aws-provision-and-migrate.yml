@@ -82,7 +82,10 @@ jobs:
           if not db_url:
               raise RuntimeError("DATABASE_URL not found in Secrets Manager avanca/backend/config")
 
-          migrations = sorted(pathlib.Path("supabase/migrations").glob("2026112[4589]*.sql"))
+          migrations = sorted(
+              p for p in pathlib.Path("supabase/migrations").glob("2026*.sql")
+              if p.name >= "20261124"
+          )
           with psycopg.connect(db_url, connect_timeout=15, sslmode="require") as conn:
               with conn.cursor() as cur:
                   for mig in migrations:

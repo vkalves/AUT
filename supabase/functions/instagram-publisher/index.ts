@@ -276,11 +276,16 @@ async function syncLiveAccountHealth(
         },
         { onConflict: "account_id" },
       );
-    await db
-      .from("ig_publisher_connections")
-      .update({ reconnect_required: true })
-      .eq("account_id", accountId)
-      .eq("user_id", ownerId);
+    // Only force reconnect_required on genuine token/credential failures (meta_190,
+    // meta_102, credential_missing). A single media/permission error (meta_10 / 2xx)
+    // must not immediately disconnect the entire account queue.
+    if (degraded === "reconnect") {
+      await db
+        .from("ig_publisher_connections")
+        .update({ reconnect_required: true })
+        .eq("account_id", accountId)
+        .eq("user_id", ownerId);
+    }
   } catch {
     // Health sync is best-effort and must never mask primary publisher results.
   }
@@ -545,7 +550,7 @@ async function maintenance() {
 async function processJob(partition: WorkerPartition) {
   const lock = crypto.randomUUID();
   const job = checked(await db.rpc("ig_claim_job_partition", { p_token: lock, p_shard: partition.shard, p_shards: partition.shards }))?.[0];
-  if (!job) return { processed: 0 };
+  if (!job) return { processed: 0, claimed: false };
   let publishing = job.publish_started;
   async function update(values: Record<string, unknown>) {
     if (job.flow_id && values.status === "scheduled") {
@@ -576,7 +581,7 @@ async function processJob(partition: WorkerPartition) {
     ) => graph(path, access, params, post, c.provider);
     if (c.paused || c.reconnect_required) {
       await update({ status: "scheduled" });
-      return { processed: 0 };
+      return { processed: 0, claimed: true };
     }
     let quotaChecked = false;
     async function quotaAvailable() {
@@ -612,7 +617,7 @@ async function processJob(partition: WorkerPartition) {
         await update({
           status: flowRow.state === "stopped" ? "cancelled" : "scheduled",
         });
-        return { processed: 0 };
+        return { processed: 0, claimed: true };
       }
       const flowSettings = (flowRow?.settings ?? null) as Partial<FlowInput> | null;
       const trialFlow = flowSettings?.trialReels === true;
@@ -717,11 +722,11 @@ async function processJob(partition: WorkerPartition) {
       await update({
         status: campaign.state === "stopped" ? "cancelled" : "scheduled",
       });
-      return { processed: 0 };
+      return { processed: 0, claimed: true };
     }
     if (!current || current.paused || current.reconnect_required) {
       await update({ status: "scheduled" });
-      return { processed: 0 };
+      return { processed: 0, claimed: true };
     }
     // Persist the publication boundary BEFORE calling Meta. Never retry after this point.
     const canPublish = checked(
@@ -730,7 +735,7 @@ async function processJob(partition: WorkerPartition) {
         p_lock: lock,
       }),
     );
-    if (!canPublish) return { processed: 0 };
+    if (!canPublish) return { processed: 0, claimed: true };
     publishing = true;
     const result = await publishContainer(
       (path, params, post) => accountGraph(path, token, params, post),
@@ -858,7 +863,11 @@ Deno.serve(async (req) => {
       }
       let partition: WorkerPartition;
       try { partition = workerPartition(body); } catch { return reply({ error: "invalid_worker_partition" }, 400); }
-      const result = await drainQueue(() => processJob(partition), { maxJobs: 120, budgetMs: 35_000 });
+      const result = await drainQueue(() => processJob(partition), {
+        concurrency: 8,
+        maxJobs: 200,
+        budgetMs: 55_000,
+      });
       console.info(JSON.stringify({ event: "publisher_tick", platform: "instagram", ...partition, ...result }));
       return reply(result);
     }

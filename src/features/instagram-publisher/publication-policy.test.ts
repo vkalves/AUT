@@ -7,7 +7,7 @@ describe('publication failure policy',()=>{
   expect(error.message).toBe('meta_100');expect(error.details).toMatchObject({code:100,subcode:2207001,transient:true,trace_id:'trace-123',stage:'create_media'});
   expect(error.details.message).not.toContain('SECRET');expect(error.details.message).not.toContain('https://');
  });
- it.each(['meta_4','meta_429','network_error','database_error'])('keeps %s retryable before publication regardless of prior attempt count',code=>{
+ it.each(['meta_4','meta_429','network_error','database_error','storage_error'])('keeps %s retryable before publication regardless of prior attempt count',code=>{
   expect(canRetryBeforePublication(new Error(code),code,false)).toBe(true);expect(canRetryBeforePublication(new Error(code),code,true)).toBe(false);
  });
  it('honors explicit transient provider failures only before publishing',()=>{
