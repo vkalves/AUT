@@ -164,6 +164,85 @@ export async function listPosts(userId: string): Promise<Post[]> {
   ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
 }
 
+const QUEUE_JOB_COLUMNS =
+  "id,user_id,account_id,caption,format,media_urls,scheduled_at,status,created_at,published_at,error_code,media_id,flow_id,cover_url,next_attempt_at";
+
+/**
+ * Fast bounded loader for the Agendamentos screen.
+ * Fetches drafts, upcoming scheduled/processing jobs, recent published jobs,
+ * and recent failed/uncertain/cancelled jobs in parallel so accounts with
+ * tens of thousands of historical flow jobs never time out or render empty.
+ */
+export async function listQueuePosts(userId: string): Promise<Post[]> {
+  const jobsDb = supabase as unknown as SupabaseClient<{
+    public: {
+      Tables: {
+        ig_publication_jobs: {
+          Row: { [K in keyof Post]: Post[K] };
+          Insert: Partial<Post>;
+          Update: Partial<Post>;
+          Relationships: [];
+        };
+      };
+      Views: Record<string, never>;
+      Functions: Record<string, never>;
+    };
+  }>;
+
+  const [draftsRes, activeRes, publishedRes, otherRes] = await Promise.all([
+    db
+      .from("instagram_publication_drafts")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .range(0, 99),
+    jobsDb
+      .from("ig_publication_jobs")
+      .select(QUEUE_JOB_COLUMNS)
+      .eq("user_id", userId)
+      .in("status", ["scheduled", "processing"])
+      .order("scheduled_at", { ascending: true })
+      .range(0, 299),
+    jobsDb
+      .from("ig_publication_jobs")
+      .select(QUEUE_JOB_COLUMNS)
+      .eq("user_id", userId)
+      .eq("status", "published")
+      .order("published_at", { ascending: false })
+      .range(0, 149),
+    jobsDb
+      .from("ig_publication_jobs")
+      .select(QUEUE_JOB_COLUMNS)
+      .eq("user_id", userId)
+      .in("status", ["failed", "uncertain", "cancelled"])
+      .order("created_at", { ascending: false })
+      .range(0, 149),
+  ]);
+
+  if (activeRes.error || publishedRes.error || otherRes.error) {
+    throw new Error("Não foi possível carregar a fila.");
+  }
+
+  const jobRows = [
+    ...((activeRes.data ?? []) as unknown as Post[]),
+    ...((publishedRes.data ?? []) as unknown as Post[]),
+    ...((otherRes.data ?? []) as unknown as Post[]),
+  ];
+  const seen = new Set<string>();
+  const jobs: Post[] = [];
+  for (const row of jobRows) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    jobs.push({ ...row, source: "job" as const });
+  }
+
+  const drafts = ((draftsRes.data ?? []) as unknown as Post[])
+    .filter((p) => !seen.has(p.id))
+    .map((p) => ({ ...p, source: "draft" as const }));
+
+  return [...drafts, ...jobs];
+}
+
 export async function savePost(post: Omit<Post, "created_at" | "updated_at">) {
   const clean = post;
   validatePost(post, post.status === "scheduled");

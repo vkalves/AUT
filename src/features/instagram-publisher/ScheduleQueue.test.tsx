@@ -115,6 +115,58 @@ describe("ScheduleQueue", () => {
     expect(screen.queryByText("Reel agendado do fluxo")).not.toBeInTheDocument();
     expect(screen.getByText("Post manual publicado")).toBeInTheDocument();
   });
+
+  it("displays participating shared-flow publications even when the user has no own posts", () => {
+    render(
+      <ScheduleQueue
+        posts={[]}
+        sharedProgress={[
+          {
+            flow_id: "shared-flow-1",
+            flow_name: "Campanha Compartilhada",
+            state: "active",
+            account_id: "acc-1",
+            username: "alfa",
+            counts: { scheduled: 1, published: 1 },
+            next_at: new Date(Date.now() + 1800_000).toISOString(),
+            recent: [
+              {
+                id: "sh-1",
+                status: "scheduled",
+                format: "Reel",
+                scheduled_at: new Date(Date.now() + 1800_000).toISOString(),
+                published_at: null,
+              },
+              {
+                id: "sh-2",
+                status: "published",
+                format: "Reel",
+                scheduled_at: new Date(Date.now() - 3600_000).toISOString(),
+                published_at: new Date(Date.now() - 3500_000).toISOString(),
+              },
+            ],
+          },
+        ]}
+        accounts={accounts}
+        loading={false}
+        fetching={false}
+        busy={false}
+        onRefresh={vi.fn()}
+        onNewPost={vi.fn()}
+        onEdit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Campanha Compartilhada")).toBeInTheDocument();
+    expect(screen.getByText("Fluxo compartilhado")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Cancelar agendamento" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Publicados/ }));
+    expect(screen.getByText("Campanha Compartilhada")).toBeInTheDocument();
+  });
 });
 
 describe("PostComposer", () => {

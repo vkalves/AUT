@@ -20,7 +20,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Format, Post } from "./model";
 
+import type { SharedFlowProgress } from "../../../supabase/functions/instagram-publisher/shared-flow-progress";
+
 type AccountOption = { id: string; username: string };
+type QueueEntry = Post & {
+  sharedFlowName?: string;
+  sharedUsername?: string;
+  readOnly?: boolean;
+};
 
 type StatusTab =
   | "all"
@@ -129,8 +136,37 @@ function postDateIso(post: Post): string | null {
     : post.scheduled_at || null;
 }
 
+function normalizeStatus(status: string): Post["status"] {
+  if (
+    status === "draft" ||
+    status === "waiting_integration" ||
+    status === "cancelled" ||
+    status === "scheduled" ||
+    status === "processing" ||
+    status === "published" ||
+    status === "failed" ||
+    status === "uncertain"
+  ) {
+    return status;
+  }
+  return "scheduled";
+}
+
+function normalizeFormat(format: string): Format {
+  if (
+    format === "Reel" ||
+    format === "Feed" ||
+    format === "Story" ||
+    format === "Carrossel"
+  ) {
+    return format;
+  }
+  return "Reel";
+}
+
 export function ScheduleQueue({
   posts,
+  sharedProgress = [],
   accounts,
   loading,
   fetching,
@@ -141,6 +177,7 @@ export function ScheduleQueue({
   onCancel,
 }: {
   posts: Post[];
+  sharedProgress?: SharedFlowProgress[];
   accounts: AccountOption[];
   loading: boolean;
   fetching: boolean;
@@ -153,15 +190,50 @@ export function ScheduleQueue({
   const [tab, setTab] = useState<StatusTab>("active");
   const [accountFilter, setAccountFilter] = useState("all");
   const [formatFilter, setFormatFilter] = useState("all");
-  const [originFilter, setOriginFilter] = useState<"all" | "flow" | "manual">(
-    "all",
-  );
+  const [originFilter, setOriginFilter] = useState<
+    "all" | "flow" | "shared" | "manual"
+  >("all");
   const [search, setSearch] = useState("");
 
-  const accountNameById = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a.username])),
-    [accounts],
-  );
+  const accountNameById = useMemo(() => {
+    const map = new Map(accounts.map((a) => [a.id, a.username]));
+    for (const entry of sharedProgress) {
+      if (!map.has(entry.account_id)) {
+        map.set(entry.account_id, entry.username);
+      }
+    }
+    return map;
+  }, [accounts, sharedProgress]);
+
+  const allEntries = useMemo<QueueEntry[]>(() => {
+    const seen = new Set(posts.map((p) => p.id));
+    const merged: QueueEntry[] = [...posts];
+    for (const share of sharedProgress) {
+      for (const job of share.recent) {
+        if (seen.has(job.id)) continue;
+        seen.add(job.id);
+        merged.push({
+          id: job.id,
+          user_id: "",
+          account_id: share.account_id,
+          caption: "",
+          format: normalizeFormat(job.format),
+          media_urls: [],
+          scheduled_at: job.scheduled_at,
+          published_at: job.published_at,
+          status: normalizeStatus(job.status),
+          flow_id: share.flow_id,
+          source: "job",
+          created_at: job.scheduled_at,
+          updated_at: job.published_at || job.scheduled_at,
+          sharedFlowName: share.flow_name,
+          sharedUsername: share.username,
+          readOnly: true,
+        });
+      }
+    }
+    return merged;
+  }, [posts, sharedProgress]);
 
   const counts = useMemo(() => {
     const todayKey = localDayKey(new Date().toISOString());
@@ -172,7 +244,7 @@ export function ScheduleQueue({
     let attention = 0;
     let drafts = 0;
     let cancelled = 0;
-    for (const p of posts) {
+    for (const p of allEntries) {
       if (p.status === "scheduled" || p.status === "processing") {
         active += 1;
         if (p.status === "processing") processing += 1;
@@ -190,7 +262,7 @@ export function ScheduleQueue({
       }
     }
     return {
-      all: posts.length,
+      all: allEntries.length,
       active,
       processing,
       published,
@@ -199,23 +271,27 @@ export function ScheduleQueue({
       drafts,
       cancelled,
     };
-  }, [posts]);
+  }, [allEntries]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
-    const list = posts.filter((post) => {
+    const list = allEntries.filter((post) => {
       if (!matchesTab(post, tab)) return false;
       if (accountFilter !== "all" && post.account_id !== accountFilter)
         return false;
       if (formatFilter !== "all" && post.format !== formatFilter) return false;
-      if (originFilter === "flow" && !post.flow_id) return false;
+      if (originFilter === "flow" && (!post.flow_id || post.sharedFlowName))
+        return false;
+      if (originFilter === "shared" && !post.sharedFlowName) return false;
       if (originFilter === "manual" && post.flow_id) return false;
       if (term) {
         const username = (
-          accountNameById.get(post.account_id) ?? ""
+          accountNameById.get(post.account_id) ??
+          post.sharedUsername ??
+          ""
         ).toLowerCase();
         const haystack =
-          `${username} ${post.caption} ${post.error_code ?? ""} ${post.media_id ?? ""}`.toLowerCase();
+          `${username} ${post.caption} ${post.sharedFlowName ?? ""} ${post.error_code ?? ""} ${post.media_id ?? ""}`.toLowerCase();
         if (!haystack.includes(term)) return false;
       }
       return true;
@@ -228,7 +304,7 @@ export function ScheduleQueue({
       return ascending ? diff : -diff;
     });
   }, [
-    posts,
+    allEntries,
     tab,
     accountFilter,
     formatFilter,
@@ -238,7 +314,7 @@ export function ScheduleQueue({
   ]);
 
   const grouped = useMemo(() => {
-    const groups = new Map<string, Post[]>();
+    const groups = new Map<string, QueueEntry[]>();
     for (const post of filtered) {
       const key = localDayKey(postDateIso(post));
       const existing = groups.get(key);
@@ -396,7 +472,7 @@ export function ScheduleQueue({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por @conta, legenda ou código de erro…"
+              placeholder="Buscar por @conta, legenda, fluxo ou código de erro…"
               aria-label="Buscar agendamentos"
               className="h-9 pl-8 text-xs"
             />
@@ -432,11 +508,14 @@ export function ScheduleQueue({
             className={selectClass}
             value={originFilter}
             onChange={(e) =>
-              setOriginFilter(e.target.value as "all" | "flow" | "manual")
+              setOriginFilter(
+                e.target.value as "all" | "flow" | "shared" | "manual",
+              )
             }
           >
             <option value="all">Todas as origens</option>
-            <option value="flow">Fluxos automáticos</option>
+            <option value="flow">Meus fluxos</option>
+            <option value="shared">Fluxos compartilhados</option>
             <option value="manual">Agendamento manual</option>
           </select>
           {hasExtraFilters && (
@@ -476,8 +555,11 @@ export function ScheduleQueue({
                   {group.items.map((post) => {
                     const FormatIcon = FORMAT_ICONS[post.format] ?? ImageIcon;
                     const username =
-                      accountNameById.get(post.account_id) ?? "Conta";
+                      accountNameById.get(post.account_id) ??
+                      post.sharedUsername ??
+                      "Conta";
                     const timeIso = postDateIso(post);
+                    const isShared = Boolean(post.sharedFlowName);
                     const isFlow = Boolean(post.flow_id);
                     const isOverdue =
                       post.status === "scheduled" &&
@@ -533,7 +615,12 @@ export function ScheduleQueue({
                                 {STATUS_LABELS[post.status]}
                               </span>
                               <span className="inline-flex items-center gap-1 rounded-full border border-border/70 px-2 py-0.5 text-[10px] text-muted-foreground">
-                                {isFlow ? (
+                                {isShared ? (
+                                  <>
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                    Fluxo compartilhado
+                                  </>
+                                ) : isFlow ? (
                                   <>
                                     <Sparkles className="h-2.5 w-2.5" />
                                     Fluxo
@@ -552,22 +639,30 @@ export function ScheduleQueue({
                               )}
                             </div>
 
-                            <p className="line-clamp-2 whitespace-pre-wrap break-words text-xs text-foreground/90">
-                              {post.caption || (
-                                <span className="italic text-muted-foreground">
-                                  Sem legenda
-                                </span>
-                              )}
-                            </p>
+                            {isShared ? (
+                              <p className="text-xs text-foreground/90">
+                                Fluxo: <strong>{post.sharedFlowName}</strong>
+                              </p>
+                            ) : (
+                              <p className="line-clamp-2 whitespace-pre-wrap break-words text-xs text-foreground/90">
+                                {post.caption || (
+                                  <span className="italic text-muted-foreground">
+                                    Sem legenda
+                                  </span>
+                                )}
+                              </p>
+                            )}
 
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                              <span>{post.media_urls.length} mídia(s)</span>
+                              {!isShared && (
+                                <span>{post.media_urls.length} mídia(s)</span>
+                              )}
                               {post.status === "published" && post.media_id && (
                                 <span>· ID {post.media_id}</span>
                               )}
                               {post.status === "published" && post.published_at && (
                                 <span>
-                                  · Publicado em{" "}
+                                  {isShared ? "" : "· "}Publicado em{" "}
                                   {new Date(post.published_at).toLocaleString(
                                     "pt-BR",
                                     { dateStyle: "short", timeStyle: "short" },
@@ -593,46 +688,48 @@ export function ScheduleQueue({
                         </div>
 
                         {/* Actions */}
-                        <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
-                          {post.source !== "job" &&
-                            post.status !== "cancelled" && (
-                              <>
+                        {!post.readOnly && (
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
+                            {post.source !== "job" &&
+                              post.status !== "cancelled" && (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8 px-2.5 text-xs"
+                                    disabled={busy}
+                                    onClick={() => onEdit(post)}
+                                  >
+                                    Editar
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-8 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+                                    disabled={busy}
+                                    onClick={() => onCancel(post)}
+                                  >
+                                    Cancelar
+                                  </Button>
+                                </>
+                              )}
+                            {post.source === "job" &&
+                              post.status === "scheduled" && (
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  className="h-8 px-2.5 text-xs"
-                                  disabled={busy}
-                                  onClick={() => onEdit(post)}
-                                >
-                                  Editar
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+                                  className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                                   disabled={busy}
                                   onClick={() => onCancel(post)}
                                 >
-                                  Cancelar
+                                  Cancelar agendamento
                                 </Button>
-                              </>
-                            )}
-                          {post.source === "job" &&
-                            post.status === "scheduled" && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                disabled={busy}
-                                onClick={() => onCancel(post)}
-                              >
-                                Cancelar agendamento
-                              </Button>
-                            )}
-                        </div>
+                              )}
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -687,8 +784,8 @@ export function ScheduleQueue({
         )}
 
         <p className="text-[11px] text-muted-foreground">
-          Exibindo {filtered.length} de {posts.length} registro(s) recentes (até
-          200).
+          Exibindo {filtered.length} de {allEntries.length} registro(s)
+          recentes.
         </p>
       </div>
     </section>

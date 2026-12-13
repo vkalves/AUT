@@ -16,6 +16,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   listAccounts,
   listPosts,
+  listQueuePosts,
   savePost,
   cancelPost,
   connections,
@@ -80,10 +81,17 @@ export default function InstagramPublisher() {
   );
   const cache = useQueryClient();
   const key = ["instagram-publisher", user?.id];
+  const queueKey = ["instagram-publisher-queue", user?.id];
   const query = useQuery({
     queryKey: key,
     queryFn: () => listPosts(user!.id),
-    enabled: !!user,
+    enabled: !!user && view !== "queue",
+    refetchInterval: 30000,
+  });
+  const queueQuery = useQuery({
+    queryKey: queueKey,
+    queryFn: () => listQueuePosts(user!.id),
+    enabled: !!user && view === "queue",
     refetchInterval: 30000,
   });
   const [id, setId] = useState<string>(() => crypto.randomUUID());
@@ -108,6 +116,30 @@ export default function InstagramPublisher() {
     enabled: !!user,
     refetchInterval: 30000,
   });
+  const sharedProgressQuery = useQuery({
+    queryKey: ["ig-shared-flow-progress", user?.id],
+    queryFn: () =>
+      publisherRequest<
+        {
+          flow_id: string;
+          flow_name: string;
+          state: string;
+          account_id: string;
+          username: string;
+          counts: Record<string, number>;
+          next_at: string | null;
+          recent: {
+            id: string;
+            status: string;
+            format: string;
+            scheduled_at: string;
+            published_at: string | null;
+          }[];
+        }[]
+      >("shared_flow_progress"),
+    enabled: !!user && view === "queue",
+    refetchInterval: 30000,
+  });
   const connection = linkQuery.data?.find((c) => c.account_id === accountId);
   useEffect(() => {
     if (!accountId && accounts.length) setAccountId(accounts[0].id);
@@ -126,6 +158,7 @@ export default function InstagramPublisher() {
       await run();
       await Promise.all([
         cache.invalidateQueries({ queryKey: key }),
+        cache.invalidateQueries({ queryKey: queueKey }),
         cache.invalidateQueries({ queryKey: ["ig-connections", user?.id] }),
       ]);
     } catch (error) {
@@ -282,10 +315,18 @@ export default function InstagramPublisher() {
           </Button>
         </p>
       )}
-      {query.isError && (
+      {view !== "queue" && query.isError && (
         <div role="alert" className="text-destructive">
           {query.error.message}{" "}
           <Button variant="outline" onClick={() => query.refetch()}>
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+      {view === "queue" && queueQuery.isError && (
+        <div role="alert" className="text-destructive">
+          {queueQuery.error.message}{" "}
+          <Button variant="outline" onClick={() => queueQuery.refetch()}>
             Tentar novamente
           </Button>
         </div>
@@ -368,13 +409,15 @@ export default function InstagramPublisher() {
       )}
       {view === "queue" && (
         <ScheduleQueue
-          posts={query.data ?? []}
+          posts={queueQuery.data ?? []}
+          sharedProgress={sharedProgressQuery.data ?? []}
           accounts={accounts}
-          loading={query.isLoading}
-          fetching={query.isFetching}
+          loading={queueQuery.isLoading}
+          fetching={queueQuery.isFetching || sharedProgressQuery.isFetching}
           busy={busy}
           onRefresh={() => {
-            void query.refetch();
+            void queueQuery.refetch();
+            void sharedProgressQuery.refetch();
             void accountsQuery.refetch();
           }}
           onNewPost={() => {
