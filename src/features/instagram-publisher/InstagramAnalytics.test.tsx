@@ -519,4 +519,99 @@ describe("Views, likes, followers and folder organization", () => {
     expect(within(table).getByText("4.200")).toBeInTheDocument();
     expect(within(table).getByText("5.400")).toBeInTheDocument();
   });
+
+  it("keeps other folder summaries intact when filtering by a folder and lets inactive chips be toggled on", async () => {
+    saveAccountFolders("owner", ["Fitness", "Moda"]);
+    saveAccountMeta("owner", {
+      a: { model: "M1", folder: "Fitness", dailyTarget: 5, notes: "" },
+      b: { model: "M2", folder: "Moda", dailyTarget: 5, notes: "" },
+    });
+    request.mockResolvedValueOnce({
+      checked_at: new Date().toISOString(),
+      accounts: [
+        {
+          account_id: "a",
+          complete: true,
+          unavailable: false,
+          videos: [{ ...video("va", "a", 1200), likes: 100, media_product_type: "REELS" }],
+        },
+        {
+          account_id: "b",
+          complete: true,
+          unavailable: false,
+          videos: [{ ...video("vb", "b", 3400), likes: 250, media_product_type: "REELS" }],
+        },
+      ],
+    });
+    renderAnalytics();
+
+    expect(await screen.findByText("4.600")).toBeInTheDocument();
+
+    // Select folder "Fitness"
+    fireEvent.change(screen.getByLabelText("Pasta"), {
+      target: { value: "Fitness" },
+    });
+
+    // Moda folder summary MUST still show 3.400 vis. · 250 curt. (not wiped to 0/—)
+    expect(screen.getByText(/3\.400 vis\./)).toBeInTheDocument();
+    expect(screen.getByText(/250 curt\./)).toBeInTheDocument();
+
+    // Clicking inactive @beta chip adds @beta back alongside @alfa
+    const betaChip = screen.getByRole("button", { name: "@beta", pressed: false });
+    fireEvent.click(betaChip);
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("aligns executive KPI views/likes with the account table when mixing video-level and overview-level accounts and shows shared handles in permission notice", async () => {
+    request.mockResolvedValueOnce({
+      checked_at: new Date().toISOString(),
+      accounts: [
+        {
+          account_id: "a",
+          complete: true,
+          unavailable: false,
+          videos: [{ ...video("va", "a", 1000), likes: 50, media_product_type: "REELS" }],
+        },
+        {
+          account_id: "shared-perm",
+          shared: true,
+          complete: true,
+          unavailable: false,
+          insights_error: "permission_required",
+          profile: {
+            username: "conta_compartilhada",
+            name: "Conta Compartilhada",
+            followers_count: 500,
+            follows_count: 10,
+            media_count: 5,
+            profile_picture_url: null,
+          },
+          overview: {
+            period_days: 28,
+            since: "2026-11-01T00:00:00.000Z",
+            until: "2026-11-29T00:00:00.000Z",
+            views: 5000,
+            reach: 3000,
+            accounts_engaged: 200,
+            total_interactions: 300,
+            likes: 200,
+            comments: 10,
+            shares: 5,
+            saves: 5,
+            follower_series: [],
+            new_followers: null,
+          },
+          videos: [{ ...video("vs", "shared-perm", null), likes: null, media_product_type: "REELS" }],
+        },
+      ],
+    });
+    renderAnalytics();
+
+    // KPI views = 1.000 + 5.000 = 6.000; KPI likes = 50 + 200 = 250
+    expect(await screen.findByText("6.000")).toBeInTheDocument();
+    expect(screen.getByText("250")).toBeInTheDocument();
+    // Shared account handle appears in InsightsPermissionNotice
+    const notice = screen.getByText(/Métricas parciais/).closest("details")!;
+    expect(within(notice).getByText("@conta_compartilhada")).toBeInTheDocument();
+  });
 });

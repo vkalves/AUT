@@ -375,4 +375,117 @@ it("stops retrying immediately on Meta rate-limit errors in video analytics and 
   expect(overviewGraph).toHaveBeenCalledTimes(4);
 });
 
+it("reads the latest value from multi-point days_28 reach series and clears batch error when per-metric fallback recovers", async () => {
+  const graph = vi.fn(async (path: string, params: Record<string, string>) => {
+    if (path === "profile") {
+      return { id: "profile", username: "acc", followers_count: 1000, media_count: 20 };
+    }
+    if (path === "profile/insights" && params.metric_type === "total_value") {
+      if (params.metric.includes(",")) throw new Error("meta_100");
+      if (params.metric === "views") {
+        return { data: [{ name: "views", total_value: { value: 14500 } }] };
+      }
+      throw new Error("meta_100");
+    }
+    if (path === "profile/insights" && params.period === "days_28" && params.metric === "reach") {
+      return {
+        data: [{
+          name: "reach",
+          values: [
+            { value: 8200, end_time: "2026-12-12T08:00:00+0000" },
+            { value: 9450, end_time: "2026-12-13T08:00:00+0000" },
+          ],
+        }],
+      };
+    }
+    if (path === "profile/insights" && params.metric === "follower_count") {
+      return { data: [] };
+    }
+    throw new Error(`unexpected ${path}`);
+  });
+  const overview = await readAccountOverview("profile", graph);
+  expect(overview.insights_error).toBeNull();
+  expect(overview.insights).toMatchObject({
+    views: 14500,
+    reach: 9450,
+  });
+});
+
+it("merges and deduplicates video metrics without overwriting cached non-null counts or real captions with transient nulls", async () => {
+  const { mergeVideoMetrics, dedupeVideoMetrics } = await import(
+    "../../../supabase/functions/instagram-publisher/analytics"
+  );
+  const cached = [
+    {
+      id: "m1",
+      account_id: "a",
+      caption: "Legenda original",
+      timestamp: "2026-12-10T10:00:00.000Z",
+      permalink: "https://instagram.com/reel/m1",
+      thumbnail_url: "https://cdn.example/m1.jpg",
+      views: 1200,
+      likes: 85,
+      comments: 12,
+      shares: 9,
+      saves: 4,
+      reach: 950,
+      interactions: 110,
+      media_product_type: "REELS",
+    },
+  ];
+  const fresh = [
+    {
+      id: "m1",
+      account_id: "a",
+      caption: "Sem legenda",
+      timestamp: "2026-12-10T10:00:00.000Z",
+      permalink: null,
+      thumbnail_url: null,
+      views: null,
+      likes: 90,
+      comments: null,
+      shares: null,
+      saves: null,
+      reach: null,
+      interactions: null,
+      media_product_type: null,
+    },
+    {
+      id: "m2",
+      account_id: "a",
+      caption: "Novo vídeo",
+      timestamp: "2026-12-12T10:00:00.000Z",
+      permalink: null,
+      thumbnail_url: null,
+      views: 500,
+      likes: 20,
+      media_product_type: "REELS",
+    },
+  ];
+  const merged = mergeVideoMetrics(cached, fresh);
+  expect(merged).toHaveLength(2);
+  expect(merged[0].id).toBe("m2");
+  expect(merged[1]).toMatchObject({
+    id: "m1",
+    caption: "Legenda original",
+    permalink: "https://instagram.com/reel/m1",
+    thumbnail_url: "https://cdn.example/m1.jpg",
+    views: 1200,
+    likes: 90,
+    comments: 12,
+    shares: 9,
+    saves: 4,
+    reach: 950,
+    interactions: 110,
+    media_product_type: "REELS",
+  });
+
+  const deduped = dedupeVideoMetrics([
+    { ...cached[0], views: 1200 },
+    { ...cached[0], views: null, likes: 92 },
+  ]);
+  expect(deduped).toHaveLength(1);
+  expect(deduped[0]).toMatchObject({ id: "m1", views: 1200, likes: 92 });
+});
+
 

@@ -94,7 +94,61 @@ const count = (value: unknown): number | null =>
 function metric(data: unknown, name: string) {
   if (!Array.isArray(data)) return null;
   const item = (data as Metric[]).find((value) => value.name === name);
-  return count(item?.values?.[0]?.value ?? item?.total_value?.value);
+  if (!item) return null;
+  if (Array.isArray(item.values) && item.values.length > 0) {
+    for (let i = item.values.length - 1; i >= 0; i--) {
+      const value = count(item.values[i]?.value);
+      if (value !== null) return value;
+    }
+  }
+  return count(item.total_value?.value);
+}
+
+/**
+ * Merges cached and freshly fetched video metrics by media ID, never overwriting
+ * a previously measured non-null metric or real caption with a transient null/empty value.
+ */
+export function mergeVideoMetrics(
+  cached: VideoMetric[],
+  fresh: VideoMetric[],
+): VideoMetric[] {
+  const byId = new Map<string, VideoMetric>();
+  const mergeOne = (prev: VideoMetric | undefined, next: VideoMetric): VideoMetric => {
+    if (!prev) return next;
+    const nextCaption =
+      next.caption && next.caption !== "Sem legenda" ? next.caption : prev.caption || next.caption;
+    return {
+      ...prev,
+      ...next,
+      caption: nextCaption,
+      timestamp: next.timestamp || prev.timestamp,
+      views: next.views ?? prev.views,
+      likes: next.likes ?? prev.likes ?? null,
+      comments: next.comments ?? prev.comments ?? null,
+      shares: next.shares ?? prev.shares ?? null,
+      saves: next.saves ?? prev.saves ?? null,
+      reach: next.reach ?? prev.reach ?? null,
+      interactions: next.interactions ?? prev.interactions ?? null,
+      permalink: next.permalink ?? prev.permalink,
+      thumbnail_url: next.thumbnail_url ?? prev.thumbnail_url,
+      media_product_type: next.media_product_type ?? prev.media_product_type ?? null,
+    };
+  };
+  for (const v of cached) {
+    if (!v.id) continue;
+    byId.set(v.id, mergeOne(byId.get(v.id), v));
+  }
+  for (const v of fresh) {
+    if (!v.id) continue;
+    byId.set(v.id, mergeOne(byId.get(v.id), v));
+  }
+  return [...byId.values()].sort(
+    (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),
+  );
+}
+
+export function dedupeVideoMetrics(videos: VideoMetric[]): VideoMetric[] {
+  return mergeVideoMetrics([], videos);
 }
 /** Meta returns "2026-11-13T12:00:00+0000", which some browsers (Safari) cannot parse. */
 export function normalizeTimestamp(value: unknown): string {
@@ -334,8 +388,8 @@ export async function readAccountOverview(
         });
         return result.data as Metric[];
       } catch (error) {
-        note(error);
-        if (insightsError === "permission_required" || isRateLimited(error)) {
+        if (reason(error) === "permission_required" || isRateLimited(error)) {
+          note(error);
           return [] as Metric[];
         }
         // A metric unsupported for this account must not hide the others.
@@ -344,11 +398,20 @@ export async function readAccountOverview(
             graph(`${graphId}/insights`, { ...range, metric: name, metric_type: "total_value" })
           ),
         );
-        return each.flatMap((item) =>
+        const recovered = each.flatMap((item) =>
           item.status === "fulfilled" && Array.isArray(item.value.data)
             ? item.value.data as Metric[]
             : []
         );
+        for (const item of each) {
+          if (item.status === "rejected" && reason(item.reason) === "permission_required") {
+            note(item.reason);
+          }
+        }
+        if (!recovered.length) {
+          note(error);
+        }
+        return recovered;
       }
     })(),
     (async () => {

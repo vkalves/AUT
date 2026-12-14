@@ -10,6 +10,8 @@ import {
   type AccountInsights,
   type AccountProfile,
   type VideoMetric,
+  dedupeVideoMetrics,
+  mergeVideoMetrics,
   readAccountOverview,
   readVideoAnalytics,
   reason as analyticsErrorReason,
@@ -97,6 +99,26 @@ async function graph(
  * Meta does not expose a historical follower total, so growth is built from snapshots.
  * Failures never block the analytics response.
  */
+async function loadFollowersHistory(userId: string, accountId: string) {
+  try {
+    const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    const { data, error } = await db.from("ig_account_metrics_daily")
+      .select("day,followers_count")
+      .eq("account_id", accountId)
+      .eq("user_id", userId)
+      .gte("day", since)
+      .order("day", { ascending: true })
+      .limit(120);
+    if (error || !Array.isArray(data)) return [];
+    return data.flatMap((row: { day: unknown; followers_count: unknown }) =>
+      typeof row.day === "string" && typeof row.followers_count === "number"
+        ? [{ day: row.day.slice(0, 10), followers_count: row.followers_count }]
+        : []
+    );
+  } catch {
+    return [];
+  }
+}
 async function recordFollowerSnapshot(
   userId: string,
   accountId: string,
@@ -131,20 +153,7 @@ async function recordFollowerSnapshot(
         onConflict: "account_id,day",
       });
     }
-    const since = new Date(now.getTime() - 90 * 86400000).toISOString().slice(0, 10);
-    const { data, error } = await db.from("ig_account_metrics_daily")
-      .select("day,followers_count")
-      .eq("account_id", accountId)
-      .eq("user_id", userId)
-      .gte("day", since)
-      .order("day", { ascending: true })
-      .limit(120);
-    if (error || !Array.isArray(data)) return [];
-    return data.flatMap((row: { day: unknown; followers_count: unknown }) =>
-      typeof row.day === "string" && typeof row.followers_count === "number"
-        ? [{ day: row.day.slice(0, 10), followers_count: row.followers_count }]
-        : []
-    );
+    return await loadFollowersHistory(userId, accountId);
   } catch {
     return [];
   }
@@ -1009,9 +1018,10 @@ Deno.serve(async (req) => {
       accountOwner: string,
       videos: VideoMetric[],
     ) {
-      if (!videos.length) return;
+      const uniqueVideos = dedupeVideoMetrics(videos);
+      if (!uniqueVideos.length) return;
       const nowIso = new Date().toISOString();
-      const rows = videos
+      const rows = uniqueVideos
         .filter((v) => typeof v.id === "string" && v.id.length > 0)
         .map((v) => ({
           account_id: accountId,
@@ -1063,14 +1073,19 @@ Deno.serve(async (req) => {
     async function loadVideoMetricsSnapshots(
       accountId: string,
       allowedMediaIds?: Set<string>,
+      onlyMediaIds?: string[],
     ): Promise<VideoMetric[]> {
       try {
-        const { data, error } = await db
+        let query = db
           .from("ig_video_metrics_snapshots")
           .select(
             "media_id,caption,timestamp,permalink,thumbnail_url,media_product_type,views,likes,comments,shares,saves,reach,interactions",
           )
-          .eq("account_id", accountId)
+          .eq("account_id", accountId);
+        if (onlyMediaIds && onlyMediaIds.length > 0) {
+          query = query.in("media_id", onlyMediaIds.slice(0, 500));
+        }
+        const { data, error } = await query
           .order("timestamp", { ascending: false })
           .limit(2000);
         if (error || !Array.isArray(data)) return [];
@@ -1118,36 +1133,6 @@ Deno.serve(async (req) => {
         return [];
       }
     }
-    function mergeVideoMetrics(
-      cached: VideoMetric[],
-      fresh: VideoMetric[],
-    ): VideoMetric[] {
-      const byId = new Map<string, VideoMetric>();
-      for (const v of cached) byId.set(v.id, v);
-      for (const v of fresh) {
-        const prev = byId.get(v.id);
-        if (!prev) {
-          byId.set(v.id, v);
-        } else {
-          byId.set(v.id, {
-            ...prev,
-            ...v,
-            views: v.views ?? prev.views,
-            likes: v.likes ?? prev.likes ?? null,
-            comments: v.comments ?? prev.comments ?? null,
-            shares: v.shares ?? prev.shares ?? null,
-            saves: v.saves ?? prev.saves ?? null,
-            reach: v.reach ?? prev.reach ?? null,
-            interactions: v.interactions ?? prev.interactions ?? null,
-            permalink: v.permalink ?? prev.permalink,
-            thumbnail_url: v.thumbnail_url ?? prev.thumbnail_url,
-          });
-        }
-      }
-      return [...byId.values()].sort(
-        (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),
-      );
-    }
     async function loadFallbackProfile(
       accountId: string,
       ownerId: string,
@@ -1162,7 +1147,7 @@ Deno.serve(async (req) => {
             .maybeSingle(),
           db
             .from("ig_account_metrics_daily")
-            .select("followers_count")
+            .select("followers_count,follows_count,media_count")
             .eq("account_id", accountId)
             .eq("user_id", ownerId)
             .order("day", { ascending: false })
@@ -1177,18 +1162,18 @@ Deno.serve(async (req) => {
             accRes.data.avatar_url
           ? accRes.data.avatar_url
           : null;
-        const followers =
-          typeof followersRes.data?.followers_count === "number" &&
-            Number.isFinite(followersRes.data.followers_count)
-            ? followersRes.data.followers_count
-            : null;
+        const finiteOrNull = (value: unknown) =>
+          typeof value === "number" && Number.isFinite(value) ? value : null;
+        const followers = finiteOrNull(followersRes.data?.followers_count);
+        const follows = finiteOrNull(followersRes.data?.follows_count);
+        const mediaCount = finiteOrNull(followersRes.data?.media_count);
         if (!username && !avatar && followers === null) return null;
         return {
           username,
           name: null,
           followers_count: followers,
-          follows_count: null,
-          media_count: null,
+          follows_count: follows,
+          media_count: mediaCount,
           profile_picture_url: avatar,
         };
       } catch {
@@ -1350,29 +1335,47 @@ Deno.serve(async (req) => {
                 foundIds.size >= publishedMediaIds.size;
               if (complete || Date.now() - started > 8000) break;
             }
-            if (liveVideos.length) {
+            const mergedAll = mergeVideoMetrics(cachedSnapshots, liveVideos);
+            const liveIds = new Set(liveVideos.map((v) => v.id));
+            const mergedToSave = mergedAll.filter((v) => liveIds.has(v.id));
+            if (mergedToSave.length) {
               await saveVideoMetricsSnapshots(
                 account.account_id,
                 account.owner_id,
-                liveVideos,
+                mergedToSave,
               );
             }
             const overview = after
               ? null
               : await readAccountOverview(c.graph_id, read).catch(() => null);
-            const mergedVideos = after
-              ? liveVideos
-              : mergeVideoMetrics(cachedSnapshots, liveVideos);
+            const followersHistory = overview?.profile
+              ? await recordFollowerSnapshot(
+                account.owner_id,
+                account.account_id,
+                overview.profile,
+                overview.insights,
+              )
+              : !after
+              ? await loadFollowersHistory(account.owner_id, account.account_id)
+              : undefined;
+            const mergedVideos = after ? mergedToSave : mergedAll;
+            const isComplete = complete ||
+              (!after && mergedVideos.length >= publishedMediaIds.size);
             const entry = {
               account_id: account.account_id,
               shared: true,
               videos: mergedVideos,
-              complete: complete || mergedVideos.length >= publishedMediaIds.size,
-              nextCursor: complete ? null : (cursor ?? null),
-              insights_error: insightsError,
+              complete: isComplete,
+              nextCursor: isComplete ? null : (cursor ?? null),
+              insights_error: insightsError ??
+                (overview?.insights_error === "permission_required"
+                  ? "permission_required"
+                  : null),
               ...(overview?.profile || fallbackProfile
                 ? { profile: overview?.profile ?? fallbackProfile }
                 : {}),
+              ...(overview?.insights ? { overview: overview.insights } : {}),
+              ...(followersHistory ? { followers_history: followersHistory } : {}),
               unavailable: false,
             };
             cacheSet(analyticsCache, cacheKey, entry, ANALYTICS_CACHE_TTL_MS, 500);
@@ -1380,6 +1383,9 @@ Deno.serve(async (req) => {
           } catch {
             // Historical shared account is disconnected or token expired: serve cached snapshots
             // and fall back to published job records so the owner still sees the account & Reels.
+            const followersHistory = after
+              ? undefined
+              : await loadFollowersHistory(account.owner_id, account.account_id);
             const fallbackVideos: VideoMetric[] = cachedSnapshots.length
               ? cachedSnapshots
               : publishedJobs.map((j) => ({
@@ -1398,6 +1404,7 @@ Deno.serve(async (req) => {
               account_id: account.account_id,
               shared: true,
               ...(fallbackProfile ? { profile: fallbackProfile } : {}),
+              ...(followersHistory ? { followers_history: followersHistory } : {}),
               videos: fallbackVideos,
               complete: cachedSnapshots.length >= publishedMediaIds.size &&
                 cachedSnapshots.length > 0,
@@ -1461,28 +1468,42 @@ Deno.serve(async (req) => {
               }
             }
             result = {
-              videos: collected,
+              videos: dedupeVideoMetrics(collected),
               complete,
               nextCursor: cursor ?? null,
               insights_error: insightsErr,
             };
+          } else if (result.videos.length) {
+            result = {
+              ...result,
+              videos: dedupeVideoMetrics(result.videos),
+            };
           }
-          if (result.videos.length) {
+          // Load existing snapshots BEFORE saving so transient null insights never overwrite
+          // previously captured views/likes/reach in ig_video_metrics_snapshots.
+          const freshIds = new Set(result.videos.map((v) => v.id));
+          const cachedSnapshots = after
+            ? (result.videos.length
+              ? await loadVideoMetricsSnapshots(
+                account.account_id,
+                undefined,
+                [...freshIds],
+              )
+              : [])
+            : await loadVideoMetricsSnapshots(account.account_id);
+          const mergedAll = mergeVideoMetrics(cachedSnapshots, result.videos);
+          const mergedFresh = mergedAll.filter((v) => freshIds.has(v.id));
+          if (mergedFresh.length) {
             await saveVideoMetricsSnapshots(
               account.account_id,
               account.owner_id,
-              result.videos,
+              mergedFresh,
             );
           }
-          if (!after) {
-            const cachedSnapshots = await loadVideoMetricsSnapshots(account.account_id);
-            if (cachedSnapshots.length) {
-              result = {
-                ...result,
-                videos: mergeVideoMetrics(cachedSnapshots, result.videos),
-              };
-            }
-          }
+          result = {
+            ...result,
+            videos: after ? mergedFresh : mergedAll,
+          };
           await syncLiveAccountHealth(account.account_id, account.owner_id, { ok: true });
           const followersHistory = overview?.profile
             ? await recordFollowerSnapshot(
@@ -1491,6 +1512,8 @@ Deno.serve(async (req) => {
               overview.profile,
               overview.insights,
             )
+            : !after
+            ? await loadFollowersHistory(account.owner_id, account.account_id)
             : undefined;
           if (overview?.profile) {
             const patch: Record<string, unknown> = {};
@@ -1516,23 +1539,22 @@ Deno.serve(async (req) => {
               }
             }
           }
-          const fallbackProfile = account.shared && !overview?.profile?.username
+          const fallbackProfile = !overview?.profile?.username
             ? await loadFallbackProfile(account.account_id, account.owner_id)
             : null;
+          const resolvedProfile = overview?.profile ?? fallbackProfile;
           const entry = {
             account_id: account.account_id,
             shared: account.shared,
             ...result,
             insights_error: result.insights_error ??
               (overview?.insights_error === "permission_required" ? "permission_required" : null),
-            ...(overview
+            ...(overview || resolvedProfile || followersHistory
               ? {
-                profile: overview.profile ?? fallbackProfile,
-                overview: overview.insights,
-                followers_history: followersHistory ?? [],
+                ...(resolvedProfile ? { profile: resolvedProfile } : {}),
+                ...(overview ? { overview: overview.insights } : {}),
+                ...(followersHistory ? { followers_history: followersHistory } : {}),
               }
-              : fallbackProfile
-              ? { profile: fallbackProfile }
               : {}),
             unavailable: false,
           };
@@ -1549,16 +1571,25 @@ Deno.serve(async (req) => {
             code,
             includePermissions: false,
           });
-          const [cachedSnapshots, fallbackProfile] = await Promise.all([
+          const [cachedSnapshots, fallbackProfile, followersHistory] = await Promise.all([
             after ? Promise.resolve([]) : loadVideoMetricsSnapshots(account.account_id),
             loadFallbackProfile(account.account_id, account.owner_id),
+            after
+              ? Promise.resolve(undefined)
+              : loadFollowersHistory(account.owner_id, account.account_id),
           ]);
+          const errReason = analyticsErrorReason(err);
           accounts.push({
             account_id: account.account_id,
             shared: account.shared,
             ...(fallbackProfile ? { profile: fallbackProfile } : {}),
+            ...(followersHistory ? { followers_history: followersHistory } : {}),
+            ...(errReason === "permission_required"
+              ? { insights_error: "permission_required" }
+              : {}),
             videos: cachedSnapshots,
             complete: false,
+            nextCursor: null,
             unavailable: cachedSnapshots.length === 0,
           });
         }
@@ -1603,9 +1634,31 @@ Deno.serve(async (req) => {
         .order("updated_at", { ascending: false })
         .limit(1);
       if (error) return reply({ error: "database_error" }, 500);
-      return reply({
-        snapshot: Array.isArray(data) && data[0] ? data[0] : null,
-      });
+      let snapshot = Array.isArray(data) && data[0] ? { ...data[0] } : null;
+      // Daily monitor rows after UTC midnight start with null insights; preserve the
+      // last captured views/likes/reach from the most recent row that has insights.
+      if (snapshot && !snapshot.insights_updated_at) {
+        const { data: latestInsights } = await db.from("ig_account_metrics_daily")
+          .select("views,likes,reach,insights_updated_at")
+          .eq("account_id", accountId)
+          .eq("user_id", user.id)
+          .not("insights_updated_at", "is", null)
+          .order("insights_updated_at", { ascending: false })
+          .limit(1);
+        const prevInsights = Array.isArray(latestInsights) && latestInsights[0]
+          ? latestInsights[0]
+          : null;
+        if (prevInsights) {
+          snapshot = {
+            ...snapshot,
+            views: snapshot.views ?? prevInsights.views,
+            likes: snapshot.likes ?? prevInsights.likes,
+            reach: snapshot.reach ?? prevInsights.reach,
+            insights_updated_at: prevInsights.insights_updated_at,
+          };
+        }
+      }
+      return reply({ snapshot });
     }
     if (body.action === "status") {
       const accounts = checked(

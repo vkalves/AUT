@@ -29,7 +29,13 @@ export function DashboardViewsChart({ report, accountIds }: { report?: Analytics
   for (const account of report?.accounts ?? []) {
     if (!selectedAccounts.has(account.account_id)) continue;
     for (const video of account.videos) {
-      if (video.views === null || !includes(video.timestamp) || seen.has(video.id)) continue;
+      if (
+        typeof video.views !== "number" ||
+        !Number.isFinite(video.views) ||
+        video.views < 0 ||
+        !includes(video.timestamp) ||
+        seen.has(video.id)
+      ) continue;
       seen.add(video.id);
       const date = new Date(video.timestamp);
       const day = +new Date(date.getFullYear(), date.getMonth(), date.getDate());

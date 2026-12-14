@@ -130,17 +130,26 @@ export function InstagramAnalytics() {
     return true;
   };
 
-  const accounts =
-    report.data?.accounts.filter((a) => isAccountActive(a.account_id)) ?? [];
-
   const now = Date.now();
   const cutoff = period === "all" ? -Infinity : now - Number(period) * 86400000;
-  const videos = accounts
-    .flatMap((a) => a.videos)
-    .filter((v) => {
+
+  const filterAccountVideos = (accountReport: AccountReport): VideoMetric[] => {
+    const byId = new Map<string, VideoMetric>();
+    for (const v of accountReport.videos ?? []) {
+      if (!v.id || v.account_id !== accountReport.account_id) continue;
+      if (!byId.has(v.id)) byId.set(v.id, v);
+    }
+    return [...byId.values()].filter((v) => {
+      if (!v.timestamp) return period === "all";
       const time = Date.parse(v.timestamp);
       return Number.isFinite(time) && time >= cutoff && time <= now + 300_000;
     });
+  };
+
+  const accounts =
+    report.data?.accounts.filter((a) => isAccountActive(a.account_id)) ?? [];
+
+  const videos = accounts.flatMap(filterAccountVideos);
   const measured = videos.filter((v): v is VideoMetric & { views: number } =>
     validCount(v.views),
   );
@@ -179,11 +188,13 @@ export function InstagramAnalytics() {
     v.media_product_type === "REELS" || v.media_product_type == null;
 
   const summarizeAccount = (a: AccountReport) => {
-    const accountVideos = videos.filter((v) => v.account_id === a.account_id);
+    const accountVideos = filterAccountVideos(a);
     const accountReels = accountVideos.filter(isReelVideo);
     const reelsCount: number | null =
       a.unavailable && accountReels.length === 0 ? null : accountReels.length;
-    const rows = measured.filter((v) => v.account_id === a.account_id);
+    const rows = accountVideos.filter((v): v is VideoMetric & { views: number } =>
+      validCount(v.views),
+    );
     const likesRows = accountVideos.filter((v): v is VideoMetric & { likes: number } =>
       validCount(v.likes),
     );
@@ -231,19 +242,24 @@ export function InstagramAnalytics() {
     };
   };
 
-  const accountTotals = accounts
-    .map(summarizeAccount)
-    .sort(
-      (a, b) =>
-        (b.cardViews ?? -1) - (a.cardViews ?? -1) ||
-        (b.cardLikes ?? -1) - (a.cardLikes ?? -1) ||
-        (b.followers ?? -1) - (a.followers ?? -1),
-    );
-
   const allReportAccounts = useMemo(
     () => (report.data?.accounts ?? []).map(summarizeAccount),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [report.data, videos.length, measured.length, accountMeta, period],
+    [report.data, accountMeta, period],
+  );
+
+  const accountTotals = useMemo(
+    () =>
+      allReportAccounts
+        .filter((a) => isAccountActive(a.account_id))
+        .sort(
+          (a, b) =>
+            (b.cardViews ?? -1) - (a.cardViews ?? -1) ||
+            (b.cardLikes ?? -1) - (a.cardLikes ?? -1) ||
+            (b.followers ?? -1) - (a.followers ?? -1),
+        ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allReportAccounts, account, folder, selectedSet, accountMeta],
   );
 
   const folderSummaries = useMemo(() => {
@@ -328,16 +344,13 @@ export function InstagramAnalytics() {
   const activeWithLikes = accountTotals.filter((a) => a.cardLikes !== null);
   const activeWithFollowers = accountTotals.filter((a) => a.followers !== null);
   const activeWithReels = accountTotals.filter((a) => a.reelsCount !== null);
-  const kpiViews = measured.length
-    ? measured.reduce((s, v) => s + v.views, 0)
-    : activeWithViews.length
-      ? activeWithViews.reduce((s, a) => s + (a.cardViews ?? 0), 0)
-      : null;
-  const kpiLikes = likedVideos.length
-    ? likedVideos.reduce((s, v) => s + v.likes, 0)
-    : activeWithLikes.length
-      ? activeWithLikes.reduce((s, a) => s + (a.cardLikes ?? 0), 0)
-      : null;
+  const kpiViews = activeWithViews.length
+    ? activeWithViews.reduce((s, a) => s + (a.cardViews ?? 0), 0)
+    : null;
+  const kpiLikes = activeWithLikes.length
+    ? activeWithLikes.reduce((s, a) => s + (a.cardLikes ?? 0), 0)
+    : null;
+  const videoLikesTotal = likedVideos.reduce((s, v) => s + v.likes, 0);
   const kpiFollowers = activeWithFollowers.length
     ? activeWithFollowers.reduce((s, a) => s + (a.followers ?? 0), 0)
     : null;
@@ -389,13 +402,14 @@ export function InstagramAnalytics() {
   };
 
   const toggleIndividualAccount = (id: string) => {
-    setFolder("*");
-    setAccount("all");
     const allIds = knownAccounts.map((a) => a.id);
-    const current = selectedSet ?? new Set(allIds);
+    const current =
+      selectedSet ?? new Set(allIds.filter((accountId) => isAccountActive(accountId)));
     const next = new Set(current);
     if (next.has(id)) next.delete(id);
     else next.add(id);
+    setFolder("*");
+    setAccount("all");
     setSelectedIds(next.size === allIds.length ? null : [...next]);
   };
 
@@ -494,7 +508,7 @@ export function InstagramAnalytics() {
         <div className="flex flex-wrap items-center gap-2">
           {report.data && (
             <span className="text-xs text-muted-foreground">
-              Tempo real (30s) ·{" "}
+              Atualização automática (5 min) ·{" "}
               {new Date(report.data.checked_at).toLocaleTimeString("pt-BR", {
                 hour: "2-digit",
                 minute: "2-digit",
@@ -532,7 +546,7 @@ export function InstagramAnalytics() {
           Não foi possível carregar os nomes das contas. Atualize as métricas para tentar novamente.
         </p>
       )}
-      <InsightsPermissionNotice report={report.data} accounts={names.data ?? []} />
+      <InsightsPermissionNotice report={report.data} accounts={knownAccounts} />
 
       {report.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -573,7 +587,7 @@ export function InstagramAnalytics() {
               <strong>{kpiLikes !== null ? number(kpiLikes) : "—"}</strong>
               <small>
                 {likedVideos.length > 0
-                  ? `Média ${number(Math.round((kpiLikes ?? 0) / likedVideos.length))}/vídeo`
+                  ? `Média ${number(Math.round(videoLikesTotal / likedVideos.length))}/vídeo`
                   : "Total acumulado"}
               </small>
             </div>
@@ -642,7 +656,9 @@ export function InstagramAnalytics() {
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {folderSummaries.map((group) => {
                   const isFocused =
-                    (selectedIds === null && folder === group.folder) ||
+                    (selectedIds === null &&
+                      account === "all" &&
+                      folder === group.folder) ||
                     (selectedSet !== null &&
                       group.accountIds.length > 0 &&
                       group.accountIds.every((id) => selectedSet.has(id)));
@@ -1027,6 +1043,10 @@ export function InstagramAnalytics() {
             {mediaLookup.isLoading ? (
               <p className="py-3 text-xs text-muted-foreground">
                 Agrupando métricas por mídia…
+              </p>
+            ) : mediaLookup.isError ? (
+              <p role="alert" className="py-3 text-xs text-destructive">
+                Não foi possível cruzar as mídias publicadas agora. Tente atualizar as métricas.
               </p>
             ) : !topMedia.length ? (
               <p className="py-3 text-xs text-muted-foreground">

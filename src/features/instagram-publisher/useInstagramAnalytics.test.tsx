@@ -40,6 +40,7 @@ it("collects pagination without double-counting and preserves partial pages when
   expect(request).toHaveBeenLastCalledWith("analytics", {
     account_id: "a",
     after: "next",
+    force: true,
   });
   request.mockResolvedValueOnce(page(10, "next")).mockRejectedValueOnce(
     new Error("Meta offline"),
@@ -187,9 +188,11 @@ it("explicit refresh consults older pages while interval refresh stays bounded",
   expect(request).toHaveBeenLastCalledWith("analytics", {
     account_id: "a",
     after: "older",
+    force: true,
   });
   await waitFor(() => expect(hook.result.current.report.data?.accounts[0]).toMatchObject({
-    complete:true,videos:[{views:30}],
+    complete: true,
+    videos: [{ views: 30 }],
   }));
   hook.unmount();
   client.clear();
@@ -223,6 +226,84 @@ it("preserves previously loaded metrics when a background poll returns a transie
   expect(hook.result.current.report.data?.accounts[0]).toMatchObject({
     unavailable: false,
     videos: [{ id: "r", views: 420 }],
+  });
+  hook.unmount();
+  client.clear();
+});
+
+it("preserves healthy accounts on explicit refresh errors and isolates per-account failures in loadMore", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  request.mockResolvedValueOnce({
+    checked_at: "2026-12-14T00:00:00Z",
+    accounts: [
+      {
+        account_id: "a",
+        unavailable: false,
+        complete: false,
+        nextCursor: "cur-a",
+        videos: [{ id: "v-a1", account_id: "a", media_product_type: "REELS", views: 100, likes: 5 }],
+      },
+      {
+        account_id: "b",
+        unavailable: false,
+        complete: false,
+        nextCursor: "cur-b",
+        videos: [{ id: "v-b1", account_id: "b", media_product_type: "REELS", views: 200, likes: 8 }],
+      },
+    ],
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const hook = renderHook(() => useInstagramAnalytics("owner", true, 300_000), {
+    wrapper,
+  });
+  await waitFor(() => expect(hook.result.current.report.isSuccess).toBe(true));
+
+  // loadMore: account "a" fails, account "b" still loads its next page!
+  request.mockRejectedValueOnce(new Error("rate_limited")).mockResolvedValueOnce({
+    checked_at: "2026-12-14T00:01:00Z",
+    accounts: [
+      {
+        account_id: "b",
+        unavailable: false,
+        complete: true,
+        nextCursor: null,
+        videos: [{ id: "v-b2", account_id: "b", media_product_type: "REELS", views: 300, likes: 12 }],
+      },
+    ],
+  });
+  await act(async () => {
+    await hook.result.current.loadMore();
+  });
+  expect(hook.result.current.report.data?.accounts[1].videos).toHaveLength(2);
+  expect(hook.result.current.report.data?.accounts[1].complete).toBe(true);
+
+  // Explicit refresh where account "a" comes back transiently unavailable -> previous data kept
+  request.mockResolvedValueOnce({
+    checked_at: "2026-12-14T00:02:00Z",
+    accounts: [
+      { account_id: "a", unavailable: true, complete: false, videos: [] },
+      {
+        account_id: "b",
+        unavailable: false,
+        complete: true,
+        nextCursor: null,
+        videos: [{ id: "v-b1", account_id: "b", media_product_type: "REELS", views: 250, likes: 9 }],
+      },
+    ],
+  });
+  await act(async () => {
+    await hook.result.current.refreshMetrics();
+  });
+  await waitFor(() =>
+    expect(hook.result.current.report.data?.accounts[1].videos[0].views).toBe(250),
+  );
+  expect(hook.result.current.report.data?.accounts[0]).toMatchObject({
+    unavailable: false,
+    videos: [{ id: "v-a1", views: 100 }],
   });
   hook.unmount();
   client.clear();

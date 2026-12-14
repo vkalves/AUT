@@ -8,7 +8,8 @@ export function InsightsPermissionNotice({ report, accounts }: {
   const blocked = report?.accounts.filter((account) => account.insights_error === "permission_required") ?? [];
   if (!blocked.length) return null;
   const usernames = new Map(accounts.map((account) => [account.id, account.username]));
-  const names = blocked.map((account) => usernames.get(account.account_id))
+  const names = blocked
+    .map((account) => usernames.get(account.account_id) || account.profile?.username || null)
     .filter((name): name is string => !!name);
   return (
     <details className="group my-3 rounded-xl border border-white/10 bg-white/[0.025] text-xs text-muted-foreground">
