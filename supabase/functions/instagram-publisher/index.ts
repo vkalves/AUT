@@ -9,6 +9,7 @@ import { hybridStorage } from "../_shared/hybrid-storage.ts";
 import {
   type AccountInsights,
   type AccountProfile,
+  type VideoMetric,
   readAccountOverview,
   readVideoAnalytics,
   reason as analyticsErrorReason,
@@ -940,30 +941,55 @@ Deno.serve(async (req) => {
           userId,
         ),
       ) ?? [];
-      const ownedFlows = checked(
-        await db.from("ig_flows").select("id").eq("user_id", userId),
-      ) ?? [];
-      const ownedFlowIds = ownedFlows.map((f: { id: string }) => f.id);
-      const sharedRows: { account_id: string; account_owner: string }[] = [];
-      for (let i = 0; i < ownedFlowIds.length; i += 100) {
-        const chunk = ownedFlowIds.slice(i, i + 100);
-        const rows = checked(
-          await db
-            .from("ig_flow_shared_accounts")
-            .select("account_id,account_owner")
-            .in("flow_id", chunk),
+      let sharedRows: {
+        account_id: string;
+        account_owner: string;
+        active?: boolean;
+      }[] = [];
+      const rpcShared = await db.rpc("ig_list_owner_shared_accounts", {
+        p_user: userId,
+      });
+      if (!rpcShared.error && Array.isArray(rpcShared.data)) {
+        sharedRows = rpcShared.data as {
+          account_id: string;
+          account_owner: string;
+          active?: boolean;
+        }[];
+      } else {
+        const ownedFlows = checked(
+          await db.from("ig_flows").select("id").eq("user_id", userId),
         ) ?? [];
-        sharedRows.push(...(rows as { account_id: string; account_owner: string }[]));
+        const ownedFlowIds = ownedFlows.map((f: { id: string }) => f.id);
+        for (let i = 0; i < ownedFlowIds.length; i += 100) {
+          const chunk = ownedFlowIds.slice(i, i + 100);
+          const rows = checked(
+            await db
+              .from("ig_flow_shared_accounts")
+              .select("account_id,account_owner")
+              .in("flow_id", chunk),
+          ) ?? [];
+          sharedRows.push(
+            ...(rows as { account_id: string; account_owner: string }[]).map(
+              (r) => ({ ...r, active: true }),
+            ),
+          );
+        }
       }
       const accountMap = new Map<
         string,
-        { account_id: string; owner_id: string; shared: boolean }
+        {
+          account_id: string;
+          owner_id: string;
+          shared: boolean;
+          active: boolean;
+        }
       >();
       for (const row of owned as { account_id: string; user_id: string }[]) {
         accountMap.set(row.account_id, {
           account_id: row.account_id,
           owner_id: row.user_id,
           shared: false,
+          active: true,
         });
       }
       for (const row of sharedRows) {
@@ -972,10 +998,202 @@ Deno.serve(async (req) => {
             account_id: row.account_id,
             owner_id: row.account_owner,
             shared: true,
+            active: row.active !== false,
           });
         }
       }
       return [...accountMap.values()];
+    }
+    async function saveVideoMetricsSnapshots(
+      accountId: string,
+      accountOwner: string,
+      videos: VideoMetric[],
+    ) {
+      if (!videos.length) return;
+      const nowIso = new Date().toISOString();
+      const rows = videos
+        .filter((v) => typeof v.id === "string" && v.id.length > 0)
+        .map((v) => ({
+          account_id: accountId,
+          media_id: v.id,
+          account_owner: accountOwner,
+          caption: typeof v.caption === "string" ? v.caption.slice(0, 2200) : "",
+          timestamp: v.timestamp && Number.isFinite(Date.parse(v.timestamp))
+            ? new Date(v.timestamp).toISOString()
+            : null,
+          permalink: v.permalink ?? null,
+          thumbnail_url: v.thumbnail_url ?? null,
+          media_product_type: v.media_product_type ?? null,
+          views: typeof v.views === "number" && Number.isFinite(v.views)
+            ? Math.round(v.views)
+            : null,
+          likes: typeof v.likes === "number" && Number.isFinite(v.likes)
+            ? Math.round(v.likes)
+            : null,
+          comments: typeof v.comments === "number" && Number.isFinite(v.comments)
+            ? Math.round(v.comments)
+            : null,
+          shares: typeof v.shares === "number" && Number.isFinite(v.shares)
+            ? Math.round(v.shares)
+            : null,
+          saves: typeof v.saves === "number" && Number.isFinite(v.saves)
+            ? Math.round(v.saves)
+            : null,
+          reach: typeof v.reach === "number" && Number.isFinite(v.reach)
+            ? Math.round(v.reach)
+            : null,
+          interactions:
+            typeof v.interactions === "number" && Number.isFinite(v.interactions)
+              ? Math.round(v.interactions)
+              : null,
+          updated_at: nowIso,
+        }));
+      for (let i = 0; i < rows.length; i += 100) {
+        try {
+          await db.from("ig_video_metrics_snapshots").upsert(
+            rows.slice(i, i + 100),
+            { onConflict: "account_id,media_id" },
+          );
+        } catch {
+          // Best-effort snapshot persistence must never fail analytics.
+          break;
+        }
+      }
+    }
+    async function loadVideoMetricsSnapshots(
+      accountId: string,
+      allowedMediaIds?: Set<string>,
+    ): Promise<VideoMetric[]> {
+      try {
+        const { data, error } = await db
+          .from("ig_video_metrics_snapshots")
+          .select(
+            "media_id,caption,timestamp,permalink,thumbnail_url,media_product_type,views,likes,comments,shares,saves,reach,interactions",
+          )
+          .eq("account_id", accountId)
+          .order("timestamp", { ascending: false })
+          .limit(2000);
+        if (error || !Array.isArray(data)) return [];
+        const out: VideoMetric[] = [];
+        for (
+          const row of data as {
+            media_id: string;
+            caption?: string | null;
+            timestamp?: string | null;
+            permalink?: string | null;
+            thumbnail_url?: string | null;
+            media_product_type?: string | null;
+            views?: number | null;
+            likes?: number | null;
+            comments?: number | null;
+            shares?: number | null;
+            saves?: number | null;
+            reach?: number | null;
+            interactions?: number | null;
+          }[]
+        ) {
+          if (!row.media_id) continue;
+          if (allowedMediaIds && !allowedMediaIds.has(row.media_id)) continue;
+          out.push({
+            id: row.media_id,
+            account_id: accountId,
+            caption: row.caption ?? "",
+            timestamp: row.timestamp ?? "",
+            permalink: row.permalink ?? null,
+            thumbnail_url: row.thumbnail_url ?? null,
+            media_product_type: row.media_product_type ?? null,
+            views: typeof row.views === "number" ? row.views : null,
+            likes: typeof row.likes === "number" ? row.likes : null,
+            comments: typeof row.comments === "number" ? row.comments : null,
+            shares: typeof row.shares === "number" ? row.shares : null,
+            saves: typeof row.saves === "number" ? row.saves : null,
+            reach: typeof row.reach === "number" ? row.reach : null,
+            interactions: typeof row.interactions === "number"
+              ? row.interactions
+              : null,
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+    function mergeVideoMetrics(
+      cached: VideoMetric[],
+      fresh: VideoMetric[],
+    ): VideoMetric[] {
+      const byId = new Map<string, VideoMetric>();
+      for (const v of cached) byId.set(v.id, v);
+      for (const v of fresh) {
+        const prev = byId.get(v.id);
+        if (!prev) {
+          byId.set(v.id, v);
+        } else {
+          byId.set(v.id, {
+            ...prev,
+            ...v,
+            views: v.views ?? prev.views,
+            likes: v.likes ?? prev.likes ?? null,
+            comments: v.comments ?? prev.comments ?? null,
+            shares: v.shares ?? prev.shares ?? null,
+            saves: v.saves ?? prev.saves ?? null,
+            reach: v.reach ?? prev.reach ?? null,
+            interactions: v.interactions ?? prev.interactions ?? null,
+            permalink: v.permalink ?? prev.permalink,
+            thumbnail_url: v.thumbnail_url ?? prev.thumbnail_url,
+          });
+        }
+      }
+      return [...byId.values()].sort(
+        (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),
+      );
+    }
+    async function loadFallbackProfile(
+      accountId: string,
+      ownerId: string,
+    ): Promise<AccountProfile | null> {
+      try {
+        const [accRes, followersRes] = await Promise.all([
+          db
+            .from("instagram_accounts")
+            .select("username,avatar_url")
+            .eq("id", accountId)
+            .eq("user_id", ownerId)
+            .maybeSingle(),
+          db
+            .from("ig_account_metrics_daily")
+            .select("followers_count")
+            .eq("account_id", accountId)
+            .eq("user_id", ownerId)
+            .order("day", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        ]);
+        const username = typeof accRes.data?.username === "string" &&
+            accRes.data.username
+          ? accRes.data.username
+          : null;
+        const avatar = typeof accRes.data?.avatar_url === "string" &&
+            accRes.data.avatar_url
+          ? accRes.data.avatar_url
+          : null;
+        const followers =
+          typeof followersRes.data?.followers_count === "number" &&
+            Number.isFinite(followersRes.data.followers_count)
+            ? followersRes.data.followers_count
+            : null;
+        if (!username && !avatar && followers === null) return null;
+        return {
+          username,
+          name: null,
+          followers_count: followers,
+          follows_count: null,
+          media_count: null,
+          profile_picture_url: avatar,
+        };
+      } catch {
+        return null;
+      }
     }
     if (body.action === "published_today") {
       const now = Date.now();
@@ -988,7 +1206,8 @@ Deno.serve(async (req) => {
         return reply(cachedPub.payload);
       }
       const { start, end } = dayWindow(timezone, now);
-      const accessible = await listAccessibleAnalyticsAccounts(user.id);
+      const accessible = (await listAccessibleAnalyticsAccounts(user.id))
+        .filter((a) => a.active);
       const accounts: PublishedTodayReport["accounts"] = [];
       for (let offset = 0; offset < accessible.length; offset += 4) {
         accounts.push(
@@ -1066,10 +1285,126 @@ Deno.serve(async (req) => {
         const after = typeof body.after === "string" && body.after.length <= 2000
           ? body.after
           : undefined;
-        const cacheKey = `${account.owner_id}:${account.account_id}:${after ?? ""}`;
+        const isHistoricalShared = account.shared && !account.active;
+        const cacheKey = isHistoricalShared
+          ? `${user.id}:hist:${account.account_id}:${after ?? ""}`
+          : `${account.owner_id}:${account.account_id}:${after ?? ""}`;
         const cached = !force ? analyticsCache.get(cacheKey) : undefined;
         if (cached && cached.expiresAt > Date.now()) {
           accounts.push({ ...cached.payload, shared: account.shared });
+          continue;
+        }
+        if (isHistoricalShared) {
+          const publishedJobs = (checked(
+            await db
+              .from("ig_publication_jobs")
+              .select("media_id,caption,published_at,format")
+              .eq("user_id", user.id)
+              .eq("account_id", account.account_id)
+              .eq("status", "published")
+              .not("media_id", "is", null)
+              .order("published_at", { ascending: false })
+              .limit(1000),
+          ) ?? []) as {
+            media_id: string;
+            caption?: string | null;
+            published_at?: string | null;
+            format?: string | null;
+          }[];
+          const publishedMediaIds = new Set(
+            publishedJobs.map((j) => j.media_id).filter(Boolean),
+          );
+          const [cachedSnapshots, fallbackProfile] = await Promise.all([
+            loadVideoMetricsSnapshots(account.account_id, publishedMediaIds),
+            loadFallbackProfile(account.account_id, account.owner_id),
+          ]);
+          try {
+            const { c, token } = await credential(account.account_id);
+            const read = (path: string, params: Record<string, string>) =>
+              graph(path, token, params, false, c.provider);
+            const started = Date.now();
+            const liveVideos: VideoMetric[] = [];
+            const foundIds = new Set<string>();
+            let cursor = after;
+            let complete = true;
+            let insightsError: ReturnType<typeof analyticsErrorReason> | null = null;
+            const maxPages = after ? 1 : 5;
+            for (let page = 0; page < maxPages; page++) {
+              const pageRes = await readVideoAnalytics(
+                account.account_id,
+                c.graph_id,
+                read,
+                cursor,
+              );
+              for (const v of pageRes.videos) {
+                if (publishedMediaIds.has(v.id)) {
+                  liveVideos.push(v);
+                  foundIds.add(v.id);
+                }
+              }
+              if (pageRes.insights_error && !insightsError) {
+                insightsError = pageRes.insights_error;
+              }
+              cursor = pageRes.nextCursor ?? undefined;
+              complete = pageRes.complete || !cursor ||
+                foundIds.size >= publishedMediaIds.size;
+              if (complete || Date.now() - started > 8000) break;
+            }
+            if (liveVideos.length) {
+              await saveVideoMetricsSnapshots(
+                account.account_id,
+                account.owner_id,
+                liveVideos,
+              );
+            }
+            const overview = after
+              ? null
+              : await readAccountOverview(c.graph_id, read).catch(() => null);
+            const mergedVideos = after
+              ? liveVideos
+              : mergeVideoMetrics(cachedSnapshots, liveVideos);
+            const entry = {
+              account_id: account.account_id,
+              shared: true,
+              videos: mergedVideos,
+              complete: complete || mergedVideos.length >= publishedMediaIds.size,
+              nextCursor: complete ? null : (cursor ?? null),
+              insights_error: insightsError,
+              ...(overview?.profile || fallbackProfile
+                ? { profile: overview?.profile ?? fallbackProfile }
+                : {}),
+              unavailable: false,
+            };
+            cacheSet(analyticsCache, cacheKey, entry, ANALYTICS_CACHE_TTL_MS, 500);
+            accounts.push(entry);
+          } catch {
+            // Historical shared account is disconnected or token expired: serve cached snapshots
+            // and fall back to published job records so the owner still sees the account & Reels.
+            const fallbackVideos: VideoMetric[] = cachedSnapshots.length
+              ? cachedSnapshots
+              : publishedJobs.map((j) => ({
+                id: j.media_id,
+                account_id: account.account_id,
+                caption: j.caption ?? "",
+                timestamp: j.published_at ?? "",
+                permalink: null,
+                thumbnail_url: null,
+                media_product_type: j.format === "Reel" ? "REELS" : null,
+                views: null,
+                likes: null,
+                comments: null,
+              }));
+            accounts.push({
+              account_id: account.account_id,
+              shared: true,
+              ...(fallbackProfile ? { profile: fallbackProfile } : {}),
+              videos: fallbackVideos,
+              complete: cachedSnapshots.length >= publishedMediaIds.size &&
+                cachedSnapshots.length > 0,
+              nextCursor: null,
+              unavailable: cachedSnapshots.length === 0,
+            });
+          }
           continue;
         }
         try {
@@ -1090,14 +1425,64 @@ Deno.serve(async (req) => {
           if (videoOutcome.status === "rejected" && !overview?.profile && !overview?.insights) {
             throw videoOutcome.reason;
           }
-          const result = videoOutcome.status === "fulfilled"
+          let result = videoOutcome.status === "fulfilled"
             ? videoOutcome.value
             : {
-              videos: [],
+              videos: [] as VideoMetric[],
               complete: false,
-              nextCursor: null,
+              nextCursor: null as string | null,
               insights_error: analyticsErrorReason(videoOutcome.reason),
             };
+          // On initial load, automatically fetch up to 3 additional pages (up to ~200 videos)
+          // within an 8s budget so older videos ("métricas antigas") appear right away.
+          if (!after && videoOutcome.status === "fulfilled" && result.nextCursor) {
+            const started = Date.now();
+            const collected = [...result.videos];
+            let cursor: string | null | undefined = result.nextCursor;
+            let complete = result.complete;
+            let insightsErr = result.insights_error;
+            for (let page = 1; page < 4 && cursor && Date.now() - started < 8000; page++) {
+              try {
+                const extra = await readVideoAnalytics(
+                  account.account_id,
+                  c.graph_id,
+                  read,
+                  cursor,
+                );
+                collected.push(...extra.videos);
+                if (extra.insights_error && !insightsErr) {
+                  insightsErr = extra.insights_error;
+                }
+                cursor = extra.nextCursor;
+                complete = extra.complete;
+                if (complete) break;
+              } catch {
+                break;
+              }
+            }
+            result = {
+              videos: collected,
+              complete,
+              nextCursor: cursor ?? null,
+              insights_error: insightsErr,
+            };
+          }
+          if (result.videos.length) {
+            await saveVideoMetricsSnapshots(
+              account.account_id,
+              account.owner_id,
+              result.videos,
+            );
+          }
+          if (!after) {
+            const cachedSnapshots = await loadVideoMetricsSnapshots(account.account_id);
+            if (cachedSnapshots.length) {
+              result = {
+                ...result,
+                videos: mergeVideoMetrics(cachedSnapshots, result.videos),
+              };
+            }
+          }
           await syncLiveAccountHealth(account.account_id, account.owner_id, { ok: true });
           const followersHistory = overview?.profile
             ? await recordFollowerSnapshot(
@@ -1131,36 +1516,9 @@ Deno.serve(async (req) => {
               }
             }
           }
-          let fallbackProfile: {
-            username: string;
-            name: null;
-            followers_count: null;
-            follows_count: null;
-            media_count: null;
-            profile_picture_url: null;
-          } | null = null;
-          if (account.shared && !overview?.profile?.username) {
-            try {
-              const accRow = await db
-                .from("instagram_accounts")
-                .select("username")
-                .eq("id", account.account_id)
-                .eq("user_id", account.owner_id)
-                .maybeSingle();
-              if (typeof accRow.data?.username === "string" && accRow.data.username) {
-                fallbackProfile = {
-                  username: accRow.data.username,
-                  name: null,
-                  followers_count: null,
-                  follows_count: null,
-                  media_count: null,
-                  profile_picture_url: null,
-                };
-              }
-            } catch {
-              // Ignore fallback username errors.
-            }
-          }
+          const fallbackProfile = account.shared && !overview?.profile?.username
+            ? await loadFallbackProfile(account.account_id, account.owner_id)
+            : null;
           const entry = {
             account_id: account.account_id,
             shared: account.shared,
@@ -1191,40 +1549,17 @@ Deno.serve(async (req) => {
             code,
             includePermissions: false,
           });
-          let fallbackUsername: string | null = null;
-          if (account.shared) {
-            try {
-              const accRow = await db
-                .from("instagram_accounts")
-                .select("username")
-                .eq("id", account.account_id)
-                .eq("user_id", account.owner_id)
-                .maybeSingle();
-              if (typeof accRow.data?.username === "string") {
-                fallbackUsername = accRow.data.username;
-              }
-            } catch {
-              // Ignore fallback username errors.
-            }
-          }
+          const [cachedSnapshots, fallbackProfile] = await Promise.all([
+            after ? Promise.resolve([]) : loadVideoMetricsSnapshots(account.account_id),
+            loadFallbackProfile(account.account_id, account.owner_id),
+          ]);
           accounts.push({
             account_id: account.account_id,
             shared: account.shared,
-            ...(fallbackUsername
-              ? {
-                profile: {
-                  username: fallbackUsername,
-                  name: null,
-                  followers_count: null,
-                  follows_count: null,
-                  media_count: null,
-                  profile_picture_url: null,
-                },
-              }
-              : {}),
-            videos: [],
+            ...(fallbackProfile ? { profile: fallbackProfile } : {}),
+            videos: cachedSnapshots,
             complete: false,
-            unavailable: true,
+            unavailable: cachedSnapshots.length === 0,
           });
         }
       }
