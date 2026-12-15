@@ -119,8 +119,8 @@ export default function PublicInfo() {
             <>
               <h2>Responsável e alcance</h2>
               <p>
-                Esta política descreve o uso de dados da conta AVANÇA e do
-                módulo TikTok Fotos. Responsável:{" "}
+                Esta política descreve o uso de dados da conta AVANÇA e das
+                integrações com o Instagram e o TikTok Fotos. Responsável:{" "}
                 {operator ||
                   "administração da Avança (identificação em configuração)"}
                 . O canal de atendimento está em{" "}
@@ -146,10 +146,42 @@ export default function PublicInfo() {
                 Os dados são usados para prestar o serviço solicitado: conectar
                 contas, manter a fila, enviar conteúdo autorizado e informar
                 erros e resultados. O TikTok recebe o conteúdo e as
-                configurações necessárias. Supabase fornece autenticação, banco
-                e armazenamento; a hospedagem do site entrega páginas e fotos.
-                Esses provedores podem processar dados em outros países conforme
-                suas próprias condições.
+                configurações necessárias. A infraestrutura de autenticação,
+                banco de dados, armazenamento e hospedagem dá suporte a essas
+                operações. Esses provedores podem processar dados em outros países.
+              </p>
+              <h2>Integração com o Instagram</h2>
+              <p>
+                Ao autorizar a Avança na Meta, usamos o identificador, o nome
+                de usuário e a foto de perfil da conta profissional, as
+                permissões concedidas e os tokens de acesso. Se você cadastrar
+                seu próprio app Meta, também armazenamos o identificador do
+                app, o identificador de configuração e a chave secreta. Os
+                tokens e a chave ficam protegidos no servidor.
+              </p>
+              <p>
+                Usamos esses dados para identificar a conta, verificar se ela
+                pode publicar e executar as publicações que você seleciona ou
+                agenda. Armazenamos os arquivos enviados à biblioteca, legendas,
+                capas, agenda, resultados e erros de publicação. Quando as
+                permissões permitem, consultamos métricas do perfil e das
+                publicações para exibir relatórios na Avança.
+              </p>
+              <p>
+                Ao publicar, enviamos à Meta a mídia selecionada e os dados
+                necessários para o envio. A Meta pode usar um link temporário
+                para buscar o arquivo. Se você autorizar o compartilhamento
+                de uma conta ou biblioteca na Avança, os usuários autorizados
+                recebem acesso de acordo com a permissão concedida.
+              </p>
+              <p>
+                A Avança mantém dados de conexão enquanto o acesso está
+                autorizado e guarda arquivos e registros para operar a
+                biblioteca, a fila e o histórico. Você pode desconectar a
+                conta profissional e solicitar a exclusão dos dados seguindo as{" "}
+                <Link to="/exclusao-de-dados#instagram">
+                  instruções de exclusão de dados do Instagram
+                </Link>.
               </p>
               <h2>Acesso às fotos</h2>
               <p>
@@ -250,7 +282,33 @@ export default function PublicInfo() {
           )}
           {pathname === "/exclusao-de-dados" && (
             <>
-              <h2>Excluir pelo painel</h2>
+              <h2 id="instagram">Excluir dados do Instagram</h2>
+              <ol>
+                <li>
+                  Entre na Avança, abra <Link to="/avanca/instagram">Instagram</Link>
+                  {" "}e abra o gerenciamento da conta que deseja remover.
+                </li>
+                <li>
+                  Selecione “Remover conta”. A remoção cancela os
+                  envios agendados para essa conta e retira o acesso usado
+                  pela Avança. Se houver um envio em processamento, aguarde
+                  a conclusão e tente novamente.
+                </li>
+                <li>
+                  Para pedir a exclusão dos dados que ainda estiverem na
+                  Avança, como histórico, métricas e arquivos da biblioteca,
+                  use o <Link to="/contato">canal de suporte</Link>. Informe
+                  o email da sua conta Avança, o @ do Instagram e quais
+                  dados deseja excluir. A equipe pode confirmar a titularidade.
+                  Mantenha senhas e tokens fora da solicitação.
+                </li>
+              </ol>
+              <p>
+                Você também pode revogar a autorização do app nas
+                configurações de aplicativos conectados da Meta. Para
+                apagar posts já publicados, exclua-os no Instagram.
+              </p>
+              <h2>Excluir dados do TikTok Fotos pelo painel</h2>
               <ol>
                 <li>Acesse sua conta AVANÇA.</li>
                 <li>Abra TikTok Fotos e entre em Contas.</li>
