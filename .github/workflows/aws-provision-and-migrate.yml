@@ -115,29 +115,10 @@ jobs:
                        ORDER BY 1
                   """)
                   print("Queue state BEFORE deploy:", cur.fetchall())
-                  cur.execute("""
-                      UPDATE public.ig_publication_jobs
-                         SET status = 'scheduled',
-                             lock_token = NULL,
-                             locked_at = NULL,
-                             next_attempt_at = now()
-                       WHERE status = 'processing'
-                         AND locked_at < now() - interval '10 minutes'
-                         AND NOT publish_started
-                  """)
-                  print("Recovered expired processing leases:", cur.rowcount)
-                  cur.execute("""
-                      UPDATE public.ig_flows f
-                         SET state = 'active'
-                       WHERE f.state = 'completed'
-                         AND EXISTS (
-                           SELECT 1
-                             FROM public.ig_publication_jobs j
-                            WHERE j.flow_id = f.id
-                              AND j.status IN ('scheduled', 'processing')
-                         )
-                  """)
-                  print("Reactivated flows with pending scheduled jobs:", cur.rowcount)
+                  # Apply the same recovery rules as the minute worker. A deployment
+                  # cannot reopen a completed flow or repeat an ambiguous dispatch.
+                  cur.execute("SELECT public.ig_recover_publication_leases()")
+                  print("Recovered expired processing leases:", cur.fetchone()[0])
               conn.commit()
 
           s3 = session.client("s3")
@@ -247,10 +228,12 @@ jobs:
               except lam.exceptions.ResourceConflictException:
                   print(f"EventBridge invoke permission already exists on {fn_name}")
 
-              events.put_targets(
+              delivery = events.put_targets(
                   Rule=rule_name,
                   Targets=[{"Id": "avanca-lambda-worker", "Arn": fn_arn}],
               )
+              if delivery["FailedEntryCount"]:
+                  raise RuntimeError("Failed to attach the scheduled Lambda to EventBridge")
               print(f"Verified EventBridge rule {rule_name} (ENABLED, rate(1 minute)) -> {fn_name}")
 
               # Trigger one immediate scheduled worker tick to drain due publications and verify
@@ -260,7 +243,24 @@ jobs:
                   Payload=json.dumps({"source": "aws.events", "detail-type": "Scheduled Event"}).encode("utf-8"),
               )
               raw_out = invoke_res["Payload"].read().decode("utf-8", errors="replace")
-              print(f"Immediate worker tick Status={invoke_res.get('StatusCode')} FunctionError={invoke_res.get('FunctionError')}: {raw_out}")
+              if invoke_res.get("FunctionError") or invoke_res.get("StatusCode") != 200:
+                  raise RuntimeError("Scheduled Lambda invocation failed")
+              tick = json.loads(raw_out)
+              report = json.loads(tick["body"])
+              results = report["results"]
+              publisher = results.get("instagram_publisher", {})
+              maintenance = results.get("maintenance", {})
+              if not all(type(publisher.get(k)) is int for k in ("processed", "errors")):
+                  raise RuntimeError("The Instagram publisher did not return its queue counters")
+              if not (maintenance.get("ok") or maintenance.get("skipped")):
+                  raise RuntimeError("The Instagram queue maintenance check failed")
+              if publisher["errors"] and not publisher["processed"]:
+                  raise RuntimeError("Publisher reported worker errors without processing any jobs")
+              level = "notice" if tick["statusCode"] == 200 and report["ok"] else "warning"
+              print(f"::{level} title=Fluxo::EventBridge 1 min, "
+                    f"publisher_checked=True, worker_errors={publisher['errors']}, "
+                    f"maintenance_skipped={bool(maintenance.get('skipped'))}, "
+                    f"failed_tasks={len(report['failures'])}")
 
           with psycopg.connect(db_url, connect_timeout=15, sslmode="require") as conn:
               with conn.cursor() as cur:
@@ -289,7 +289,7 @@ jobs:
                        ORDER BY 1, 2, 3
                   """)
                   trial_job_formats = cur.fetchall()
-                  print("Reels Teste flow job formats (must be Reel only):", trial_job_formats)
+                  print("Reels Teste flow job formats (must be Reel only):", sorted({row[1] for row in trial_job_formats}))
                   # Historical rows cannot be undone, so only still-publishable jobs block the deploy.
                   if any(
                       row[1] not in ('Reel', 'no-jobs') and row[2] in ('scheduled', 'processing')
