@@ -4,7 +4,7 @@ import { CalendarClock, Images, ShieldCheck } from "lucide-react";
 import { SilverBrand } from "@/components/layout/SilverBrand";
 import "./tiktok-publisher.css";
 const operator = import.meta.env.VITE_LEGAL_OPERATOR?.trim() || "";
-const email = import.meta.env.VITE_SUPPORT_EMAIL?.trim() || "";
+const email = import.meta.env.VITE_SUPPORT_EMAIL?.trim() || "valdickalves19@gmail.com";
 const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 const titles: Record<string, string> = {
   "/sobre": "Organize seu trabalho. Prepare suas publicações.",
@@ -121,8 +121,7 @@ export default function PublicInfo() {
               <p>
                 Esta política descreve o uso de dados da conta AVANÇA e das
                 integrações com o Instagram e o TikTok Fotos. Responsável:{" "}
-                {operator ||
-                  "administração da Avança (identificação em configuração)"}
+                {operator || "administração da Avança"}
                 . O canal de atendimento está em{" "}
                 <Link to="/contato">Contato</Link>.
               </p>
@@ -297,7 +296,7 @@ export default function PublicInfo() {
                 <li>
                   Para pedir a exclusão dos dados que ainda estiverem na
                   Avança, como histórico, métricas e arquivos da biblioteca,
-                  use o <Link to="/contato">canal de suporte</Link>. Informe
+                  escreva para <a href={`mailto:${email}`}>{email}</a>. Informe
                   o email da sua conta Avança, o @ do Instagram e quais
                   dados deseja excluir. A equipe pode confirmar a titularidade.
                   Mantenha senhas e tokens fora da solicitação.
