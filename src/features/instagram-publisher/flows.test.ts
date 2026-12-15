@@ -673,3 +673,87 @@ describe("agenda de publicação por conta", () => {
     expect(jobs.map(j=>j.scheduled_at)).toEqual(["2026-12-15T12:15:00.000Z","2026-12-15T12:18:00.000Z"]);
   });
 });
+describe("horários disponíveis em escala", () => {
+  it("preserva a ordem cronológica quando há vários horários durante o recuo do relógio", () => {
+    const times = slotInstants(3, Date.parse("2026-11-01T05:20Z"), [75, 105], "America/New_York");
+    expect(times).toEqual(["05:45", "06:15", "06:45"].map(t => Date.parse(`2026-11-01T${t}Z`)));
+  });
+
+  it.each([
+    ["Europe/Berlin", "2026-10-25T02:15", "2026-10-25T00:15Z", 60],
+    ["Australia/Lord_Howe", "2026-04-05T01:35", "2026-04-04T14:35Z", 30],
+  ] as const)("reconhece as duas ocorrências da hora repetida em %s", (zone, local, first, change) => {
+    const [hour, minute] = local.slice(11).split(":").map(Number);
+    const start = Date.parse(first);
+    expect(flowStartMs(local, zone)).toBe(start);
+    expect(slotInstants(2, start - 1, [hour * 60 + minute], zone))
+      .toEqual([start, start + change * 60_000]);
+  });
+
+  it("rejeita datas inexistentes e horários de início sem fuso na API", () => {
+    expect(flowStartMs("2026-02-31T12:15", "America/Fortaleza")).toBeNaN();
+    expect(flowStartMs("2026-11-31T12:15")).toBeNaN();
+    for (const startAt of ["2026-02-31T12:15:00Z", "2026-02-15T12:15", ""]) {
+      expect(() => buildFlow({ ...input, startAt }, library, user, 0)).toThrow("invalid_schedule");
+    }
+    const startAt = "2028-02-29T12:15:00-03:00";
+    expect(buildFlow({ ...input, startAt }, library, user, 0)[0].flow_base_at)
+      .toBe("2028-02-29T15:15:00.000Z");
+  });
+
+  it("rejeita fuso numérico cujo sinal seria invertido pelo PostgreSQL", () => {
+    expect(() => buildFlow(
+      { ...input, schedule: "slots", slots: ["09:00"], timeZone: "-03:00" }, library, user, 0,
+    )).toThrow("invalid_timezone");
+  });
+
+  it("preserva o descanso entre os alvos de envio quando o primeiro sorteio é maior", () => {
+    const draws = [0.999999, 0, 0];
+    const jobs = buildFlow({
+      ...input,
+      accountIds: [accounts[0]],
+      mediaIds: ["0", "1", "2"],
+      schedule: "slots",
+      slots: ["10:00", "10:23", "10:46"],
+      timeZone: "UTC",
+      batchSize: 1,
+      restMinutes: 20,
+    }, library, user, Date.parse("2026-12-15T09:00Z"), () => draws.shift()!);
+    expect(jobs.map(j => j.scheduled_at.slice(11, 16))).toEqual(["10:15", "10:38", "11:01"]);
+  });
+
+  it("preserva a divisão das mídias quando apenas uma conta muda de ciclo", () => {
+    const accountIds = [...accounts, crypto.randomUUID()];
+    const config: FlowInput = { ...input, accountIds, distribution: "split", repeat: "loop", random: true };
+    const first = buildFlow(config, library, user, 0, () => 0);
+    const next = buildFlow(config, library, user, 0, () => 0.99, { disabledAccounts: accountIds.slice(1) });
+    expect(next).toHaveLength(2);
+    expect(next.map(j => j.media_urls[0]).sort())
+      .toEqual(first.filter(j => j.account_id === accountIds[0]).map(j => j.media_urls[0]).sort());
+  });
+
+  it("mantém inícios e sorteios independentes entre contas em 20 mil agendamentos", () => {
+    const ids = Array.from({ length: 200 }, () => crypto.randomUUID());
+    const media = Array.from({ length: 100 }, (_, i) => ({
+      ...library[0], id: String(i), url: `storage://${user}/${i}.mp4`,
+    }));
+    const now = Date.parse("2026-12-15T12:05Z");
+    let draws = 0;
+    const jobs = buildFlow({
+      ...input,
+      accountIds: ids,
+      mediaIds: media.map(m => m.id),
+      schedule: "slots",
+      slots: Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0") + ":00"),
+      timeZone: "America/Fortaleza",
+    }, media, user, now, () => draws++ % 2 ? 0 : 0.999999, { starts: { [ids[0]]: now + 3_600_000 } });
+    expect(jobs).toHaveLength(20_000);
+    expect(draws).toBe(20_000);
+    expect(jobs[0].flow_base_at).toBe("2026-12-15T14:00:00.000Z");
+    expect(jobs[100].flow_base_at).toBe("2026-12-15T13:00:00.000Z");
+    expect(jobs.every((j, i) =>
+      Date.parse(j.scheduled_at) - Date.parse(j.flow_base_at!) === (i % 2 ? 60_000 : 900_000)
+    )).toBe(true);
+    expect(new Set(jobs.map(j => j.id)).size).toBe(20_000);
+  }, 20_000);
+});

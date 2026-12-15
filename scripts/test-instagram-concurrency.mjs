@@ -72,6 +72,7 @@ try {
       read("supabase/migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql") +
       read("supabase/migrations/20261214000001_flow_delivery_windows.sql") +
       read("supabase/migrations/20261214000002_flow_account_cycles.sql") +
+      read("supabase/migrations/20261215000001_flow_worker_reliability.sql") +
       `
     insert into ig_flows(id,user_id,settings)
     select md5('flow-'||f)::uuid,md5('owner-'||f)::uuid,jsonb_build_object('gapMinutes',3,'accountIds','[]'::jsonb) from generate_series(1,10) f;

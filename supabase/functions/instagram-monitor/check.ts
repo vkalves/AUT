@@ -89,17 +89,16 @@ export async function checkAccount(
               signal: AbortSignal.timeout(8000),
             });
             const pubData = await pubRes.json();
-            if (!pubRes.ok || pubData?.error || pubData?.error_type) {
+            if (!pubRes.ok || pubData?.error || pubData?.error_type || !Array.isArray(pubData?.data)) {
               const pubCode = Number(pubData?.error?.code ?? pubData?.code) || undefined;
               const pubState = classify(
                 pubCode,
                 pubRes.status,
                 pubData?.error?.is_transient === true,
               );
-              if (pubState === "permissions" || pubState === "reconnect") {
-                result = pubState;
-                errorCode = `meta_${pubCode || pubRes.status}`;
-              }
+              // An outage cannot prove publishing access was restored.
+              result = pubState === "reconnect" ? "reconnect" : "permissions";
+              errorCode = pubState === "temporary" ? "meta_200" : `meta_${pubCode || pubRes.status}`;
             }
           } catch {
             // Keep existing permissions alert on transient network failure during verification.

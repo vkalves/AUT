@@ -17,7 +17,7 @@ const concurrent=sql=>new Promise((resolve,reject)=>{
 });
 const migration=suffix=>readFileSync(new URL('../supabase/migrations/'+readdirSync(new URL('../supabase/migrations',import.meta.url)).find(f=>f.endsWith(suffix)),import.meta.url),'utf8');
 try {
- docker(['run','--rm','-d','--name',name,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:17-alpine']);
+ docker(['run','--rm','--network','none','-d','--name',name,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:17-alpine']);
  for(let i=0;i<100;i++) {
   if(spawnSync('docker',['exec',name,'pg_isready','-h','127.0.0.1','-U','postgres'],{stdio:'ignore'}).status===0) break;
   await new Promise(r=>setTimeout(r,100));
@@ -49,10 +49,24 @@ try {
  create table ig_flow_shared_accounts(flow_id uuid,account_id uuid,account_owner uuid);
  create function avanca_account_status(uuid) returns text language sql as $$ select 'approved'::text $$;`);
  psql(migration('_flow_queue_recovery.sql'));
+ psql(migration('_flow_random_delay_1_15_all_modes.sql'));
+ psql(migration('_fix_flow_loop_and_claim_fairness.sql'));
+ psql(migration('_flow_delivery_windows.sql'));
+ psql(migration('_flow_account_cycles.sql'));
+ psql(migration('_flow_worker_reliability.sql'));
+ // Exercise the real health and media filters as well as partition locking.
+ psql(`alter table ig_publisher_connections add column token_expires_at timestamptz;
+ create table ig_account_health(account_id uuid primary key,user_id uuid,state text);
+ drop function ig_flow_media_skipped(uuid,uuid,text[]);
+ drop function ig_flow_destination_ready(uuid,uuid,uuid);`);
+ const isolation=migration('_isolate_flow_account_and_media_failures.sql');
+ psql(isolation.slice(isolation.indexOf('create or replace function public.ig_flow_account_ready'),isolation.indexOf('create or replace function public.ig_flow_runtime')));
+ const sharing=migration('_share_active_instagram_flows.sql');
+ psql(sharing.slice(sharing.indexOf('create function public.ig_flow_destination_ready'),sharing.indexOf('create function public.ig_remove_shared_flow_account')));
  psql(`insert into ig_publisher_connections(account_id,user_id) select gen_random_uuid(),gen_random_uuid() from generate_series(1,1000);
  insert into ig_flows(id,user_id,settings) select account_id,user_id,'{"gapMinutes":3}' from ig_publisher_connections;
  insert into ig_publication_jobs(user_id,account_id,flow_id,caption,format,media_urls,scheduled_at)
- select c.user_id,c.account_id,c.account_id,'Synthetic caption','Reel',array['synthetic-'||i||'.mp4'],now()-interval '1 day'+i*interval '1 second'
+ select c.user_id,c.account_id,c.account_id,'Synthetic caption','Reel',array['synthetic-'||i||'.mp4'],now()-interval '9 minutes'+i*interval '3 minutes'
  from ig_publisher_connections c cross join generate_series(1,100)i;
  insert into x_accounts(id,user_id,paused,reconnect_required,locked_until) select account_id,user_id,false,false,null from ig_publisher_connections;
  insert into tiktok_accounts select * from x_accounts;
@@ -63,8 +77,8 @@ try {
  create table claim_timings(ms double precision);`);
  assert.equal(psql('select count(*) from ig_publication_jobs'),'100000');
  if(process.env.CAPACITY_EXPLAIN) {
-  const sql=migration('_publisher_capacity.sql');
-  const query=sql.slice(sql.indexOf(' return query')+13,sql.indexOf('exception when unique_violation')).replace(/\bp_token\b/g,"gen_random_uuid()").replace(/\bp_shards\b/g,'8').replace(/\bp_shard\b/g,'0');
+  const sql=migration('_flow_delivery_windows.sql');
+  const query=sql.slice(sql.indexOf('with candidates as materialized'),sql.indexOf(' returning j.* into claimed')).concat(' returning j.*;').replace(/\bp_token\b/g,"gen_random_uuid()").replace(/\bp_shards\b/g,'8').replace(/\bp_shard\b/g,'0');
   console.log(psql('begin; explain(analyze,buffers) '+query+' rollback;'));
  }
  const started=performance.now();
@@ -117,13 +131,16 @@ try {
  insert into ig_flows(id,user_id,settings) values(f,a.user_id,'{"gapMinutes":3}');
  insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,scheduled_at,status,published_at)
  values(a.user_id,a.account_id,a.account_id,array['done.mp4'],now()-interval '1 minute','published',now()-interval '1 minute'),
- (a.user_id,a.account_id,a.account_id,array['blocked.mp4'],now()-interval '1 hour','scheduled',null),
+ (a.user_id,a.account_id,a.account_id,array['blocked.mp4'],now()-interval '8 minutes','scheduled',null),
  (a.user_id,a.account_id,f,array['ready.mp4'],now()-interval '1 minute','scheduled',null);
+ if exists(select 1 from ig_claim_job_partition(gen_random_uuid(),0,1)) then raise exception 'Cross-flow cooldown bypassed'; end if;
+ update ig_flows set settings='{"gapMinutes":15}' where id=a.account_id;
+ update ig_publication_jobs set published_at=now()-interval '5 minutes' where status='published';
  select id into claimed from ig_claim_job_partition(gen_random_uuid(),0,1);
  if claimed is null or (select media_urls[1] from ig_publication_jobs where id=claimed)<>'ready.mp4' then raise exception 'Unrelated flow was blocked'; end if;
  update ig_publication_jobs set status='cancelled' where id=claimed;
  if exists(select 1 from ig_claim_job(gen_random_uuid())) then raise exception 'Gap was bypassed'; end if;
- update ig_publication_jobs set published_at=now()-interval '10 minutes' where status='published';
+ update ig_publication_jobs set published_at=now()-interval '16 minutes' where status='published';
  update ig_flows set state='paused' where id=a.account_id;
  if exists(select 1 from ig_claim_job_partition(gen_random_uuid(),0,1)) then raise exception 'Paused flow claimed'; end if;
  update ig_flows set state='active' where id=a.account_id;

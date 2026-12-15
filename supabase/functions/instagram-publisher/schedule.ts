@@ -18,7 +18,9 @@ export function parseSlots(slots: string[]) {
 }
 
 export function isValidTimeZone(timeZone: string) {
-  if (typeof timeZone !== "string" || timeZone.length > 80) return false;
+  // Newer Intl versions allow "+03:00", but PostgreSQL can interpret it
+  // with the opposite sign during recovery. Use named zones in both paths.
+  if (typeof timeZone !== "string" || timeZone.length > 80 || !/^[A-Za-z]/.test(timeZone)) return false;
   try {
     Intl.DateTimeFormat("en-US", { timeZone });
     return true;
@@ -58,7 +60,39 @@ function zonedParts(ms: number, timeZone: string) {
   };
 }
 
-/** Retorna null se esse relógio não existe nesse dia (buraco de horário de verão). */
+const DAY = 86_400_000;
+const MINUTE = 60_000;
+
+function calendarDate(year: number, month: number, day: number) {
+  const local = new Date(Date.UTC(year, month - 1, day));
+  // Date.UTC and Date.parse silently normalize e.g. February 31 into March.
+  return local.getUTCFullYear() === year && local.getUTCMonth() === month - 1 &&
+      local.getUTCDate() === day
+    ? local.getTime()
+    : NaN;
+}
+
+function wallTime(instant: number, zone: string) {
+  const p = zonedParts(instant, zone);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+}
+
+// A calendar date can have a skipped or repeated wall time. Probe both
+// sides of the local day, including offsets east and west of UTC. Round-trip
+// each candidate, then order by real time as ig_next_flow_slot does in SQL.
+function dayInstants(day: number, minutes: number[], zone: string) {
+  const offsets = new Set([day - DAY, day + 2 * DAY].map((at) => wallTime(at, zone) - at));
+  const instants: number[] = [];
+  for (const minute of minutes) {
+    const wall = day + minute * MINUTE;
+    for (const offset of offsets) {
+      const instant = wall - offset;
+      if (wallTime(instant, zone) === wall) instants.push(instant);
+    }
+  }
+  return instants.sort((a, b) => a - b);
+}
+
 export function zonedTimeToUtc(
   year: number,
   month: number,
@@ -67,91 +101,64 @@ export function zonedTimeToUtc(
   minute: number,
   timeZone: string,
 ) {
-  let utc = Date.UTC(year, month - 1, day, hour, minute);
-  for (let i = 0; i < 4; i++) {
-    const parts = zonedParts(utc, timeZone);
-    const delta =
-      Date.UTC(year, month - 1, day, hour, minute) -
-      Date.UTC(
-        parts.year,
-        parts.month - 1,
-        parts.day,
-        parts.hour,
-        parts.minute,
-        parts.second,
-      );
-    if (delta === 0) return utc;
-    utc += delta;
-  }
-  const parts = zonedParts(utc, timeZone);
-  return parts.year === year &&
-    parts.month === month &&
-    parts.day === day &&
-    parts.hour === hour &&
-    parts.minute === minute
-    ? utc
-    : null;
+  const date = calendarDate(year, month, day);
+  if (!Number.isFinite(date) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return dayInstants(date, [hour * 60 + minute], timeZone)[0] ?? null;
 }
 
-// datetime-local has no offset. Interpret a fixed schedule in the same
-// IANA zone used by its preview and by the server, even when travelling.
+// datetime-local carries no offset. GAP uses the browser zone and fixed
+// schedules use the same named zone as the preview and the worker.
 export function flowStartMs(value: string, zone?: string): number {
-  if (!zone) return Date.parse(value);
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!match || !isValidTimeZone(zone)) return NaN;
-  return zonedTimeToUtc(+match[1], +match[2], +match[3], +match[4], +match[5], zone) ?? NaN;
+  if (!match) return NaN;
+  const timeZone = zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!isValidTimeZone(timeZone)) return NaN;
+  return zonedTimeToUtc(+match[1], +match[2], +match[3], +match[4], +match[5], timeZone) ?? NaN;
 }
 
-function nextDay(year: number, month: number, day: number) {
-  const date = new Date(Date.UTC(year, month - 1, day + 1));
-  return {
-    year: date.getUTCFullYear(),
-    month: date.getUTCMonth() + 1,
-    day: date.getUTCDate(),
+// After the UI has resolved the local clock, API requests must contain an
+// explicit instant so the Lambda's timezone cannot change the chosen start.
+export function flowStartInstant(value: string): number {
+  const match = typeof value === "string" &&
+    /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.exec(value);
+  if (!match || !Number.isFinite(calendarDate(+match[1], +match[2], +match[3]))) return NaN;
+  return Date.parse(value);
+}
+
+type SlotOptions = { offset?: number; batch?: number; restMs?: number };
+
+// Share only the local calendar within a plan. The cursor, batch position
+// and draws belong to each individual account.
+export function createSlotPlanner(slotMinutes: number[], timeZone: string) {
+  const days = new Map<number, number[]>();
+  const localDay = (at: number) => Math.floor(wallTime(at, timeZone) / DAY) * DAY;
+  return (count: number, fromMs: number, options: SlotOptions = {}) => {
+    if (!Number.isSafeInteger(count) || count < 0 || !Number.isFinite(fromMs) || !slotMinutes.length)
+      throw new Error("invalid_schedule");
+    const { offset = 0, batch = 500, restMs = 0 } = options;
+    const times: number[] = [];
+    let cursor = fromMs;
+    let day = localDay(cursor);
+    while (times.length < count) {
+      let instants = days.get(day);
+      if (!instants) {
+        instants = dayInstants(day, slotMinutes, timeZone);
+        if (days.size >= 512) days.delete(days.keys().next().value!);
+        days.set(day, instants);
+      }
+      for (const at of instants) {
+        if (at < cursor) continue;
+        times.push(at);
+        if (times.length === count) return times;
+        cursor = at + 3 * MINUTE;
+        if ((offset + times.length) % batch === 0) cursor += restMs;
+      }
+      const earliest = localDay(cursor);
+      day = Math.max(day + DAY, earliest);
+      if (day > earliest + 2 * DAY) throw new Error("invalid_schedule");
+    }
+    return times;
   };
-}
-
-function slotAtOrAfter(
-  year: number,
-  month: number,
-  day: number,
-  minutes: number,
-  timeZone: string,
-  cursor: number,
-) {
-  const hour = Math.floor(minutes / 60);
-  const minute = minutes % 60;
-  const first = zonedTimeToUtc(year, month, day, hour, minute, timeZone);
-  if (first === null || first >= cursor) return first;
-
-  // If the date contains a backward clock change shortly after this slot,
-  // the same wall-clock time may occur a second time.
-  const firstWall = Date.UTC(year, month - 1, day, hour, minute);
-  const firstOffset = firstWall - first;
-  const sample = first + 3 * 60 * 60 * 1000;
-  const sampleParts = zonedParts(sample, timeZone);
-  const sampleWall = Date.UTC(
-    sampleParts.year,
-    sampleParts.month - 1,
-    sampleParts.day,
-    sampleParts.hour,
-    sampleParts.minute,
-    sampleParts.second,
-  );
-  const sampleOffset = sampleWall - sample;
-  const repeatedBy = firstOffset - sampleOffset;
-  if (repeatedBy <= 0) return null;
-
-  const second = first + repeatedBy;
-  const parts = zonedParts(second, timeZone);
-  return parts.year === year &&
-    parts.month === month &&
-    parts.day === day &&
-    parts.hour === hour &&
-    parts.minute === minute &&
-    second >= cursor
-    ? second
-    : null;
 }
 
 export function slotInstants(
@@ -159,45 +166,7 @@ export function slotInstants(
   fromMs: number,
   slotMinutes: number[],
   timeZone: string,
-  options: { offset?: number; batch?: number; restMs?: number } = {},
+  options: SlotOptions = {},
 ) {
-  const offset = options.offset ?? 0;
-  const batch = options.batch || 500;
-  const restMs = options.restMs ?? 0;
-  const times: number[] = [];
-  let cursor = fromMs;
-  let guard = 0;
-  while (times.length < count) {
-    if (++guard > count + 4000) throw new Error("invalid_schedule");
-    const index = times.length;
-    const crossed =
-      Math.floor((offset + index) / batch) - Math.floor(offset / batch);
-    const previous =
-      index === 0
-        ? 0
-        : Math.floor((offset + index - 1) / batch) - Math.floor(offset / batch);
-    if (crossed > previous) cursor += restMs;
-    let found: number | null = null;
-    const cursorParts = zonedParts(cursor, timeZone);
-    let year = cursorParts.year,
-      month = cursorParts.month,
-      day = cursorParts.day;
-    for (let step = 0; step < 800 && found === null; step++) {
-      for (const minutes of slotMinutes) {
-        const at = slotAtOrAfter(year, month, day, minutes, timeZone, cursor);
-        if (at !== null) {
-          found = at;
-          break;
-        }
-      }
-      const next = nextDay(year, month, day);
-      year = next.year;
-      month = next.month;
-      day = next.day;
-    }
-    if (found === null) throw new Error("invalid_schedule");
-    times.push(found);
-    cursor = found + 180_000;
-  }
-  return times;
+  return createSlotPlanner(slotMinutes, timeZone)(count, fromMs, options);
 }

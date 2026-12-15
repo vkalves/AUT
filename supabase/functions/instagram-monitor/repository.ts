@@ -78,22 +78,35 @@ export function createMonitorRepository(
     async workerKey() {
       return checked(await db.rpc("ig_worker_key"));
     },
-    async worker() {
+    async worker(deadlineMs = Date.now() + 120_000) {
+      // The publisher shares this invocation. Leave time for the last two
+      // 8-second Graph calls and the database writes before Lambda stops.
+      const canStart = () => Date.now() + 26_000 < deadlineMs;
       let totalChecked = 0;
       let totalFailures = 0;
-      for (let round = 0; round < 5; round++) {
+      for (let round = 0; round < 5 && canStart(); round++) {
         const rows: HealthRow[] =
           checked(await db.rpc("ig_claim_health_checks")) || [];
         if (!rows.length) break;
-        let roundFailures = 0;
         for (let i = 0; i < rows.length; i += 10) {
+          if (!canStart()) {
+            // Each claim has a fresh UUID. Return only untouched leases so
+            // another tick can check these accounts without a five-minute wait.
+            const leases = rows.slice(i).flatMap(row => row.lease ? [row.lease] : []);
+            for (let k = 0; k < leases.length; k += 100) {
+              checked(await db.from("ig_account_health").update({
+                lease: null, next_check_at: new Date(Date.now()).toISOString(),
+              }).in("lease", leases.slice(k, k + 100)));
+            }
+            return { checked: totalChecked, failures: totalFailures, deferred: rows.length - i };
+          }
           const results = await Promise.allSettled(
             rows.slice(i, i + 10).map((row) => checkAccount(checker, row, graph)),
           );
-          roundFailures += results.filter((r) => r.status === "rejected").length;
+          const failures = results.filter((r) => r.status === "rejected").length;
+          totalChecked += results.length - failures;
+          totalFailures += failures;
         }
-        totalChecked += rows.length - roundFailures;
-        totalFailures += roundFailures;
         if (rows.length < 200) break;
       }
       return { checked: totalChecked, failures: totalFailures };

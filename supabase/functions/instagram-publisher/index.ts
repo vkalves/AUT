@@ -27,7 +27,7 @@ import { type Draft, mediaParams, trialFormatAllowed, validate } from "./model.t
 import { buildFlowJobs, type FlowInput, type LibraryMedia } from "./flow.ts";
 import { drainQueue, readPages, stageJobs } from "./queue.ts";
 import { publishContainer } from "./publication.ts";
-import { GraphFailure, canRetryBeforePublication, quotaExhausted } from "./publication-policy.ts";
+import { GraphFailure, canRetryBeforePublication, quotaExhausted, temporaryGraphFailure } from "./publication-policy.ts";
 import { campaignMediaUrl } from "../instagram-media/token.ts";
 import {
   checkProfile,
@@ -70,6 +70,7 @@ async function graph(
   params: Record<string, string> = {},
   post = false,
   provider = "facebook",
+  deadline = Infinity,
 ) {
   const url = new URL(
     `https://${
@@ -83,17 +84,20 @@ async function graph(
       access_token: token,
     }).toString();
   }
+  const remaining = deadline - Date.now() - 5000;
+  if (remaining < 1000) throw new Error("worker_deadline");
   const res = await fetch(url, {
     method: post ? "POST" : "GET",
     headers,
     body: post
       ? new URLSearchParams({ ...params, access_token: token })
       : undefined,
-    signal: AbortSignal.timeout(
-      post && (path.endsWith("/media_publish") || path.endsWith("/media")) ? 60_000 : 20_000,
-    ),
+    signal: AbortSignal.timeout(Math.min(
+      remaining, post && (path.endsWith("/media_publish") || path.endsWith("/media")) ? 60_000 : 20_000,
+    )),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
+  if (!data || typeof data !== "object") throw new Error("network_error");
   if (!res.ok || data.error) {
     throw new GraphFailure(res.status, data.error || {}, token, path);
   }
@@ -318,9 +322,11 @@ async function signed(value: string) {
   ) throw new Error("storage_error");
   return data.signedUrl;
 }
-async function deliverClean(value: string, jobId: string) {
+async function deliverClean(value: string, jobId: string, deadline: number) {
   if (!value.startsWith("storage://")) return value;
   if (Deno.env.get("AWS_S3_BUCKET")) {
+    const remaining = deadline - Date.now() - 5000;
+    if (remaining < 1000) throw new Error("worker_deadline");
     const res = await db.functions.invoke("s3-storage", {
       body: {
         action: "deliver",
@@ -328,26 +334,36 @@ async function deliverClean(value: string, jobId: string) {
         path: value.slice(10),
         job: jobId,
       },
-      timeout: 60_000,
+      timeout: Math.min(60_000, remaining),
     });
     if (!res.error && typeof res.data?.signedUrl === "string") {
       return res.data.signedUrl;
     }
+    // Only the delivery service can distinguish a bad file from a temporary
+    // outage. An unrecognized response must never discard the queued video.
+    const details = await res.error?.context?.json?.().catch(() => null);
+    const reason = details?.error ?? res.data?.error;
+    if (reason === "invalid_media" || reason === "media_unavailable") throw new Error(reason);
     throw new Error("storage_error");
   }
   return campaignMediaUrl(value, jobId, apiUrl, serviceKey);
 }
-async function flowLibrary(user: string) {
-  return await readPages<LibraryMedia>(async (from, to) =>
-    checked(
-      await db.from("ig_flow_library")
-        .select("id,url,kind,caption,folder").eq("user_id", user).eq(
-          "retired",
-          false,
-        )
-        .order("id").range(from, to),
-    ) ?? []
-  );
+async function flowLibrary(user: string, input: FlowInput) {
+  if (!Array.isArray(input.mediaIds) || !input.mediaIds.length) throw new Error("invalid_media");
+  // Read only the selected IDs, including the optional cover. Library size
+  // must not dictate how much work every loop does on each minute tick.
+  const ids = [...new Set([...input.mediaIds, ...(input.coverId ? [input.coverId] : [])])];
+  if (ids.some(id => typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))) {
+    throw new Error("invalid_media");
+  }
+  const items: LibraryMedia[] = [];
+  for (let i = 0; i < ids.length; i += 120) {
+    const rows = checked(await db.from("ig_flow_library")
+      .select("id,url,kind,caption,folder").eq("user_id", user).eq("retired", false)
+      .in("id", ids.slice(i, i + 120)));
+    items.push(...(rows ?? []));
+  }
+  return items;
 }
 async function flowUsed(user: string, urls: string[]) {
   // Each request stays below URL/body and PostgREST row limits.
@@ -398,9 +414,11 @@ async function enqueuePlan(
     }
   }
 }
-async function advanceCampaigns() {
+async function advanceCampaigns(deadline: number) {
+  if (Date.now() + 10_000 >= deadline) return;
   const due = checked(await db.rpc("ig_campaign_due"));
   for (const flow of due) {
+    if (Date.now() + 10_000 >= deadline) break;
     try {
       const input = flow.settings as FlowInput;
       const runtime = checked(
@@ -413,7 +431,8 @@ async function advanceCampaigns() {
         excluded: { account_id: string; url: string }[];
       };
       if (!runtime?.available.length) continue;
-      const library = await flowLibrary(flow.user_id);
+      const available = new Set(runtime.available);
+      const library = await flowLibrary(flow.user_id, input);
       const progress = await readPages<{ account_id: string; total: number; last_at: string }>(
         async (from, to) => checked(
           await db.rpc("ig_campaign_progress", {
@@ -454,7 +473,7 @@ async function advanceCampaigns() {
           offsets,
           starts,
           disabledAccounts: input.accountIds.filter((id) =>
-            !runtime.available.includes(id)
+            !available.has(id)
           ),
           excluded: runtime.excluded,
         },
@@ -506,7 +525,7 @@ async function advanceCampaigns() {
     }
   }
 }
-async function reconcilePublications() {
+async function reconcilePublications(deadline: number) {
   const jobs = checked(await db.from("ig_publication_jobs")
     .select("id,account_id,container_id,lock_token")
     .eq("status", "uncertain").eq("publish_started", true)
@@ -516,10 +535,10 @@ async function reconcilePublications() {
   await Promise.all(jobs.map(async (job) => {
     try {
       const { c, token } = await credential(job.account_id);
-      const state = await graph(job.container_id, token, { fields: "status_code" }, false, c.provider);
+      const state = await graph(job.container_id, token, { fields: "status_code" }, false, c.provider, deadline);
       const confirmed = state.status_code === "PUBLISHED";
       checked(await db.from("ig_publication_jobs").update({
-        ...(confirmed ? { status: "published", published_at: new Date().toISOString(), error_code: null } : {}),
+        ...(confirmed ? { status: "published", published_at: new Date().toISOString(), error_code: null, last_error_details: null } : {}),
         next_attempt_at: new Date(Date.now() + 15 * 60_000).toISOString(),
       }).eq("id", job.id).eq("status", "uncertain").eq("lock_token", job.lock_token));
     } catch {
@@ -530,12 +549,16 @@ async function reconcilePublications() {
     }
   }));
 }
-async function maintenance() {
+async function maintenance(deadline: number) {
   // Dispatch may start zero workers when the last job was interrupted.
   checked(await db.rpc("ig_recover_publication_leases"));
-  await reconcilePublications();
+  // An unavailable confirmation endpoint must not prevent queue repair.
+  // Run them in sequence so a confirmed dispatch is visible to the planner.
+  try { await reconcilePublications(deadline); }
+  catch { console.error("instagram_confirmation_check_failed"); }
   checked(await db.rpc("ig_realign_flow_queue"));
-  await advanceCampaigns();
+  await advanceCampaigns(deadline);
+  if (Date.now() + 5000 >= deadline) return;
   // Delete only abandoned preparation, never queued publications.
   checked(
     await db.from("ig_flow_job_batches").delete().lt(
@@ -565,7 +588,7 @@ async function maintenance() {
     }
   } catch { /* Retry cleanup on the next tick. */ }
 }
-async function processJob(partition: WorkerPartition) {
+async function processJob(partition: WorkerPartition, deadline: number) {
   const lock = crypto.randomUUID();
   const job = checked(await db.rpc("ig_claim_job_partition", { p_token: lock, p_shard: partition.shard, p_shards: partition.shards }))?.[0];
   if (!job) return { processed: 0, claimed: false };
@@ -592,7 +615,7 @@ async function processJob(partition: WorkerPartition) {
       access: string,
       params: Record<string, string> = {},
       post = false,
-    ) => graph(path, access, params, post, c.provider);
+    ) => graph(path, access, params, post, c.provider, deadline);
     if (c.paused || c.reconnect_required) {
       await update({ status: "scheduled" });
       return { processed: 0, claimed: true };
@@ -607,7 +630,7 @@ async function processJob(partition: WorkerPartition) {
       } catch (error) {
         // Older connections can publish without exposing this optional read.
         // An actual publishing-permission error is still handled on /media.
-        if (error instanceof GraphFailure && [100, 10, 200].includes(error.details.code || 0)) return true;
+        if (error instanceof GraphFailure && !temporaryGraphFailure(error) && [100, 10, 200].includes(error.details.code || 0)) return true;
         throw error;
       }
       if (!quotaExhausted(report)) return true;
@@ -651,7 +674,7 @@ async function processJob(partition: WorkerPartition) {
       // server-side cleaning pass, including existing flows and later cycles.
       // Polling an existing container must never recreate it or publish twice.
       const deliveryUrl = job.flow_id
-        ? (value: string) => deliverClean(value, job.id)
+        ? (value: string) => deliverClean(value, job.id, deadline)
         : signed;
       const urls = await Promise.all(job.media_urls.map(deliveryUrl));
       let params: Record<string, string>;
@@ -689,7 +712,7 @@ async function processJob(partition: WorkerPartition) {
       );
       if (!created.id) throw new Error("invalid_container");
       container = created.id;
-      await update({ container_id: container });
+      await update({ container_id: container, container_created_at: new Date().toISOString() });
     }
     const state = await accountGraph(container, token, {
       fields: "status_code",
@@ -711,10 +734,12 @@ async function processJob(partition: WorkerPartition) {
         container_checks: checks,
         // A batch worker can claim again during this tick; defer polling so one
         // processing video cannot consume the whole batch or exhaust attempts.
-        next_attempt_at: new Date(Date.now() + 60_000).toISOString(),
+        // Leave headroom for jitter between consecutive minute ticks.
+        next_attempt_at: new Date(Date.now() + 45_000).toISOString(),
       });
       return { processed: 1 };
     }
+    if (!state?.status_code) throw new Error("incomplete_container_status");
     if (state.status_code !== "FINISHED") {
       throw new Error("container_" + String(state.status_code));
     }
@@ -742,6 +767,9 @@ async function processJob(partition: WorkerPartition) {
       await update({ status: "scheduled" });
       return { processed: 0, claimed: true };
     }
+    // Keep a finished container and let the next tick publish if there is
+    // insufficient time to receive and persist a Meta response.
+    if (Date.now() + 25_000 >= deadline) throw new Error("worker_deadline");
     // Persist the publication boundary BEFORE calling Meta. Never retry after this point.
     const canPublish = checked(
       await db.rpc("ig_begin_flow_publication", {
@@ -772,13 +800,18 @@ async function processJob(partition: WorkerPartition) {
       ? err.message
       : "network_error";
     if (code === "lock_lost" && !publishing) return { processed: 0, claimed: true };
-    await syncLiveAccountHealth(job.account_id, job.shared_account_owner || job.user_id, {
-      ok: false,
-      code,
-      includePermissions: true,
-    });
+    if (!temporaryGraphFailure(err)) {
+      await syncLiveAccountHealth(job.account_id, job.shared_account_owner || job.user_id, {
+        ok: false,
+        code,
+        includePermissions: true,
+      });
+    }
     const transient = canRetryBeforePublication(err, code, publishing);
-    const retryAt = new Date(Date.now() + Math.min(900_000, 30_000 * 2 ** Math.min(job.attempts, 5)) + Math.floor(Math.random() * 10_000)).toISOString();
+    const retryDelay = code === "worker_deadline" || code === "container_EXPIRED"
+      ? 15_000
+      : Math.min(900_000, 30_000 * 2 ** Math.min(job.attempts, 5)) + Math.floor(Math.random() * 10_000);
+    const retryAt = new Date(Date.now() + retryDelay).toISOString();
     if (code === "meta_4") {
       checked(await db.rpc("ig_defer_publication_app", { p_account: job.account_id, p_retry_at: retryAt }));
     } else if (["meta_17", "meta_32", "meta_613", "meta_429"].includes(code)) {
@@ -791,7 +824,7 @@ async function processJob(partition: WorkerPartition) {
       error_code: code,
       last_error_details: details,
       ...(transient && code === "container_EXPIRED"
-        ? { container_id: null, container_checks: 0 }
+        ? { container_id: null, container_created_at: null, container_checks: 0 }
         : {}),
       ...(transient
         ? {
@@ -871,20 +904,23 @@ Deno.serve(async (req) => {
           username: profile.username,
         });
       }
+      const requestedDeadline = Number(req.headers.get("x-worker-deadline-ms"));
+      const deadline = Math.min(Date.now() + 120_000, requestedDeadline > 0 ? requestedDeadline : Infinity);
       if (body.action === "maintenance") {
+        if (deadline - Date.now() < 10_000) return reply({ skipped: true });
         const lock = crypto.randomUUID();
         const claimed = checked(await db.rpc("publisher_claim_maintenance", { p_token: lock }));
         if (!claimed) return reply({ skipped: true });
-        try { await maintenance(); }
+        try { await maintenance(deadline); }
         finally { checked(await db.rpc("publisher_release_maintenance", { p_token: lock })); }
         return reply({ ok: true });
       }
       let partition: WorkerPartition;
       try { partition = workerPartition(body); } catch { return reply({ error: "invalid_worker_partition" }, 400); }
-      const result = await drainQueue(() => processJob(partition), {
+      const result = await drainQueue(() => processJob(partition, deadline), {
         concurrency: 8,
         maxJobs: 200,
-        budgetMs: 55_000,
+        budgetMs: Math.max(0, Math.min(55_000, deadline - Date.now() - 30_000)),
       });
       console.info(JSON.stringify({ event: "publisher_tick", platform: "instagram", ...partition, ...result }));
       return reply(result);
@@ -1905,7 +1941,6 @@ Deno.serve(async (req) => {
           : rawInput.accountIds,
         gapPostDelay: true,
       };
-      const library = await flowLibrary(user.id);
       const existing = checked(
         await db.from("ig_flows").select("id").eq("id", input.id).eq(
           "user_id",
@@ -1924,6 +1959,7 @@ Deno.serve(async (req) => {
         );
         return reply({ ok: true });
       }
+      const library = await flowLibrary(user.id, input);
       const used = input.avoidReuse
         ? await flowUsed(user.id, library.map((m) => m.url))
         : [];

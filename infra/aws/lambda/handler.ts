@@ -25,7 +25,7 @@ import "../../../supabase/functions/reset-daily-tasks/index";
 import "../../../supabase/functions/tiktok-publisher/index";
 import "../../../supabase/functions/x-publisher/index";
 
-import { Readable } from "node:stream";
+import { addAbortSignal, Readable } from "node:stream";
 import {
   CopyObjectCommand,
   DeleteObjectsCommand,
@@ -45,12 +45,14 @@ import {
   handleRestRequest,
 } from "./api-gateway";
 import { createCognitoAuthHandler } from "./cognito-auth";
+import { runScheduledWorkers } from "./scheduled-workers";
 import { verifyCognitoJwt } from "../../../supabase/functions/_shared/cognito-jwt";
 import {
-  cleanMp4Stream,
-  cleanPhoto,
-  MAX_MEDIA_BYTES,
-} from "../../../supabase/functions/instagram-media/clean-stream";
+  createMediaDelivery,
+  deliveryFailure,
+  cleanExpiredDeliveries,
+  DELIVERY_PREFIX,
+} from "./media-delivery";
 import { verifyMediaUrl } from "../../../supabase/functions/instagram-media/token";
 import {
   buckets,
@@ -60,7 +62,7 @@ import {
   validPath,
   validServerCopy,
 } from "../../../supabase/functions/s3-storage/policy";
-import { reserveStorage, syncStorageInventory } from "../../../supabase/functions/s3-storage/quota";
+import { type QuotaDatabase, reserveStorage, syncStorageInventory } from "../../../supabase/functions/s3-storage/quota";
 
 const FUNCTION_ORDER = [
   "app-admin",
@@ -85,106 +87,69 @@ FUNCTION_ORDER.forEach((name, idx) => {
 
 const s3Client = new S3Client({ region: REGION });
 
-async function s3Head(bucket: string, key: string) {
+async function s3Head(bucket: string, key: string, abortSignal?: AbortSignal) {
   try {
-    return await s3Client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
-  } catch (e: any) {
-    if (e?.$metadata?.httpStatusCode === 404 || ["NotFound", "NoSuchKey"].includes(e?.name)) {
+    return await s3Client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal });
+  } catch (err) {
+    const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (e?.$metadata?.httpStatusCode === 404 || ["NotFound", "NoSuchKey"].includes(e?.name ?? "")) {
       return null;
     }
-    throw e;
+    throw err;
   }
 }
 
-async function materializeCleanDelivery(sourcePath: string, jobId: string): Promise<string> {
-  if (!validPath(sourcePath) || !/^[0-9a-f-]{36}$/i.test(jobId) || !/\.(mp4|jpe?g)$/i.test(sourcePath)) {
-    throw new Error("invalid_media_delivery");
-  }
-  const isVideo = /\.mp4$/i.test(sourcePath);
-  const contentType = isVideo ? "video/mp4" : "image/jpeg";
-  const safeBase = sourcePath.split("/").pop()!.replace(/[^a-zA-Z0-9._-]/g, "");
-  const deliveryKey = `instagram-publisher/_delivery/${jobId}-${safeBase}`;
-
-  const already = await s3Head(S3_BUCKET, deliveryKey);
-  if (!already) {
+const materializeCleanDelivery = createMediaDelivery({
+  exists: async (key, signal) => Boolean(await s3Head(S3_BUCKET, key, signal)),
+  async read(key, abortSignal) {
     const src = await s3Client.send(
-      new GetObjectCommand({ Bucket: S3_BUCKET, Key: `instagram-publisher/${sourcePath}` }),
+      new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }),
+      { abortSignal },
     );
-    const length = Number(src.ContentLength);
-    if (!src.Body || !Number.isSafeInteger(length) || length <= 0 || length > MAX_MEDIA_BYTES) {
-      throw new Error("media_unavailable");
-    }
-    const webStream: ReadableStream<Uint8Array> =
-      typeof (src.Body as any).transformToWebStream === "function"
-        ? (src.Body as any).transformToWebStream()
-        : (Readable.toWeb(src.Body as any) as unknown as ReadableStream<Uint8Array>);
-
-    if (isVideo) {
-      const cleaned = cleanMp4Stream(webStream, length);
-      const cleanedBytes = Buffer.from(await new Response(cleaned).arrayBuffer());
-      await s3Client.send(
-        new PutObjectCommand({
-          Bucket: S3_BUCKET,
-          Key: deliveryKey,
-          Body: cleanedBytes,
-          ContentLength: cleanedBytes.byteLength,
-          ContentType: contentType,
-          CacheControl: "private,no-store",
-        }),
-      );
-    } else {
-      const photo = await cleanPhoto(webStream, length);
-      await s3Client.send(
-        new PutObjectCommand({
-          Bucket: S3_BUCKET,
-          Key: deliveryKey,
-          Body: Buffer.from(photo),
-          ContentLength: photo.byteLength,
-          ContentType: contentType,
-          CacheControl: "private,no-store",
-        }),
-      );
-    }
-  }
-
-  return await getSignedUrl(
-    s3Client,
-    new GetObjectCommand({
+    if (!src.Body) throw new Error("storage_error");
+    const source = src.Body instanceof Readable
+      ? Readable.toWeb(addAbortSignal(abortSignal, src.Body), { strategy: { highWaterMark: 1 } })
+      : src.Body.transformToWebStream();
+    return { source: source as ReadableStream<Uint8Array>, length: Number(src.ContentLength) };
+  },
+  async write(key, bytes, type, abortSignal) {
+    await s3Client.send(new PutObjectCommand({
       Bucket: S3_BUCKET,
-      Key: deliveryKey,
-      ResponseContentDisposition: "inline",
-      ResponseContentType: contentType,
-      ResponseCacheControl: "private,no-store",
-    }),
-    { expiresIn: 3600 },
-  );
-}
+      Key: key,
+      Body: bytes,
+      ContentLength: bytes.byteLength,
+      ContentType: type,
+      CacheControl: "private,no-store",
+    }), { abortSignal });
+  },
+  sign: (key, type, expiresIn) => getSignedUrl(s3Client, new GetObjectCommand({
+    Bucket: S3_BUCKET,
+    Key: key,
+    ResponseContentDisposition: "inline",
+    ResponseContentType: type,
+    ResponseCacheControl: "private,no-store",
+  }), { expiresIn }),
+});
 
 async function cleanupExpiredDeliveries() {
-  const cutoff = Date.now() - 2 * 3600_000;
-  const page = await s3Client.send(
-    new ListObjectsV2Command({
-      Bucket: S3_BUCKET,
-      Prefix: "instagram-publisher/_delivery/",
-      MaxKeys: 200,
-    }),
-  );
-  const expired = (page.Contents || [])
-    .filter((obj) => obj.Key && obj.LastModified && obj.LastModified.getTime() < cutoff)
-    .map((obj) => ({ Key: obj.Key! }));
-  if (expired.length > 0) {
-    await s3Client.send(
-      new DeleteObjectsCommand({
+  const options = { abortSignal: AbortSignal.timeout(10_000) };
+  await cleanExpiredDeliveries(
+    token => s3Client.send(new ListObjectsV2Command({
+      Bucket: S3_BUCKET, Prefix: DELIVERY_PREFIX, MaxKeys: 1000, ContinuationToken: token,
+    }), options),
+    async keys => {
+      const result = await s3Client.send(new DeleteObjectsCommand({
         Bucket: S3_BUCKET,
-        Delete: { Objects: expired },
-      }),
-    );
-  }
+        Delete: { Objects: keys.map(Key => ({ Key })) },
+      }), options);
+      if (result.Errors?.length) console.warn("delivery_cleanup_incomplete", result.Errors.length);
+    },
+  );
 }
 
 const inFlightInventorySyncs = new Map<string, Promise<void>>();
 
-async function handleS3Storage(req: Request, db: any): Promise<Response> {
+async function handleS3Storage(req: Request, db: QuotaDatabase): Promise<Response> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
@@ -289,16 +254,14 @@ async function handleS3Storage(req: Request, db: any): Promise<Response> {
     try {
       const signedUrl = await materializeCleanDelivery(String(body.path || ""), String(body.job || ""));
       return reply({ signedUrl });
-    } catch (err: any) {
-      console.error(
-        JSON.stringify({
-          event: "s3_deliver_error",
-          bucket: S3_BUCKET,
-          name: err?.name,
-          message: err?.message || String(err),
-        }),
-      );
-      return reply({ error: "media_unavailable" }, 404);
+    } catch (err) {
+      const failure = deliveryFailure(err);
+      console.warn(JSON.stringify({
+        event: "s3_deliver_error",
+        name: err instanceof Error ? err.name : "unknown",
+        code: failure.error,
+      }));
+      return reply({ error: failure.error }, failure.status);
     }
   }
 
@@ -468,73 +431,23 @@ async function handleHttpRequest(req: Request): Promise<Response> {
 
 setInternalHttpRouter(handleHttpRequest);
 
-async function runScheduledWorkers(): Promise<ApiGatewayV2Result> {
-  const db = createInternalServiceDb();
-  const workerKeyRes = await db.rpc("ig_worker_key").catch(() => ({ data: null }));
-  const workerKey = typeof workerKeyRes.data === "string" ? workerKeyRes.data : "";
-  const results: Record<string, unknown> = {};
-
-  if (workerKey) {
-    const pubHandler = functionRegistry.get("instagram-publisher");
-    const monHandler = functionRegistry.get("instagram-monitor");
-
-    if (pubHandler) {
-      const maintRes = await pubHandler(
-        new Request(`${API_URL}/functions/v1/instagram-publisher`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
-          body: JSON.stringify({ action: "maintenance" }),
-        }),
-      );
-      results.maintenance = await maintRes.json().catch(() => null);
-    }
-
-    await Promise.all([
-      pubHandler
-        ? pubHandler(
-            new Request(`${API_URL}/functions/v1/instagram-publisher`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
-              body: JSON.stringify({ action: "worker", shard: 0, shards: 1 }),
-            }),
-          )
-            .then((res) => res.json().catch(() => null))
-            .then((data) => {
-              results.instagram_publisher = data;
-            })
-        : Promise.resolve(),
-      monHandler
-        ? monHandler(
-            new Request(`${API_URL}/functions/v1/instagram-monitor`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-worker-secret": workerKey },
-              body: JSON.stringify({ action: "worker" }),
-            }),
-          )
-            .then((res) => res.json().catch(() => null))
-            .then((data) => {
-              results.instagram_monitor = data;
-            })
-        : Promise.resolve(),
-      cleanupExpiredDeliveries().catch(() => null),
-    ]);
-  } else {
-    results.error = "missing_ig_worker_key";
-    await cleanupExpiredDeliveries().catch(() => null);
-  }
-
-  console.info(JSON.stringify({ event: "aws_scheduled_workers", results }));
-
-  return {
-    statusCode: 200,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ok: true, results }),
-  };
-}
-
-export async function handler(event: ApiGatewayV2Event): Promise<ApiGatewayV2Result> {
+export async function handler(
+  event: ApiGatewayV2Event, context?: { getRemainingTimeInMillis: () => number },
+): Promise<ApiGatewayV2Result> {
   if (event.source === "aws.events" || event["detail-type"] === "Scheduled Event") {
-    return runScheduledWorkers();
+    const db = createInternalServiceDb();
+    return runScheduledWorkers({
+      apiUrl: API_URL,
+      deadlineMs: Date.now() + (context?.getRemainingTimeInMillis() ?? 120_000),
+      readWorkerKey: async () => {
+        const { data, error } = await db.rpc("ig_worker_key");
+        if (error) throw new Error("worker_key_unavailable");
+        return typeof data === "string" ? data : null;
+      },
+      publisher: functionRegistry.get("instagram-publisher"),
+      monitor: functionRegistry.get("instagram-monitor"),
+      cleanup: cleanupExpiredDeliveries,
+    });
   }
   const req = eventToFetchRequest(event);
   const res = await handleHttpRequest(req);

@@ -80,6 +80,19 @@ describe("Instagram monitor endpoint", () => {
       });
     }
   });
+  it("propagates the authenticated worker deadline and caps excessive values", async () => {
+    const { repo, request } = setup();
+    const started = Date.now();
+    for (const ms of [40_000, 900_000]) {
+      await request({ action: "worker" }, {
+        "x-worker-secret": "worker-key",
+        "x-worker-deadline-ms": String(started + ms),
+      });
+    }
+    const calls = vi.mocked(repo.worker).mock.calls;
+    expect(calls[0][0]).toBe(started + 40_000);
+    expect(calls[1][0]).toBeLessThanOrEqual(Date.now() + 120_000);
+  });
   it("requires the separate worker secret, and returns 503 for infrastructure failures", async () => {
     const { repo, request } = setup();
     expect((await request({ action: "worker" })).status).toBe(401);

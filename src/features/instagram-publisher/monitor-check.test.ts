@@ -174,6 +174,13 @@ describe("Meta health checks", () => {
       username: "novo.handle_real",
     });
   });
+  it.each([429,503,200])("does not treat an inconclusive quota response (%s) as restored permission", async status => {
+    const { repo, graph } = setup();
+    graph.mockResolvedValueOnce(Response.json({ id: "123", username: "loja_real" }))
+      .mockResolvedValueOnce(Response.json({}, { status }));
+    await checkAccount(repo, { ...row, state:"permissions",candidate:"permissions",failures:1 },graph as typeof fetch);
+    expect(repo.save).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({state:"permissions"}));
+  });
   it("preserves a permissions alert when basic profile read succeeds but content_publishing_limit still fails", async () => {
     const { repo, graph } = setup();
     graph

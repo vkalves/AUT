@@ -513,6 +513,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
       "../../../supabase/migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql",
       "../../../supabase/migrations/20261214000001_flow_delivery_windows.sql",
       "../../../supabase/migrations/20261214000002_flow_account_cycles.sql",
+      "../../../supabase/migrations/20261215000001_flow_worker_reliability.sql",
     ]) {
       await pg.exec(readFileSync(new URL(relPath, import.meta.url), "utf8"));
     }

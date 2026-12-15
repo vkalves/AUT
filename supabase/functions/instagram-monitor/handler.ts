@@ -1,7 +1,7 @@
 export type MonitorRepository = {
   authenticate: (jwt: string) => Promise<string | null>;
   workerKey: () => Promise<string | null>;
-  worker: () => Promise<{ checked: number; failures: number }>;
+  worker: (deadlineMs?: number) => Promise<{ checked: number; failures: number; deferred?: number }>;
   status: (userId: string) => Promise<unknown>;
   read: (userId: string, id?: string) => Promise<number>;
   refresh: (
@@ -52,7 +52,11 @@ export function monitorHandler(
         if (!key || req.headers.get("x-worker-secret") !== key) {
           return reply({ error: "unauthorized" }, 401);
         }
-        const result = await repo.worker();
+        const requested = Number(req.headers.get("x-worker-deadline-ms"));
+        const latest = Date.now() + 120_000;
+        const result = await repo.worker(
+          Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, latest) : latest,
+        );
         return reply(result, result.failures ? 503 : 200);
       }
       const jwt = req.headers.get("authorization")?.replace(/^Bearer /i, "");

@@ -137,6 +137,121 @@ describe("Fluxos interface", () => {
     });
     mocks.create.mockResolvedValue({ ok: true });
   });
+  it("preserva a seleção entre pastas e respeita a ordem escolhida mesmo com a biblioteca em outra ordem", async () => {
+    mocks.load.mockResolvedValue({
+      media: [media, {...media, id:"n", url:"storage://u/n.jpg", folder:"Ofertas"}],
+      prefs: {user_id:"u", folders:["Ofertas"], captions:[]}, flows:[], report:null,
+    });
+    show();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Ofertas · N" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Selecionar pasta" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Sem pasta" }));
+    fireEvent.click(screen.getByLabelText("Selecionar todas as mídias desta pasta"));
+    fireEvent.click(screen.getByRole("button", { name: "Manter ordem" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "@perfil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Criar fluxo e iniciar" }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({mediaIds:["n","m"], random:false})));
+  });
+  it("permite pausar e recupera as legendas e a sequência de uma campanha sem o relatório", async () => {
+    mocks.load.mockResolvedValue({
+      media: [media, {...media,id:"n",url:"storage://u/n.jpg"}],
+      prefs: {user_id:"u",folders:[],captions:[],folder_captions:{"":["Outro texto"]}},
+      flows:[{id:"f",name:"Anterior",state:"active",settings:{accountIds:["a"],kind:"posts",
+        random:false,mediaIds:["n","m"],folderCaptions:{"":["Legenda do fluxo"]}}}],report:null,
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button",{name:/Campanhas \(1\)/}));
+    fireEvent.click(screen.getByRole("button",{name:"Pausar campanha"}));
+    await waitFor(() => expect(mocks.control).toHaveBeenCalledWith("f","pause"));
+    fireEvent.keyDown(screen.getByRole("button",{name:"Mais ações de Anterior"}),{key:"Enter"});
+    fireEvent.click(await screen.findByRole("menuitem",{name:"Reusar"}));
+    fireEvent.click(await screen.findByText("Legendas sorteadas por pasta"));
+    expect(screen.getByLabelText("Sem pasta",{selector:"textarea"})).toHaveValue("Legenda do fluxo");
+    fireEvent.click(screen.getByRole("button",{name:"Criar fluxo e iniciar"}));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({mediaIds:["n","m"],folderCaptions:{"":["Legenda do fluxo"]}})));
+  });
+  it("impede o envio enquanto houver um horário digitado e ainda não incluído", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("checkbox", {name:"Foto · M"}));
+    fireEvent.click(screen.getByRole("checkbox", {name:"@perfil"}));
+    fireEvent.click(screen.getByRole("button", {name:"Horários fixos"}));
+    const time = screen.getByLabelText("Novo horário");
+    const submit = screen.getByRole("button", {name:"Criar fluxo e iniciar"});
+    fireEvent.change(time, {target:{value:"11:00"}});
+    expect(submit).toBeDisabled();
+    fireEvent.keyDown(time,{key:"Enter"});
+    expect(screen.getByLabelText("Remover horário 11:00")).toBeInTheDocument();
+    fireEvent.change(time,{target:{value:"11:02"}});
+    fireEvent.keyDown(time,{key:"Enter"});
+    expect(screen.getByText(/pelo menos 3 minutos entre eles/)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Remover horário 11:02"));
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({slots:["09:00","11:00","12:30","18:00","21:00"]})));
+  });
+  it("repete apenas a falha escolhida na pasta original e conserva as outras tentativas", async () => {
+    mocks.load.mockResolvedValue({media:[media],prefs:{user_id:"u",folders:["Ofertas"],captions:[]},flows:[],report:null});
+    mocks.add.mockRejectedValueOnce(new Error("erro 1")).mockRejectedValueOnce(new Error("erro 2"))
+      .mockResolvedValue({ids:["ok"],errors:[]});
+    show();
+    const picker = await screen.findByRole("button",{name:"Selecionar pasta"});
+    fireEvent.keyDown(picker,{key:"Enter"});
+    fireEvent.click(await screen.findByRole("menuitem",{name:/Ofertas/}));
+    const files = ["a","b"].map(name=>new File(["x"],name+".mp4",{type:"video/mp4"}));
+    fireEvent.change(screen.getByLabelText("Adicionar mídias à fila"),{target:{files}});
+    await screen.findByText("erro 1");
+    fireEvent.keyDown(picker,{key:"Enter"});
+    fireEvent.click(await screen.findByRole("menuitem",{name:"Sem pasta"}));
+    fireEvent.click(screen.getAllByRole("button",{name:"Tentar novamente"})[0]);
+    await waitFor(()=>expect(mocks.add).toHaveBeenCalledTimes(3));
+    expect(mocks.add.mock.calls[2].slice(0,4)).toEqual([[files[0]],"u","posts","Ofertas"]);
+    expect(screen.getByText("erro 2")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button",{name:"Reenviar falhas"}));
+    await waitFor(()=>expect(mocks.add).toHaveBeenCalledTimes(4));
+    expect(mocks.add.mock.calls[3].slice(0,4)).toEqual([[files[1]],"u","posts","Ofertas"]);
+  });
+  it("preserva a ordem de arquivos que terminam o upload em ordem inversa", async () => {
+    const library = [media];
+    mocks.load.mockImplementation(async () => ({media:[...library],prefs:{user_id:"u",folders:[],captions:[]},flows:[],report:null}));
+    const complete: Array<() => void> = [];
+    mocks.add.mockImplementation((files, _user, _kind, _folder, _progress, callbacks) =>
+      new Promise(resolve => {
+        complete.push(() => {
+          const saved = {...media,id:files[0].name,url:"storage://u/"+files[0].name};
+          library.push(saved);
+          callbacks.onSaved(saved);
+          resolve({ids:[saved.id], errors:[]});
+        });
+      }));
+    show();
+    const files = ["a","b"].map(name=>new File(["x"],name+".mp4",{type:"video/mp4"}));
+    fireEvent.change(await screen.findByLabelText("Adicionar mídias à fila"),{target:{files}});
+    await act(async () => complete[1]());
+    await act(async () => complete[0]());
+    await screen.findByText("2 mídia(s) · 0 conta(s)");
+    fireEvent.click(screen.getByRole("button",{name:"Manter ordem"}));
+    fireEvent.click(screen.getByRole("checkbox",{name:"@perfil"}));
+    fireEvent.click(screen.getByRole("button",{name:"Criar fluxo e iniciar"}));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      mediaIds:["a.mp4","b.mp4"],random:false,
+    })));
+  });
+  it("não envia mais de cem pastas sem relação com a seleção", async () => {
+    const folders = Array.from({length:101},(_,i) => "Pasta " + i);
+    mocks.load.mockResolvedValue({media:[media],prefs:{user_id:"u",folders,captions:[],folder_captions:{
+      "":["Legenda"], "Pasta 1":["Não usada"],
+    }},flows:[],report:null});
+    show();
+    fireEvent.click(await screen.findByRole("checkbox",{name:"Foto · M"}));
+    fireEvent.click(screen.getByRole("checkbox",{name:"@perfil"}));
+    fireEvent.click(screen.getByRole("button",{name:"Criar fluxo e iniciar"}));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      folderCaptions:{"":["Legenda"]},
+    })));
+  });
   it("limpa o metadado de até 3 mídias por vez e acrescenta novas seleções à fila em andamento", async () => {
     const resolvers: Array<() => void> = [];
     mocks.add.mockImplementation((files, _user, _kind, _folder, _progress, callbacks) => {

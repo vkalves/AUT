@@ -19,7 +19,7 @@ type Invitation = {
   trial_reels?: boolean;
   accounts: { id: string; username: string }[];
 };
-type AcceptResult = { added?: number; queued?: number };
+type AcceptResult = { added: number; queued: number };
 type Target = { id: string; name: string };
 
 async function copyText(value: string) {
@@ -52,7 +52,8 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
   onChanged: () => void;
 }) {
   const [code, setCode] = useState("");
-  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [preview, setPreview] = useState<{ code: string; flow: Invitation } | null>(null);
+  const invitation = preview?.code === code.trim() ? preview.flow : null;
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -94,6 +95,7 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
 
   function findFlow(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const trimmed = code.trim();
     if (!trimmed) {
       setError("Informe o código do fluxo.");
@@ -101,9 +103,9 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
     }
     void perform(async () => {
       setSelected([]);
-      setInvitation(null);
+      setPreview(null);
       const flow = await publisherRequest<Invitation>("preview_flow_invite", { code: trimmed });
-      setInvitation(flow);
+      setPreview({ code: trimmed, flow });
     });
   }
 
@@ -175,7 +177,7 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
               <Label htmlFor="join-flow-code">Código do fluxo</Label>
               <Input id="join-flow-code" required value={code} autoComplete="off" onChange={(event) => {
                 setCode(event.target.value);
-                setInvitation(null);
+                setPreview(null);
                 setSelected([]);
               }} />
               <Button type="submit" disabled={busy}>Buscar fluxo</Button>
@@ -276,19 +278,24 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                       })}
                     </div>
                     <Button disabled={busy || !selected.length} onClick={() => void perform(async () => {
+                      if (!preview || preview.code !== code.trim()) return;
                       const result = await publisherRequest<AcceptResult>("accept_flow_invite", {
-                        code: code.trim(),
+                        code: preview.code,
                         account_ids: selected,
                       });
-                      const added = result?.added ?? selected.length;
-                      const queued = result?.queued ?? 0;
+                      if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))
+                        throw new Error("Não foi possível confirmar a sincronização. Confira as contas compartilhadas antes de tentar novamente.");
+                      const added = result.added;
+                      const queued = result.queued;
                       setSelected([]);
-                      setInvitation(null);
+                      setPreview(null);
                       setCode("");
                       setMessage(
-                        queued > 0
+                        !added
+                          ? "As contas selecionadas já estavam no fluxo."
+                          : queued > 0
                           ? `${added} conta(s) sincronizada(s) com o fluxo (${queued} postagem(ns) na fila).`
-                          : `${added} conta(s) sincronizada(s) com o fluxo. As novas postagens entrarão no próximo ciclo.`,
+                          : `${added} conta(s) sincronizada(s) com o fluxo. Nenhuma postagem entrou na fila agora.`,
                       );
                       void shares.refetch();
                       onChanged();

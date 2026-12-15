@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { beforeAll, beforeEach, afterAll, describe, it, expect } from "vitest";
+import { flowWorkerHarness } from "./flow-worker-harness";
+import { vi, beforeAll, beforeEach, afterAll, describe, it, expect } from "vitest";
 const u="00000000-0000-4000-8000-000000000001", a="00000000-0000-4000-8000-000000000002", f="00000000-0000-4000-8000-000000000003", other="00000000-0000-4000-8000-000000000004";
 let db:PGlite;
 const file=(name:string)=>readFileSync(new URL(`../../../supabase/${name}`,import.meta.url),"utf8");
@@ -22,7 +23,7 @@ beforeAll(async()=>{
  create table ig_account_health(account_id uuid,user_id uuid,state text);
  create table ig_flow_shared_accounts(flow_id uuid,account_id uuid,account_owner uuid);
  create table ig_meta_apps(id uuid,user_id uuid,app_id text);
- create function avanca_account_status(uuid) returns text language sql as $$ select 'approved'::text $$;
+ create function avanca_account_status(p_user uuid) returns text language sql as $$ select 'approved'::text $$;
 `);
  await db.exec(file("migrations/20261113123501_gap_account_delay.sql"));
  await db.exec(file("migrations/20261113134117_scalable_instagram_flows.sql"));
@@ -35,6 +36,7 @@ beforeAll(async()=>{
  await db.exec(file("migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql"));
  await db.exec(file("migrations/20261214000001_flow_delivery_windows.sql"));
  await db.exec(file("migrations/20261214000002_flow_account_cycles.sql"));
+ await db.exec(file("migrations/20261215000001_flow_worker_reliability.sql"));
 },30000);
 beforeEach(async()=>{
  await db.exec('truncate ig_account_followers_latest,ig_flow_job_batches,ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
@@ -181,6 +183,7 @@ describe('flow queue recovery in Postgres',()=>{
   await db.exec(file("migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql"));
  await db.exec(file("migrations/20261214000001_flow_delivery_windows.sql"));
  await db.exec(file("migrations/20261214000002_flow_account_cycles.sql"));
+ await db.exec(file("migrations/20261215000001_flow_worker_reliability.sql"));
  });
  it('advances a loop flow for healthy accounts even while another account is paused with pending jobs',async()=>{
   const pausedAcc='00000000-0000-4000-8000-000000000020';
@@ -312,6 +315,31 @@ describe("flow timing across workers", () => {
     await rows("update ig_publication_jobs set flow_id=$1",[other]);
     await job();
     expect(await claim()).toHaveLength(0);
+  });
+  it("preserves a slow Reel through the next window, without authorizing the missed time", async () => {
+    await job();
+    await db.exec(`update ig_flows set settings=settings||jsonb_build_object('schedule','slots','timeZone','UTC',
+      'slots',jsonb_build_array(to_char(now() at time zone 'UTC'+interval '25 minutes','HH24:MI')));
+      update ig_publication_jobs set container_id='slow',container_checks=2,
+      flow_base_at=now()-interval '19 minutes',scheduled_at=now()-interval '4 minutes'`);
+    expect(await claim()).toHaveLength(0);
+    expect(await rows("select ig_realign_flow_queue() n")).toEqual([{n:1}]);
+    expect(await rows("select container_id,container_checks,scheduled_at>now() as future from ig_publication_jobs"))
+      .toEqual([{container_id:"slow",container_checks:2,future:true}]);
+  });
+  it.each([true,false])("skips exactly one upcoming post even when the nominal time passed or the first media was used (%s)", async (avoidReuse) => {
+    const guest=crypto.randomUUID();
+    await rows("insert into ig_publisher_connections(account_id,user_id) values($1,$2)",[guest,u]);
+    await rows("update ig_flows set settings=settings||jsonb_build_object('avoidReuse',$1::boolean)",[avoidReuse]);
+    await rows(`insert into ig_publication_jobs(user_id,account_id,flow_id,format,media_urls,flow_base_at,scheduled_at)
+      select $1,$2,$3,'Reel',array[n||'.mp4'],now()+make_interval(mins=>n),now()+make_interval(mins=>n+5)
+      from unnest(array[-3,27]) n`,[u,a,f]);
+    if (avoidReuse) await rows(`insert into ig_publication_jobs(user_id,account_id,media_urls,status,scheduled_at,published_at)
+      values($1,$2,array['-3.mp4'],'published',now(),now())`,[u,guest]);
+    expect(await rows("select ig_sync_flow_accounts($1,$2,$3::uuid[],$1) result",[u,f,[guest]]))
+      .toEqual([{result:{added:1,queued:1}}]);
+    expect(await rows("select media_urls[1] video from ig_publication_jobs where account_id=$1 and status='scheduled'",[guest]))
+      .toEqual([{video:"27.mp4"}]);
   });
   it("syncs a split flow with one video per upcoming slot, skipping only the first", async () => {
     const b=crypto.randomUUID(), guest=crypto.randomUUID();
@@ -471,5 +499,118 @@ describe("independent flow cycles", () => {
     await expect(add()).rejects.toThrow("trial_followers_required");
     await rows("update ig_account_followers_latest set account_id=$1",[b]);
     await add();
+  });
+});
+
+describe("Fluxo HTTP worker through the AWS adapter and PostgreSQL", () => {
+  let worker: Awaited<ReturnType<typeof flowWorkerHarness>>;
+  beforeAll(async () => {
+    await db.exec(`
+      alter table ig_flow_library add column kind text default 'posts',add column caption text default '',add column folder text default '';
+      alter table ig_publisher_connections add column graph_id text default 'profile', add column secret_id uuid default gen_random_uuid();
+      create function ig_vault_read(p_id uuid) returns text language sql as $$ select 'test-credential' $$;
+      create function ig_worker_key() returns text language sql as $$ select 'test-key' $$;
+      create function publisher_claim_maintenance(p_token uuid) returns boolean language sql as $$ select true $$;
+      create function publisher_release_maintenance(p_token uuid) returns void language sql as $$ select $$;
+      create function ig_retire_flow_media() returns void language sql as $$ select $$;
+      alter table ig_account_health add primary key(account_id), add column candidate text, add column failures integer,
+        add column checked_at timestamptz, add column last_healthy_at timestamptz, add column error_code text,
+        add column next_check_at timestamptz, add column lease uuid;
+      -- Original grant in 20261104114149_instagram_flows.sql, omitted in the small fixture.
+      grant execute on function public.ig_create_flow(uuid,uuid,text,jsonb,jsonb) to service_role;
+      -- Match the role defined by infra/aws/rds-bootstrap.sql.
+      alter role service_role bypassrls;
+      grant select,insert,update,delete on ig_publisher_connections,ig_account_health,ig_publication_jobs,
+        ig_flow_library,ig_flows,ig_flow_shared_accounts to service_role;
+      grant select on ig_meta_apps,ig_account_followers_latest to service_role;
+    `);
+    worker = await flowWorkerHarness(db,u);
+  });
+  afterAll(() => vi.unstubAllGlobals());
+  beforeEach(async () => {
+    worker.storage.mockReset();
+    worker.graph.mockReset();
+    await job();
+    await rows("update ig_publication_jobs set format='Reel',media_urls=array[$1::text]",[`storage://${u}/video.mp4`]);
+  });
+  const queue = () => rows("select status,container_id,publish_started,error_code from ig_publication_jobs");
+  it("creates a loop once across retries, publishes and schedules exactly one next cycle", async () => {
+    await db.exec("truncate ig_publication_jobs,ig_flows");
+    const mediaId = crypto.randomUUID();
+    await rows("insert into ig_flow_library(id,user_id,url) values($1,$2,$3)",[mediaId,u,`storage://${u}/first.mp4`]);
+    const flow = {id:f,name:"Loop",accountIds:[a],mediaIds:[mediaId],gapMinutes:30,distribution:"all",random:false,
+      format:"auto",kind:"posts",caption:"Legenda",variations:[],startAt:null,coverId:null,repeat:"loop"};
+    for(let i=0;i<2;i++) expect(await worker.request({action:"create_flow",flow})).toEqual({ok:true});
+    expect(await queue()).toMatchObject([{status:"scheduled",publish_started:false}]);
+    await db.exec("update ig_publication_jobs set scheduled_at=now()-interval '1 minute',flow_base_at=now()-interval '3 minutes'");
+    expect(await worker.tick()).toMatchObject({processed:1,errors:0});
+    for(let i=0;i<2;i++) expect(await worker.tick("maintenance")).toEqual({ok:true});
+    expect(await rows("select flow_cycle,status,format from ig_publication_jobs order by flow_cycle"))
+      .toEqual([{flow_cycle:1,status:"published",format:"Reel"},{flow_cycle:2,status:"scheduled",format:"Reel"}]);
+    expect(await rows("select plan_id from ig_flow_job_batches")).toEqual([]);
+    expect(await worker.request({action:"cancel_flow",id:f})).toEqual({ok:true});
+    await worker.tick("maintenance");
+    expect(await rows("select status from ig_publication_jobs order by flow_cycle")).toEqual([{status:"published"},{status:"cancelled"}]);
+  });
+  it("clears an expired preparation without starting another publish or waiting the full backoff", async () => {
+    await db.exec("update ig_publication_jobs set attempts=15,container_checks=3,container_id='container'");
+    worker.graph.mockResolvedValueOnce(Response.json({status_code:"EXPIRED"}));
+    await worker.tick();
+    expect(await rows("select container_id,container_checks,status,next_attempt_at<now()+interval '1 minute' as soon from ig_publication_jobs"))
+      .toEqual([{container_id:null,container_checks:0,status:"scheduled",soon:true}]);
+    expect(worker.graph).toHaveBeenCalledTimes(1);
+  });
+  it("uses the same container through preparation, publication and duplicate ticks", async () => {
+    worker.graph.mockResolvedValueOnce(Response.json({data:[]}))
+      .mockResolvedValueOnce(Response.json({id:"container"}))
+      .mockResolvedValueOnce(Response.json({status_code:"IN_PROGRESS"}));
+    expect(await worker.tick()).toMatchObject({processed:1,errors:0});
+    expect(await queue()).toMatchObject([{status:"scheduled",container_id:"container",publish_started:false}]);
+    expect(await worker.tick()).toMatchObject({processed:0,errors:0});
+    await db.exec("update ig_publication_jobs set next_attempt_at=now()");
+    expect(await worker.tick()).toMatchObject({processed:1,errors:0});
+    expect(await worker.tick()).toMatchObject({processed:0,errors:0});
+    expect(await queue()).toMatchObject([{status:"published",publish_started:true}]);
+    expect(worker.graph.mock.calls.filter(([url]) => url.pathname.endsWith("/media_publish"))).toHaveLength(1);
+    expect(worker.storage).toHaveBeenCalledTimes(1);
+  });
+  it("never resends an ambiguous dispatch and reconciles it using the original container", async () => {
+    await db.exec("update ig_publication_jobs set container_id='container'");
+    worker.graph.mockResolvedValueOnce(Response.json({status_code:"FINISHED"}))
+      .mockResolvedValueOnce(Response.json({data:[]}))
+      .mockRejectedValueOnce(new Error("network_error"))
+      .mockResolvedValueOnce(Response.json({status_code:"IN_PROGRESS"}));
+    await worker.tick();
+    expect(await queue()).toMatchObject([{status:"uncertain",publish_started:true}]);
+    await worker.tick();
+    worker.graph.mockResolvedValueOnce(Response.json({status_code:"PUBLISHED"}));
+    expect(await worker.tick("maintenance")).toEqual({ok:true});
+    expect(await queue()).toMatchObject([{status:"published",error_code:null}]);
+    expect(worker.graph.mock.calls.filter(([url]) => url.pathname.endsWith("/media_publish"))).toHaveLength(1);
+  });
+  it.each([[404,"media_unavailable"],[422,"invalid_media"],[503,"storage_error"]] as const)(
+    "distinguishes permanent storage failures from transient outages (%s)", async (status, error) => {
+      worker.storage.mockResolvedValueOnce(Response.json({error},{status}));
+      await worker.tick();
+      expect(await queue()).toMatchObject([{status:status===503?"scheduled":"failed",error_code:error,publish_started:false}]);
+    });
+  it.each([[503,190],[429,10],[400,200]])("does not invalidate the account on temporary Meta %s/%s", async (status, code) => {
+    worker.graph.mockResolvedValueOnce(Response.json({data:[]}))
+      .mockResolvedValueOnce(Response.json({error:{code,is_transient:status===400}},{status}));
+    await worker.tick();
+    expect(await rows("select reconnect_required from ig_publisher_connections")).toEqual([{reconnect_required:false}]);
+    expect(await rows("select state from ig_account_health")).toEqual([]);
+    expect(await queue()).toMatchObject([{status:"scheduled",error_code:`meta_${code}`}]);
+  });
+  it("retries an incomplete container response without excluding the video", async () => {
+    await db.exec("update ig_publication_jobs set container_id='container'");
+    worker.graph.mockResolvedValueOnce(Response.json({id:"container"}));
+    await worker.tick();
+    expect(await queue()).toMatchObject([{status:"scheduled",container_id:"container",publish_started:false}]);
+  });
+  it("does not begin work as a Lambda invocation expires", async () => {
+    await worker.tick("worker",Date.now()+500);
+    expect(worker.graph).not.toHaveBeenCalled();
+    expect(await rows("select attempts,status from ig_publication_jobs")).toEqual([{attempts:0,status:"scheduled"}]);
   });
 });

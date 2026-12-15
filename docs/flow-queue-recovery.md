@@ -33,10 +33,24 @@ o horário a partir do qual uma nova tentativa pode ocorrer. Se o contêiner
 expirar antes de publicar, o publicador pode prepará-lo novamente. Depois do
 início do envio, apenas a confirmação é consultada.
 
+Quando a preparação de um Reel ultrapassa a janela do envio, o próximo
+horário aproveita o mesmo contêiner se ele tiver menos de 24 horas na nova
+data. A resposta de expiração da Meta também invalida a preparação.
+Uma falha temporária de rede, de armazenamento ou de consulta de cota não
+deve invalidar a credencial. Depois de uma reconexão verificada, o monitor
+descarta verificações anteriores à troca da credencial e respeita a pausa
+manual da conta.
+
+Na AWS, o publicador, a manutenção e o monitor iniciam em paralelo a cada
+minuto. O publicador confere a janela e a disponibilidade da conta antes de
+enviar. O relatório de execução distingue itens processados de publicações
+confirmadas. Para verificar a confirmação, consulte o estado do item na fila.
+
 ## Implantação
 
 1. Aplicar as migrações em ordem, incluindo `flow_queue_recovery`,
-   `20261214000001_flow_delivery_windows.sql` e `20261214000002_flow_account_cycles.sql`.
+   `20261214000001_flow_delivery_windows.sql`, `20261214000002_flow_account_cycles.sql`,
+   `20261215000001_flow_worker_reliability.sql` e `20261215000002_flow_connection_recovery.sql`.
 2. Publicar `instagram-publisher`, incluindo `publication-policy.ts`.
 3. Publicar a interface e conferir manutenção, estados de jobs e respostas da Meta.
 

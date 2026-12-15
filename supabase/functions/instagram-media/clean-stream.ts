@@ -19,7 +19,7 @@ export function cleanMp4Stream(source: ReadableStream<Uint8Array>, length: numbe
     while (count > 0) {
       if (cursor === chunk.length) {
         const next = await reader.read();
-        if (next.done) throw invalid();
+        if (next.done) throw new Error("storage_error");
         chunk = next.value; cursor = 0;
         if (!chunk.length) continue;
       }
@@ -60,7 +60,11 @@ export function cleanMp4Stream(source: ReadableStream<Uint8Array>, length: numbe
           const movie = new Uint8Array(size); movie.set(header);
           let at = header.length;
           for await (const part of take(bodySize)) { movie.set(part, at); at += part.length; }
-          yield stripMp4MetadataBoxes(movie, { inPlace: true });
+          try {
+            yield stripMp4MetadataBoxes(movie, { inPlace: true });
+          } catch {
+            throw invalid();
+          }
         } else if (["free", "skip", "uuid", "udta", "meta", "id32", "Xtra", "hnti", "hinf", "emsg"].includes(type)) {
           header.set([102, 114, 101, 101], 4);
           yield header;
@@ -105,8 +109,12 @@ export async function cleanPhoto(source: ReadableStream<Uint8Array>, length: num
       if (offset + value.length > length) throw invalid();
       bytes.set(value, offset); offset += value.length;
     }
-    if (offset !== length) throw invalid();
-    return stripImageMetadata(bytes, "image/jpeg");
+    if (offset !== length) throw new Error("storage_error");
+    try {
+      return stripImageMetadata(bytes, "image/jpeg");
+    } catch {
+      throw invalid();
+    }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 

@@ -31,6 +31,10 @@ utilizada por uma publicação do mesmo fluxo e conta não recebe outro vídeo.
 A rotina processa até 100 filas por rodada. Contas indisponíveis aguardam
 recuperação. Não há reenvio automático depois de iniciado o envio à Meta.
 
+Ao adicionar uma conta a um fluxo ativo, a sincronização considera o horário
+com o atraso sorteado. Se a conta entrar entre a hora base e o alvo, a regra
+de entrada pula apenas o primeiro item elegível. Os demais mantêm a ordem.
+
 ## Ciclos independentes
 
 No modo contínuo, cada conta inicia seu próximo ciclo ao concluir a própria
@@ -48,8 +52,9 @@ mesmo contêiner sem repetir a solicitação de publicação.
 
 ## Implantação e verificação
 
-1. Aplicar `20261214000001_flow_delivery_windows.sql` e, em seguida,
-   `20261214000002_flow_account_cycles.sql` após as migrações anteriores.
+1. Aplicar as migrações em ordem, incluindo `20261214000001_flow_delivery_windows.sql`,
+   `20261214000002_flow_account_cycles.sql`, `20261215000001_flow_worker_reliability.sql`
+   e `20261215000002_flow_connection_recovery.sql`.
 2. Publicar o backend com `instagram-publisher` atualizado e depois o frontend.
 3. Verificar a manutenção e as execuções do publicador a cada minuto. Comparar
    `flow_base_at`, `scheduled_at`, `flow_dispatch_at`, `published_at` e `error_code`

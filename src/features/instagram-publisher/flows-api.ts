@@ -54,12 +54,13 @@ type Schema = {
   public: {
     Tables: {
       ig_flow_library: Table<Media>;
+      ig_account_metrics_daily: Table<FollowerRow & {user_id: string; day: string}>;
       ig_flow_preferences: Table<Prefs>;
       ig_flows: Table<Flow>;
       ig_publication_jobs: Table<MediaReference & { cover_url: string | null }>;
       instagram_publication_drafts: Table<MediaReference>;
     };
-    Views: Record<string, never>;
+    Views: { ig_account_followers_latest: Table<FollowerRow & {user_id: string}> };
     Functions: Record<string, never>;
   };
 };
@@ -68,32 +69,28 @@ const DELETED_FLOWS_FIELD = "__deleted_flows__";
 
 export type FollowerCounts = Record<string, number>;
 
-function countsFromRows(
-  rows: { account_id: string; followers_count: number | string | null }[],
-): FollowerCounts {
-  const counts: FollowerCounts = {};
-  for (const row of rows) {
-    const value = Number(row.followers_count);
-    if (row.account_id && Number.isFinite(value)) {
-      counts[row.account_id] = value;
-    }
-  }
-  return counts;
-}
+type FollowerRow = { account_id: string; followers_count: number | string | null };
 
 async function followerCountsFromView(
   userId: string,
 ): Promise<FollowerCounts | null> {
   try {
-    const result = await db
-      .from("ig_account_followers_latest")
-      .select("account_id,followers_count")
-      .eq("user_id", userId);
-    if (result.error) return null;
-    return countsFromRows((result.data ?? []) as {
-      account_id: string;
-      followers_count: number | string | null;
-    }[]);
+    const rows = await readPages<FollowerRow>(async (from, to) => {
+      const result = await db
+        .from("ig_account_followers_latest")
+        .select("account_id,followers_count")
+        .eq("user_id", userId)
+        .order("account_id")
+        .range(from, to);
+      if (result.error) throw new Error("followers_unavailable");
+      return (result.data ?? []) as FollowerRow[];
+    });
+    const counts: FollowerCounts = {};
+    for (const row of rows) {
+      const value = Number(row.followers_count);
+      if (row.account_id && Number.isFinite(value)) counts[row.account_id] = value;
+    }
+    return counts;
   } catch {
     return null;
   }
@@ -119,7 +116,7 @@ async function followerCountsFromSnapshots(
         .select("account_id,day,followers_count")
         .eq("user_id", userId)
         .gte("day", since)
-        .order("day", { ascending: false })
+        .order("day", { ascending: false }).order("account_id")
         .range(from, to);
       if (result.error) throw new Error("metrics_unavailable");
       return (result.data ?? []) as {
@@ -473,12 +470,22 @@ export async function renameFolder(
   await savePrefs(nextPrefs);
   return nextPrefs;
 }
-export const createFlow = (input: FlowInput) =>
-  publisherRequest("create_flow", { flow: input });
-export const addFlowAccounts = (id: string, accountIds: string[]) =>
-  publisherRequest<{ added: number; queued: number }>("add_flow_accounts", { id, account_ids: accountIds });
-export const controlFlow = (id: string, control: "pause" | "resume" | "stop") =>
-  publisherRequest("control_flow", { id, control });
+export async function createFlow(input: FlowInput) {
+  const result = await publisherRequest("create_flow", { flow: input });
+  if (!result?.ok) throw new Error("Não foi possível confirmar a criação. Confira as campanhas antes de tentar novamente.");
+  return result;
+}
+export async function addFlowAccounts(id: string, accountIds: string[]) {
+  const result = await publisherRequest<{ added: number; queued: number }>("add_flow_accounts", { id, account_ids: accountIds });
+  if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))
+    throw new Error("Não foi possível confirmar a sincronização. Confira as contas do fluxo.");
+  return result;
+}
+export async function controlFlow(id: string, control: "pause" | "resume" | "stop") {
+  const result = await publisherRequest("control_flow", { id, control });
+  if (!result?.ok) throw new Error("Não foi possível confirmar a mudança. Atualize a lista de campanhas.");
+  return result;
+}
 export async function cancelFlow(id: string) {
   const result = await publisherRequest("cancel_flow", { id });
   if (!result?.ok) throw new Error("Não foi possível confirmar o cancelamento do fluxo.");

@@ -33,17 +33,23 @@ export class GraphFailure extends Error {
 // media. Keep its position until the connection can publish again.
 const retryable = new Set([
   "credential_missing", "meta_102", "meta_190", "meta_10", "meta_9",
-  "container_EXPIRED",
+  "container_EXPIRED", "invalid_container", "incomplete_container_status", "worker_deadline",
   "network_error", "database_error", "storage_error", "meta_500", "meta_502", "meta_503", "meta_504", "meta_1", "meta_2", "meta_4", "meta_17", "meta_32", "meta_613", "meta_429",
 ]);
+// A temporary upstream response may also contain an auth/permission code.
+// Do not turn that response into a persistent block on every post.
+export function temporaryGraphFailure(error: unknown) {
+  if (!(error instanceof GraphFailure)) return false;
+  const { transient, http_status } = error.details;
+  return transient || http_status === 408 || http_status === 429 || http_status >= 500;
+}
+
 export function canRetryBeforePublication(error: unknown, code: string, publishStarted: boolean) {
   // Never infer that a failed response means media_publish was not accepted.
   // Safe retries before that boundary do not permanently discard media after 30 calls.
   if (publishStarted) return false;
   if (retryable.has(code) || /^meta_2\d\d$/.test(code)) return true;
-  if (!(error instanceof GraphFailure)) return false;
-  const { transient, http_status } = error.details;
-  return transient || http_status === 429 || http_status >= 500;
+  return temporaryGraphFailure(error);
 }
 
 /** Use the provider's returned quota instead of hardcoding a daily allowance. */

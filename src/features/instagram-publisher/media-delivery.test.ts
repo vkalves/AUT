@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { cleanExpiredDeliveries, createMediaDelivery, deliveryFailure, DELIVERY_PREFIX } from "../../../infra/aws/lambda/media-delivery";
 import { campaignMediaUrl, verifyMediaUrl } from "../../../supabase/functions/instagram-media/token";
 import { cleanMp4Stream, rangeStream, byteRange, MAX_MEDIA_BYTES } from "../../../supabase/functions/instagram-media/clean-stream";
 import { mediaHandler } from "../../../supabase/functions/instagram-media/handler";
@@ -137,5 +138,107 @@ describe("Meta media download", () => {
     expect(response.status).toBe(502); expect(response.headers.has("location")).toBe(false);
     const unavailable = mediaHandler(secret, async () => "https://storage.example/private", vi.fn(async () => new Response(null, { status: 404 })) as typeof fetch);
     expect((await unavailable(new Request(url))).status).toBe(502);
+  });
+});
+
+describe("AWS Fluxo temporary deliveries", () => {
+  function storage(file = video) {
+    const keys = new Set<string>();
+    const store = {
+      exists: vi.fn(async (key: string) => keys.has(key)),
+      read: vi.fn(async () => ({ source: stream(file), length: file.length })),
+      write: vi.fn(async (key: string, _bytes: Uint8Array) => { keys.add(key); }),
+      sign: vi.fn(async (key: string) => key),
+    };
+    return { ...store, deliver: createMediaDelivery(store) };
+  }
+
+  it("only signs fully cleaned files and separates a job's different source paths", async () => {
+    const { deliver, write, sign } = storage();
+    const first = await deliver(path, job);
+    expect(write.mock.calls[0][1]).toEqual(stripVideoMetadata(video));
+    expect(sign).toHaveBeenCalledWith(first, "video/mp4", 3600);
+    expect(await deliver(`${owner}/another/video.mp4`, job)).not.toBe(first);
+    expect(await deliver(path, nextJob)).not.toBe(first);
+  });
+
+  it("never refreshes a signed link to an object nearing cleanup", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    try {
+      const { deliver, write } = storage();
+      const initial = await deliver(path, job);
+      expect(await deliver(path, job)).toEqual(initial);
+      expect(write).toHaveBeenCalledOnce();
+      clock.mockReturnValue(Date.now() + 119 * 60_000);
+      expect(await deliver(path, job)).not.toEqual(initial);
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("bounds active downloads through upload even if one of eight fails", async () => {
+    const { deliver, read, write, sign } = storage();
+    let active = 0, peak = 0, calls = 0;
+    read.mockImplementation(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      return { source: stream(video, 20), length: video.length };
+    });
+    write.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      active--;
+      if (++calls === 1) throw new Error("storage_error");
+    });
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => deliver(path, crypto.randomUUID())));
+    expect(peak).toBe(2);
+    expect(active).toBe(0);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+    expect(sign).toHaveBeenCalledTimes(7);
+  });
+
+  it("refuses oversized objects and releases the upstream without signing", async () => {
+    const { read, deliver, write, sign } = storage();
+    const cancel = vi.fn();
+    read.mockResolvedValueOnce({source: stream(video, 4, cancel), length: MAX_MEDIA_BYTES + 1});
+    await expect(deliver(path, job)).rejects.toThrow("invalid_media_delivery");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("separates invalid media and missing files from interrupted reads", async () => {
+    const { deliver, read, write, sign } = storage();
+    const failure = (file: string) => deliver(file, job).catch(deliveryFailure);
+    read.mockResolvedValueOnce({source: stream(video.slice(0, -4)), length: video.length});
+    expect(await failure(path)).toEqual({status:503, error:"storage_error"});
+    read.mockRejectedValueOnce(Object.assign(new Error(), {name:"NoSuchKey"}));
+    expect(await failure(path)).toEqual({status:404, error:"media_unavailable"});
+    read.mockRejectedValueOnce(Object.assign(new Error(), {name:"NoSuchBucket"}));
+    expect(await failure(path)).toEqual({status:503, error:"storage_error"});
+    for (const [file, contents] of [
+      [path, concat(box("ftyp"),box("moov",text("invalid")),box("mdat"))],
+      [`${owner}/cover.jpg`, text("not a photo")],
+    ] as const) {
+      read.mockResolvedValueOnce({source: stream(contents), length: contents.length});
+      expect(await failure(file)).toEqual({status:422, error:"invalid_media"});
+    }
+    expect(write).not.toHaveBeenCalled();
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("scans past fresh objects and only deletes old temporary deliveries", async () => {
+    const stale = new Date(Date.now() - 3 * 3600_000);
+    const fresh = new Date(Date.now() - 30 * 60_000);
+    const expiredKey = DELIVERY_PREFIX + "old.mp4";
+    const list = vi.fn(async (token?: string) => token
+      ? { Contents: [{Key:expiredKey,LastModified:stale}, {Key:"instagram-publisher/" + path, LastModified:stale}] }
+      : { Contents: [{Key:DELIVERY_PREFIX + "fresh.mp4",LastModified:fresh}], NextContinuationToken:"next" });
+    const remove = vi.fn(async () => {});
+    await cleanExpiredDeliveries(list, remove);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenLastCalledWith("next");
+    expect(remove).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledWith([expiredKey]);
   });
 });

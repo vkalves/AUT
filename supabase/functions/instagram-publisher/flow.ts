@@ -1,11 +1,15 @@
 import {
-  type Draft,
   type Format,
   type TrialGraduation,
   validate,
   validateMedia,
 } from "./model.ts";
-import { isValidTimeZone, parseSlots, slotInstants } from "./schedule.ts";
+import {
+  createSlotPlanner,
+  flowStartInstant,
+  isValidTimeZone,
+  parseSlots,
+} from "./schedule.ts";
 export type LibraryMedia = {
   id: string;
   url: string;
@@ -139,7 +143,9 @@ export function* buildFlowJobs(
   ) {
     throw new Error("invalid_caption");
   }
-  const start = input.startAt ? Date.parse(input.startAt) : now + (input.schedule === "slots" ? 1 : 60000);
+  const start = input.startAt == null
+    ? now + (input.schedule === "slots" ? 1 : 60000)
+    : flowStartInstant(input.startAt);
   if (
     input.gapPostDelay !== undefined && typeof input.gapPostDelay !== "boolean"
   ) {
@@ -165,6 +171,8 @@ export function* buildFlowJobs(
     throw new Error("invalid_timezone");
   }
 
+  const planSlots = slotMinutes ? createSlotPlanner(slotMinutes, input.timeZone!) : null;
+  const disabled = new Set(context.disabledAccounts);
   const byId = new Map(library.map((item) => [item.id, item]));
   const used = new Set(
     context.used?.map((item) => `${item.account_id}\0${item.url}`),
@@ -213,21 +221,27 @@ export function* buildFlowJobs(
       (hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0,
       2166136261,
     );
-  const split = input.repeat === "loop" && input.distribution === "split"
-    ? input.random
-      ? [...media].sort(
-        (a, b) => stableHash(input.id + a.id) - stableHash(input.id + b.id),
-      )
-      : [...media]
-    : shuffle(media);
+  const split = input.distribution === "split" && input.random
+    ? input.repeat === "loop"
+      ? media.map(item => ({ item, rank: stableHash(input.id + item.id) }))
+        .sort((a, b) => a.rank - b.rank)
+        .map(({ item }) => item)
+      : shuffle(media)
+    : media;
+  function accountMedia(accountIndex: number) {
+    if (input.distribution === "all") return shuffle(media);
+    // Walk only this destination's share, keeping unavailable accounts in
+    // the stride so their assignments never move to a different account.
+    const items: typeof media = [];
+    for (let i = accountIndex; i < split.length; i += input.accountIds.length)
+      items.push(split[i]);
+    return shuffle(items);
+  }
   const variations = input.variations.filter((caption) => caption.trim());
   let count = 0;
   for (const [accountIndex, accountId] of input.accountIds.entries()) {
-    if (context.disabledAccounts?.includes(accountId)) continue;
-    const items = input.distribution === "split"
-      ? shuffle(split.filter((_, i) => i % input.accountIds.length === accountIndex))
-      : shuffle(media);
-    const fresh = items.filter(
+    if (disabled.has(accountId)) continue;
+    const fresh = accountMedia(accountIndex).filter(
       (item) =>
         !excluded.has(`${accountId}\0${item.url}`) &&
         (!input.avoidReuse || !used.has(`${accountId}\0${item.url}`)),
@@ -236,13 +250,7 @@ export function* buildFlowJobs(
     const batch = input.batchSize || 500;
     const rest = (input.restMinutes || 0) * 60000;
     const ownStart = context.starts?.[accountId] ?? start;
-    const times = slotMinutes
-      ? slotInstants(fresh.length, ownStart, slotMinutes, input.timeZone!, {
-        offset,
-        batch,
-        restMs: rest,
-      })
-      : null;
+    const times = planSlots?.(fresh.length, ownStart, { offset, batch, restMs: rest });
     let previousTarget = -Infinity;
     for (const [index, item] of fresh.entries()) {
       const pool = input.folderCaptions?.[item.folder || ""] || [];
@@ -261,7 +269,8 @@ export function* buildFlowJobs(
         : accountIndex * 5000;
       // Independent draws can invert adjacent slots. Keep nominal anchors
       // for future cycles and leave actual confirmation spacing to Postgres.
-      const target = Math.max(baseAt + delayMs, previousTarget + 180_000);
+      const batchRest = index > 0 && (offset + index) % batch === 0 ? rest : 0;
+      const target = Math.max(baseAt + delayMs, previousTarget + 180_000 + batchRest);
       previousTarget = target;
       const job = {
         id: crypto.randomUUID(),

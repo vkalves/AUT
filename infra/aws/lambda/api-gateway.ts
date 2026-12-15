@@ -9,7 +9,7 @@
  */
 
 export interface SqlExecutor {
-  query<T = Record<string, any>>(
+  query<T = Record<string, unknown>>(
     sql: string,
     params?: unknown[],
   ): Promise<{ rows: T[]; rowCount?: number | null }>;
@@ -484,7 +484,13 @@ export async function handleRestRequest(
       if (req.method === "DELETE") {
         const params: unknown[] = [];
         const { whereSql } = buildWhereAndModifiers(url.searchParams, params);
-        const sql = `DELETE FROM ${safeTable}${whereSql} RETURNING ${selectCols}`;
+        // A plan may contain many thousands of staged jobs. Returning their
+        // full JSON on cleanup allocates the entire plan in the Lambda.
+        const omitBatches = tableName === "ig_flow_job_batches" &&
+          !url.searchParams.has("select") && !prefer.includes("return=representation") &&
+          !prefer.includes("count=") && !expectSingleObject;
+        const returning = omitBatches ? "" : ` RETURNING ${selectCols}`;
+        const sql = `DELETE FROM ${safeTable}${whereSql}${returning}`;
         return (await db.query(sql, params)).rows;
       }
 
@@ -513,7 +519,7 @@ export async function handleRestRequest(
     return new Response(JSON.stringify(rows), { status: 200, headers });
   } catch (err) {
     const message = err instanceof Error ? err.message : "database_error";
-    const pgCode = typeof (err as any)?.code === "string" ? (err as any).code : undefined;
+    const pgCode = err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : undefined;
     const status = message === "permission denied" ? 403 : pgCode === "23505" ? 409 : 400;
     return new Response(
       JSON.stringify({ message, error: message, ...(pgCode ? { code: pgCode } : {}) }),

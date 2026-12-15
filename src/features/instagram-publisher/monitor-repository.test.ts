@@ -16,6 +16,7 @@ function setup(
     loseClaim?: boolean;
     missingConnection?: boolean;
     followers?: number;
+    claimed?: Record<string, unknown>[];
   } = {},
 ) {
   const requests: { url: URL; init: RequestInit }[] = [];
@@ -36,6 +37,7 @@ function setup(
           status: 200,
           headers: { "content-type": "application/json", ...headers },
         });
+      if (url.pathname.endsWith("/ig_claim_health_checks")) return json(options.claimed ?? []);
       if (url.pathname.endsWith("/ig_publisher_connections")) {
         return json(
           options.missingConnection
@@ -106,6 +108,35 @@ const completed = () => ({
   next_check_at: new Date(Date.now() + 120000).toISOString(),
 });
 describe("Monitor repository ownership, pagination and manual check leases", () => {
+  it("does not reserve accounts when the shared Lambda deadline is near", async () => {
+    const { repo, requests } = setup();
+    expect(await repo.worker(Date.now() + 5_000)).toEqual({ checked: 0, failures: 0 });
+    expect(requests).toHaveLength(0);
+  });
+  it("releases only the unprocessed leases before the Lambda deadline", async () => {
+    const started = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(started);
+    try {
+      const claimed = Array.from({ length: 11 }, () => ({
+        ...completed(), account_id: crypto.randomUUID(), lease: crypto.randomUUID(),
+      }));
+      const { repo, requests, graph } = setup({ claimed });
+      graph.mockImplementationOnce(async () => {
+        clock.mockReturnValue(started + 10_000);
+        return new Response(JSON.stringify({ id: "123" }));
+      });
+      expect(await repo.worker(started + 30_000)).toEqual({ checked: 10, failures: 0, deferred: 1 });
+      expect(graph).toHaveBeenCalledTimes(10);
+      const release = requests.filter(r => r.url.searchParams.get("lease")?.startsWith("in."));
+      expect(release).toHaveLength(1);
+      expect(release[0].url.searchParams.get("lease")).toBe(`in.(${claimed[10].lease})`);
+      expect(JSON.parse(String(release[0].init.body))).toEqual({
+        lease: null, next_check_at: new Date(started + 10_000).toISOString(),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it("keeps every active problem even when resolved history is limited", async () => {
     const { repo, requests } = setup();
     const result = await repo.status(owner) as { alerts: { id: string }[] };

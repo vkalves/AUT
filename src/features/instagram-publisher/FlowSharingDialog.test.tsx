@@ -57,6 +57,21 @@ describe("FlowSharingDialog", () => {
     });
   });
 
+  it("discards a late preview when the invitation code changed", async () => {
+    let finish!: (value: unknown) => void;
+    request.mockImplementation((action: string) => action === "preview_flow_invite"
+      ? new Promise(resolve => { finish = resolve; }) : Promise.resolve([]));
+    mount(null);
+    const input = screen.getByLabelText("Código do fluxo");
+    fireEvent.change(input, {target:{value:"a".repeat(32)}});
+    fireEvent.click(screen.getByRole("button",{name:"Buscar fluxo"}));
+    fireEvent.change(input, {target:{value:"b".repeat(32)}});
+    finish({name:"Fluxo antigo",accounts:[{id:"a",username:"alfa"}]});
+    await waitFor(() => expect(screen.getByRole("button",{name:"Buscar fluxo"})).toBeEnabled());
+    expect(screen.queryByText("Fluxo antigo")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:/Autorizar/})).not.toBeInTheDocument();
+  });
+
   it("lets a guest preview a Reels Teste invite, select accounts, and see sync counts", async () => {
     request.mockImplementation(async (action: string) => {
       if (action === "list_shared_flow_accounts") return [];

@@ -84,6 +84,14 @@ import "./flows.css";
 
 type UploadSource = { file: File; reelUrl?: never } | { file?: never; reelUrl: string };
 
+type UploadJob = UploadSource & {
+  index: number;
+  name: string;
+  userId: string;
+  kind: Media["kind"];
+  folder: string;
+};
+
 type WorkspaceTab = "composer" | "campaigns";
 type CampaignFilter = "all" | "active" | "paused" | "done";
 type CampaignType = "normal" | "trial";
@@ -107,11 +115,25 @@ function followerLabel(count?: number) {
     : ` · ${count.toLocaleString("pt-BR")} seguidores`;
 }
 
-function summarizeFlows(
-  flows: Flow[],
-  posts: Post[],
-  reportFlows: CampaignReport["flows"] | undefined,
-) {
+type FlowCounts = Pick<CampaignReport["flows"][number], "published" | "pending" | "review">;
+const emptyCounts: FlowCounts = { published: 0, pending: 0, review: 0 };
+
+function countsByFlow(posts: Post[], report?: CampaignReport["flows"]) {
+  const counts = new Map<string, FlowCounts>();
+  // The fallback queue is bounded. Prefer complete server counts when available.
+  for (const post of posts) {
+    if (!post.flow_id) continue;
+    const row = counts.get(post.flow_id) ?? { ...emptyCounts };
+    if (post.status === "scheduled" || post.status === "processing") row.pending++;
+    if (post.status === "published") row.published++;
+    if (post.status === "failed" || post.status === "uncertain") row.review++;
+    counts.set(post.flow_id, row);
+  }
+  for (const row of report ?? []) counts.set(row.id, row);
+  return counts;
+}
+
+function summarizeFlows(flows: Flow[], counts: Map<string, FlowCounts>) {
   let active = 0;
   let paused = 0;
   let done = 0;
@@ -124,17 +146,9 @@ function summarizeFlows(
     else if (state === "paused") paused += 1;
     else done += 1;
 
-    const summary = reportFlows?.find((item) => item.id === flow.id);
-    const jobs = posts.filter((p) => p.flow_id === flow.id);
-    const pendingCount =
-      summary?.pending ?? jobs.filter((p) => p.status === "scheduled").length;
-    const reviewCount =
-      summary?.review ??
-      jobs.filter((p) => p.status === "failed" || p.status === "uncertain")
-        .length;
-
-    totalPending += pendingCount;
-    if (flow.last_error || reviewCount > 0) needsAttention += 1;
+    const {pending, review} = counts.get(flow.id) ?? emptyCounts;
+    totalPending += pending;
+    if (flow.last_error || review > 0) needsAttention += 1;
   }
 
   return { active, paused, done, needsAttention, totalPending };
@@ -249,29 +263,15 @@ export default function Flows({
   const submitting = useRef(false);
   const activeUploadWorkers = useRef(0);
   const batchCounters = useRef({ saved: 0, errors: 0 });
-  const pendingUploads = useRef<(UploadSource & {
-    name: string;
-    userId: string;
-    kind: Media["kind"];
-    folder: string;
-    index: number;
-  })[]>([]);
-  const failedUploadJobs = useRef(
-    new Map<
-      number,
-      UploadSource & {
-        name: string;
-        userId: string;
-        kind: Media["kind"];
-        folder: string;
-      }
-    >(),
-  );
+  const pendingUploads = useRef<UploadJob[]>([]);
+  const failedUploadJobs = useRef(new Map<number, UploadJob>());
+  const uploadedOrder = useRef(new Map<string, number>());
   const nextUploadIndex = useRef(0);
   const [uploadInProgress, setUploadInProgress] = useState(false);
   const [flowId, setFlowId] = useState(() => crypto.randomUUID());
 
-  const media = query.data?.media ?? [];
+  const media = useMemo(() => query.data?.media ?? [], [query.data?.media]);
+  const mediaById = useMemo(() => new Map(media.map(item => [item.id, item])), [media]);
   const prefs = query.data?.prefs;
   const flows = useMemo(() => query.data?.flows ?? [], [query.data?.flows]);
   const report = query.data?.report;
@@ -350,14 +350,23 @@ export default function Flows({
       (folder === "*" || m.folder === folder) &&
       (!isTrialFlow || /\.mp4$/i.test(m.url)),
   );
-  const selectedVisible = visible.filter(m => selected.includes(m.id));
+  const selectedIds = new Set(selected);
+  const selectedVisible = visible.filter(m => selectedIds.has(m.id));
   const destinationFolders = [...new Set([...(prefs?.folders ?? []), ...media.map(m => m.folder).filter(Boolean)])];
-  const picked = media.filter(
-    (m) =>
-      selected.includes(m.id) &&
-      m.kind === kind &&
-      (!isTrialFlow || /\.mp4$/i.test(m.url)),
-  );
+  const picked = selected.flatMap(id => {
+    const item = mediaById.get(id);
+    return item && item.kind === kind && (!isTrialFlow || /\.mp4$/i.test(item.url)) ? [item] : [];
+  });
+  const selectedUsage = new Map<string, CampaignReport["usage"]>();
+  if (showAccountHistory && report) {
+    const mediaIds = new Set(picked.map(item => item.id));
+    for (const row of report.usage) {
+      if (!mediaIds.has(row.media_id)) continue;
+      const usage = selectedUsage.get(row.account_id) ?? [];
+      usage.push(row);
+      selectedUsage.set(row.account_id, usage);
+    }
+  }
   const available = accountIds.filter((id) =>
     eligibleAccounts.some((account) => account.id === id) &&
     connections.some(
@@ -412,13 +421,14 @@ export default function Flows({
 
   // Métricas globais alimentam o indicador de atenção; as métricas por tipo
   // alimentam os filtros e as ações do painel de campanhas.
+  const counts = useMemo(() => countsByFlow(posts, report?.flows), [posts, report?.flows]);
   const campaignStats = useMemo(
-    () => summarizeFlows(flows, posts, report?.flows),
-    [flows, posts, report],
+    () => summarizeFlows(flows, counts),
+    [flows, counts],
   );
   const typedStats = useMemo(
-    () => summarizeFlows(typedFlows, posts, report?.flows),
-    [typedFlows, posts, report],
+    () => summarizeFlows(typedFlows, counts),
+    [typedFlows, counts],
   );
 
   const filteredFlows = useMemo(() => {
@@ -513,18 +523,10 @@ export default function Flows({
       toast.error("Escolha uma imagem JPG ou PNG para a capa.");
       return;
     }
-    const isFreshBatch =
-      activeUploadWorkers.current === 0 && pendingUploads.current.length === 0;
-    if (isFreshBatch) failedUploadJobs.current.clear();
     const rawSources: UploadSource[] = sourceUrl
       ? [{ reelUrl: sourceUrl }]
       : files.map(file => ({ file }));
-    // Prioritize fast images ahead of slower video transcodes so mixed batches feel instant.
-    const sources: UploadSource[] = [
-      ...rawSources.filter(s => s.file?.type.startsWith("image/")),
-      ...rawSources.filter(s => !s.file?.type.startsWith("image/")),
-    ];
-    const jobs = sources.map(source => ({
+    const jobs = rawSources.map(source => ({
       ...source,
       name: source.file?.name ?? `Reel ${parseReelUrl(source.reelUrl).shortcode}`,
       userId: user.id,
@@ -532,14 +534,24 @@ export default function Flows({
       folder: folder === "*" ? "" : folder,
       index: nextUploadIndex.current++,
     }));
+    // Start images first without changing the order selected by the user.
+    await enqueueUploads(jobs.sort((a,b) =>
+      Number(Boolean(b.file?.type.startsWith("image/"))) - Number(Boolean(a.file?.type.startsWith("image/")))));
+  }
+
+  async function enqueueUploads(jobs: UploadJob[]) {
+    const fresh = !activeUploadWorkers.current && !pendingUploads.current.length && !failedUploadJobs.current.size;
+    if (fresh) uploadedOrder.current.clear();
     pendingUploads.current.push(...jobs);
-    if (files.length) {
-      setChosenFiles(previous => (isFreshBatch ? [...files] : [...previous, ...files]));
-    }
-    const queuedEntries = jobs.map(job => ({
+    const files = jobs.flatMap(job => job.file ? [job.file] : []);
+    if (files.length) setChosenFiles(previous => [...previous, ...files]);
+    const queued = new Map(jobs.map(job => [job.index, {
       index: job.index, name: job.name, status: "pending" as const, message: "Na fila",
-    }));
-    setUploadItems(previous => (isFreshBatch ? queuedEntries : [...previous, ...queuedEntries]));
+    }]));
+    setUploadItems(previous => [
+      ...(fresh ? [] : previous.filter(item => !queued.has(item.index))),
+      ...queued.values(),
+    ].sort((a,b) => a.index - b.index));
     unlockAudio();
     setUploadInProgress(true);
     const FLOW_UPLOAD_CONCURRENCY = 3;
@@ -582,28 +594,25 @@ export default function Flows({
             batchCounters.current.saved += result.ids.length;
             batchCounters.current.errors += result.errors.length;
             if (result.errors.length > 0) {
-              failedUploadJobs.current.set(job.index, {
-                ...(job.file ? { file: job.file } : { reelUrl: job.reelUrl! }),
-                name: job.name,
-                userId: job.userId,
-                kind: job.kind,
-                folder: job.folder,
-              });
+              failedUploadJobs.current.set(job.index, job);
             } else {
               failedUploadJobs.current.delete(job.index);
             }
             if (job.kind !== "cover" && result.ids.length > 0) {
-              setSelected(previous => [...new Set([...previous, ...result.ids])]);
+              for (const id of result.ids) uploadedOrder.current.set(id, job.index);
+              // A slow upload or retry may complete after later videos.
+              const laterIds = new Set([...uploadedOrder.current]
+                .filter(([, index]) => index > job.index).map(([id]) => id));
+              setSelected(previous => {
+                const next = previous.filter(id => !result.ids.includes(id));
+                const before = next.findIndex(id => laterIds.has(id));
+                next.splice(before < 0 ? next.length : before, 0, ...result.ids);
+                return next;
+              });
             }
           } catch (error) {
             batchCounters.current.errors += 1;
-            failedUploadJobs.current.set(job.index, {
-              ...(job.file ? { file: job.file } : { reelUrl: job.reelUrl! }),
-              name: job.name,
-              userId: job.userId,
-              kind: job.kind,
-              folder: job.folder,
-            });
+            failedUploadJobs.current.set(job.index, job);
             const message = error instanceof Error ? error.message : "Não foi possível processar o arquivo.";
             setUploadItems(previous => previous.map(entry => entry.index === job.index
               ? { ...entry, status: "error", message } : entry));
@@ -637,27 +646,11 @@ export default function Flows({
   }
 
   function retryFailedUpload(targetIndex?: number) {
-    if (!user || uploadInProgress) return;
-    const entries = targetIndex !== undefined
-      ? (failedUploadJobs.current.has(targetIndex)
-        ? [[targetIndex, failedUploadJobs.current.get(targetIndex)!] as const]
-        : [])
-      : [...failedUploadJobs.current.entries()];
-    if (!entries.length) return;
-    const filesToRetry: File[] = [];
-    const reelsToRetry: string[] = [];
-    let targetKind: Media["kind"] = kind;
-    for (const [idx, failed] of entries) {
-      failedUploadJobs.current.delete(idx);
-      targetKind = failed.kind;
-      if (failed.file) filesToRetry.push(failed.file);
-      else if (failed.reelUrl) reelsToRetry.push(failed.reelUrl);
-    }
-    setUploadItems(previous =>
-      previous.filter(item => !entries.some(([idx]) => idx === item.index)),
-    );
-    if (filesToRetry.length) void upload(filesToRetry, targetKind);
-    for (const url of reelsToRetry) void upload([], targetKind, url);
+    if (!user || uploadInProgress || submitting.current || activeUploadWorkers.current) return;
+    const retry = [...failedUploadJobs.current.values()].filter(job =>
+      job.userId === user.id && (targetIndex === undefined || job.index === targetIndex));
+    // Keep failed entries until success. Retrying one must not clear the rest.
+    if (retry.length) void enqueueUploads(retry);
   }
 
   function readSlots(draft: string) {
@@ -675,6 +668,16 @@ export default function Flows({
   }
 
   const parsedSlotTags = readSlots(slotDraft);
+  const slotWarning = scheduleMode !== "slots" ? "" : slotTime
+    ? "Clique em Adicionar para incluir o horário digitado ou limpe o campo."
+    : (() => {
+      try {
+        parseSlots(parsedSlotTags);
+        return "";
+      } catch {
+        return "Informe de 1 a 24 horários HH:MM, sem repetir e com pelo menos 3 minutos entre eles.";
+      }
+    })();
 
   function addSlotChip(value: string) {
     const clean = value.trim();
@@ -693,10 +696,14 @@ export default function Flows({
     const s = flow.settings;
     const targetKind = s.kind === "stories" ? "stories" : "posts";
     setKind(targetKind);
+    setFolder("*");
+    setSlotTime("");
+    setFolderDrafts(Object.fromEntries(Object.entries(s.folderCaptions ?? {})
+      .map(([folder, captions]) => [folder, captions.join("\n---\n")])));
     setName(flow.name || "");
     setSelected(
       (s.mediaIds ?? []).filter((id) =>
-        media.some((m) => m.id === id && m.kind === targetKind),
+        mediaById.get(id)?.kind === targetKind,
       ),
     );
     setAccounts(
@@ -757,6 +764,10 @@ export default function Flows({
         );
       if (uploadInProgress || activeUploadWorkers.current || pendingUploads.current.length)
         throw new Error("Aguarde a conclusão dos uploads antes de criar o fluxo.");
+      if (selected.some(id => !mediaById.has(id))) {
+        setSelected(previous => previous.filter(id => mediaById.has(id)));
+        throw new Error("Uma mídia selecionada não está mais disponível e foi retirada. Revise os arquivos antes de continuar.");
+      }
       if (available.length !== accountIds.length)
         throw new Error("Uma conta selecionada ficou indisponível. Revise as contas do fluxo.");
       if (new Set(picked.map(m => m.url)).size !== picked.length)
@@ -771,6 +782,7 @@ export default function Flows({
         throw new Error("A capa selecionada não está mais disponível. Revise a capa do Reel.");
       let slotList: string[] | null = null;
       if (scheduleMode === "slots") {
+        if (slotWarning) throw new Error(slotWarning);
         try {
           slotList = normalizedSlots(slotDraft);
         } catch {
@@ -785,6 +797,7 @@ export default function Flows({
       }
       if (when === "schedule" && (!Number.isFinite(startMs) || startMs <= Date.now()))
         throw new Error("Escolha uma data futura.");
+      const selectedFolders = new Set(picked.map(item => item.folder));
       const input: FlowInput = {
         id: flowId,
         name,
@@ -811,7 +824,8 @@ export default function Flows({
         batchSize: batchRest ? batchSize : 500,
         restMinutes: batchRest ? restMinutes : 0,
         avoidReuse,
-        folderCaptions: folderPools,
+        folderCaptions: Object.fromEntries(Object.entries(folderPools)
+          .filter(([folder, captions]) => selectedFolders.has(folder) && captions.length > 0)),
       };
       await createFlow(input);
       setFlowId(crypto.randomUUID());
@@ -1967,7 +1981,13 @@ export default function Flows({
                   checked={selectedVisible.length === visible.length}
                   ref={node => { if (node) node.indeterminate = selectedVisible.length > 0 && selectedVisible.length < visible.length; }}
                   disabled={busy || uploadInProgress}
-                  onChange={e => setSelected(e.target.checked ? visible.map(m => m.id) : [])}
+                  onChange={event => {
+                    const ids = new Set(visible.map(m => m.id));
+                    const check = event.target.checked;
+                    setSelected(previous => check
+                      ? [...new Set([...previous, ...ids])]
+                      : previous.filter(id => !ids.has(id)));
+                  }}
                 />
                 <span>Selecionar todas</span>
               </label>
@@ -2001,7 +2021,7 @@ export default function Flows({
                 {visible.map((m) => {
                   const isVideo = m.url.endsWith(".mp4");
                   const itemName = mediaLabel({ ...m, format: isVideo ? "Reel" : "Foto" });
-                  const isSelected = selected.includes(m.id);
+                  const isSelected = selectedIds.has(m.id);
 
                   return (
                     <article
@@ -2176,7 +2196,7 @@ export default function Flows({
                         setFormat("Reel");
                         setSelected((prev) =>
                           prev.filter((id) => {
-                            const item = media.find((m) => m.id === id);
+                            const item = mediaById.get(id);
                             return item ? /\.mp4$/i.test(item.url) : false;
                           }),
                         );
@@ -2365,7 +2385,7 @@ export default function Flows({
                                 >
                                   <input
                                     type="checkbox"
-                                    disabled={busy || disabled}
+                                    disabled={busy || (disabled && !checked)}
                                     checked={checked}
                                     onChange={(e) =>
                                       setAccounts((prev) =>
@@ -2421,11 +2441,7 @@ export default function Flows({
                         {accounts
                           .filter((a) => accountIds.includes(a.id))
                           .map((a) => {
-                            const usage = report.usage.filter(
-                              (u) =>
-                                u.account_id === a.id &&
-                                picked.some((m) => m.id === u.media_id),
-                            );
+                            const usage = selectedUsage.get(a.id) ?? [];
                             return (
                               <tr key={a.id}>
                                 <td>@{a.username.replace(/^@/, "")}</td>
@@ -2563,6 +2579,12 @@ export default function Flows({
                             aria-label="Novo horário"
                             value={slotTime}
                             onChange={(e) => setSlotTime(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                addSlotChip(slotTime);
+                              }
+                            }}
                             className="h-7 w-28 px-2 text-xs"
                           />
                           <button
@@ -2603,9 +2625,9 @@ export default function Flows({
                       aria-live="polite"
                       className="text-[11px] tabular-nums text-muted-foreground"
                     >
-                      {slotPreview.length
+                      {slotWarning || (slotPreview.length
                         ? `Próximo: ${slotPreview[0]} (+1 a 15 min)`
-                        : "Selecione mídias para prévia"}
+                        : picked.length ? "Verifique a data de início e o fuso." : "Selecione mídias para prévia")}
                     </span>
                   </div>
                 </div>
@@ -2868,16 +2890,14 @@ export default function Flows({
                     Variações
                   </button>
 
-                  {report && (
-                    <button
-                      type="button"
-                      aria-expanded={activeTool === "folders"}
-                      onClick={() => toggleCaptionTool("folders")}
-                      className={`ig-preset-pill ${activeTool === "folders" ? "is-active" : ""}`}
-                    >
-                      Legendas sorteadas por pasta
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    aria-expanded={activeTool === "folders"}
+                    onClick={() => toggleCaptionTool("folders")}
+                    className={`ig-preset-pill ${activeTool === "folders" ? "is-active" : ""}`}
+                  >
+                    Legendas sorteadas por pasta
+                  </button>
 
                   <button
                     type="button"
@@ -2979,7 +2999,7 @@ export default function Flows({
                 )}
 
                 {/* Painel sob demanda: Legendas sorteadas por pasta */}
-                {activeTool === "folders" && report && (
+                {activeTool === "folders" && (
                   <div className="ig-tool-drawer space-y-2.5">
                     <p className="text-[11px] text-muted-foreground">
                       Separe opções com ---. Cada envio sorteia uma legenda da pasta da mídia.
@@ -3141,7 +3161,7 @@ export default function Flows({
                   !available.length ||
                   (scheduleMode === "gap"
                     ? gap * unit < 3 || !Number.isFinite(gap * unit)
-                    : slotPreview.length === 0) ||
+                    : Boolean(slotWarning) || slotPreview.length === 0) ||
                   (batchRest &&
                     (!Number.isInteger(batchSize) ||
                       batchSize < 1 ||
@@ -3195,14 +3215,7 @@ export default function Flows({
 
           <div className="divide-y divide-border border-t border-border">
             {flows.map((flow) => {
-              const summary = report?.flows.find((item) => item.id === flow.id);
-              const jobs = posts.filter((p) => p.flow_id === flow.id);
-              const done =
-                summary?.published ??
-                jobs.filter((p) => p.status === "published").length;
-              const pending =
-                summary?.pending ??
-                jobs.filter((p) => p.status === "scheduled").length;
+              const { published: done, pending } = counts.get(flow.id) ?? emptyCounts;
               const state = flow.state || "active";
               const stateLabel = {
                 active: "Ativa",
@@ -3422,19 +3435,7 @@ export default function Flows({
           ) : (
             <div className="divide-y divide-border border-t border-border">
               {filteredFlows.map((flow) => {
-                const summary = report?.flows.find((item) => item.id === flow.id);
-                const jobs = posts.filter((p) => p.flow_id === flow.id);
-                const done =
-                  summary?.published ??
-                  jobs.filter((p) => p.status === "published").length;
-                const pending =
-                  summary?.pending ??
-                  jobs.filter((p) => p.status === "scheduled").length;
-                const review =
-                  summary?.review ??
-                  jobs.filter(
-                    (p) => p.status === "failed" || p.status === "uncertain",
-                  ).length;
+                const { published: done, pending, review } = counts.get(flow.id) ?? emptyCounts;
                 const pct = Math.min(
                   100,
                   Math.round((done / (done + pending || 1)) * 100),
@@ -3537,7 +3538,7 @@ export default function Flows({
                           Compartilhar fluxo
                         </Button>
                       )}
-                      {report && ["active", "paused"].includes(state) && (
+                      {["active", "paused"].includes(state) && (
                         <Button
                           size="sm"
                           variant="outline"
