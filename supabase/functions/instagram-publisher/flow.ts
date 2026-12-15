@@ -3,6 +3,7 @@ import {
   type Format,
   type TrialGraduation,
   validate,
+  validateMedia,
 } from "./model.ts";
 import { isValidTimeZone, parseSlots, slotInstants } from "./schedule.ts";
 export type LibraryMedia = {
@@ -38,6 +39,9 @@ export type FlowInput = {
   slots?: string[];
   timeZone?: string;
 };
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const isVideo = (url: string) => /\.mp4$/i.test(url.split(/[?#]/, 1)[0]);
+const isPhoto = (url: string) => /\.jpe?g$/i.test(url.split(/[?#]/, 1)[0]);
 export function* buildFlowJobs(
   input: FlowInput,
   library: LibraryMedia[],
@@ -54,7 +58,7 @@ export function* buildFlowJobs(
 ) {
   if (
     !input ||
-    !/^[0-9a-f-]{36}$/i.test(input.id) ||
+    typeof input.id !== "string" || !uuid.test(input.id) ||
     typeof input.name !== "string" ||
     input.name.length > 120
   ) {
@@ -63,6 +67,7 @@ export function* buildFlowJobs(
   if (
     !Array.isArray(input.accountIds) ||
     !input.accountIds.length ||
+    input.accountIds.some(id => typeof id !== "string" || !uuid.test(id)) ||
     new Set(input.accountIds).size !== input.accountIds.length
   ) {
     throw new Error("invalid_accounts");
@@ -134,7 +139,7 @@ export function* buildFlowJobs(
   ) {
     throw new Error("invalid_caption");
   }
-  const start = input.startAt ? Date.parse(input.startAt) : now + 60000;
+  const start = input.startAt ? Date.parse(input.startAt) : now + (input.schedule === "slots" ? 1 : 60000);
   if (
     input.gapPostDelay !== undefined && typeof input.gapPostDelay !== "boolean"
   ) {
@@ -172,15 +177,23 @@ export function* buildFlowJobs(
     if (!item || item.kind !== input.kind) {
       throw new Error("invalid_media_owner");
     }
-    if (input.trialReels && !/\.mp4$/i.test(item.url)) {
-      throw new Error("invalid_media_format");
-    }
-    return item;
+    const format: Format = input.kind === "stories"
+      ? "Story"
+      : input.trialReels
+      ? "Reel"
+      : input.format === "auto"
+      ? typeof item.url === "string" && isVideo(item.url) ? "Reel" : "Feed"
+      : input.format;
+    validateMedia(item.url, format, userId);
+    return { ...item, format };
   });
+  if (new Set(media.map(item => item.url)).size !== media.length) {
+    throw new Error("invalid_media");
+  }
   const cover = input.coverId
     ? library.find(
       (m) =>
-        m.id === input.coverId && m.kind === "cover" && /\.jpg$/i.test(m.url),
+        m.id === input.coverId && m.kind === "cover" && isPhoto(m.url),
     )
     : null;
   if (input.coverId && !cover) throw new Error("invalid_media_owner");
@@ -230,18 +243,13 @@ export function* buildFlowJobs(
         restMs: rest,
       })
       : null;
+    let previousTarget = -Infinity;
     for (const [index, item] of fresh.entries()) {
       const pool = input.folderCaptions?.[item.folder || ""] || [];
       const folderCaption = pool.length
         ? pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]
         : "";
-      const format: Format = input.kind === "stories"
-        ? "Story"
-        : input.trialReels
-        ? "Reel"
-        : input.format === "auto"
-        ? /\.mp4$/i.test(item.url) ? "Reel" : "Feed"
-        : input.format;
+      const { format } = item;
       const baseAt = times
         ? times[index]
         : ownStart + index * input.gapMinutes * 60000 +
@@ -251,6 +259,10 @@ export function* buildFlowJobs(
       const delayMs = delayed
         ? 60_000 + Math.min(840_000, Math.floor(random() * 840_001))
         : accountIndex * 5000;
+      // Independent draws can invert adjacent slots. Keep nominal anchors
+      // for future cycles and leave actual confirmation spacing to Postgres.
+      const target = Math.max(baseAt + delayMs, previousTarget + 180_000);
+      previousTarget = target;
       const job = {
         id: crypto.randomUUID(),
         account_id: accountId,
@@ -260,7 +272,7 @@ export function* buildFlowJobs(
           variations[index % (variations.length || 1)], input.caption,
         ].find((caption) => caption?.trim()) ?? "",
         media_urls: [item.url],
-        scheduled_at: new Date(baseAt + delayMs).toISOString(),
+        scheduled_at: new Date(target).toISOString(),
         ...(delayed ? { flow_base_at: new Date(baseAt).toISOString() } : {}),
         cover_url: format === "Reel" ? (cover?.url ?? null) : null,
       };

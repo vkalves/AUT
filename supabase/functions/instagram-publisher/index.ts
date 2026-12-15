@@ -43,6 +43,11 @@ const origins = integrationOrigins(Deno.env.get("AVANCA_EXTRA_ORIGINS"), connect
 function checked<T>({ data, error }: { data: T; error: unknown }): T {
   if (
     error && typeof error === "object" && "message" in error && [
+      "invalid_campaign",
+      "campaign_stopped",
+      "invalid_flow",
+      "duplicate_conflict",
+      "invalid_media_owner",
       "account_connection_disabled",
       "account_limit_reached",
       "invalid_flow_invite",
@@ -395,7 +400,7 @@ async function enqueuePlan(
 }
 async function advanceCampaigns() {
   const due = checked(await db.rpc("ig_campaign_due"));
-  for (const flow of due.slice(0, 5)) {
+  for (const flow of due) {
     try {
       const input = flow.settings as FlowInput;
       const runtime = checked(
@@ -407,15 +412,20 @@ async function advanceCampaigns() {
         available: string[];
         excluded: { account_id: string; url: string }[];
       };
+      if (!runtime?.available.length) continue;
       const library = await flowLibrary(flow.user_id);
-      const progress = checked(
-        await db.rpc("ig_campaign_progress", {
-          p_user: flow.user_id,
-          p_id: flow.id,
-        }),
+      const progress = await readPages<{ account_id: string; total: number; last_at: string }>(
+        async (from, to) => checked(
+          await db.rpc("ig_campaign_progress", {
+            p_user: flow.user_id,
+            p_id: flow.id,
+          }).order("account_id").range(from, to),
+        ),
       );
-      const used = (await flowUsed(flow.user_id, library.map((m) => m.url)))
-        .filter((row) => row.flow_id !== flow.id);
+      const used = input.avoidReuse
+        ? (await flowUsed(flow.user_id, library.map((m) => m.url)))
+          .filter((row) => row.flow_id !== flow.id)
+        : [];
       const offsets: Record<string, number> = {},
         starts: Record<string, number> = {};
       const now = Date.now();
@@ -429,7 +439,7 @@ async function advanceCampaigns() {
           ? 180_000
           : input.gapMinutes * 60000;
         starts[row.account_id] = Math.max(
-          now + 60000,
+          now + (input.schedule === "slots" ? 1 : 60000),
           Date.parse(row.last_at) + spacing + rest,
         );
       }
@@ -458,7 +468,7 @@ async function advanceCampaigns() {
               p_user: flow.user_id,
               p_id: flow.id,
               p_cycle: flow.cycle,
-              p_jobs: plan,
+              p_jobs: { ...plan, plan_token: flow.plan_token },
             }),
           ),
       );
@@ -476,26 +486,23 @@ async function advanceCampaigns() {
           "invalid_campaign",
           "invalid_caption",
           "invalid_timezone",
+          "invalid_slots",
+          "invalid_media_format",
         ].includes(reason)
       ) {
         console.error("instagram_cycle_preparation_failed");
         continue;
       }
-      // Preserve existing queued work; pause only an unchanged cycle.
-      checked(
-        await db
-          .from("ig_flows")
-          .update({
-            state: "paused",
-            last_error:
-              error instanceof Error && error.message === "no_unused_media"
-                ? "no_available_media"
-                : "campaign_needs_review",
-          })
-          .eq("id", flow.id)
-          .eq("cycle", flow.cycle)
-          .eq("state", "active"),
-      );
+      try {
+        checked(await db.rpc("ig_flow_plan_failed", {
+          p_user: flow.user_id,
+          p_id: flow.id,
+          p_token: flow.plan_token,
+          p_reason: reason === "no_unused_media" ? "no_available_media" : "campaign_needs_review",
+        }));
+      } catch {
+        console.error("instagram_cycle_status_update_failed", flow.id);
+      }
     }
   }
 }
@@ -527,6 +534,7 @@ async function maintenance() {
   // Dispatch may start zero workers when the last job was interrupted.
   checked(await db.rpc("ig_recover_publication_leases"));
   await reconcilePublications();
+  checked(await db.rpc("ig_realign_flow_queue"));
   await advanceCampaigns();
   // Delete only abandoned preparation, never queued publications.
   checked(
@@ -563,23 +571,19 @@ async function processJob(partition: WorkerPartition) {
   if (!job) return { processed: 0, claimed: false };
   let publishing = job.publish_started;
   async function update(values: Record<string, unknown>) {
-    if (job.flow_id && values.status === "scheduled") {
-      const flow = checked(
-        await db.from("ig_flows").select("state").eq("id", job.flow_id)
-          .single(),
-      );
-      if (flow?.state === "stopped") values.status = "cancelled";
-    }
     const rows = checked(
       await db
         .from("ig_publication_jobs")
         .update(values)
         .eq("id", job.id)
         .eq("lock_token", lock)
+        // If the begin RPC committed but its response was lost, leave the
+        // lease for reconciliation. Never requeue a started publication.
+        .eq("publish_started", publishing)
         .eq("status", "processing")
         .select("id"),
     );
-    if (!rows?.length) throw new Error("lock_lost");
+    if (!rows?.length && (publishing || values.status === undefined)) throw new Error("lock_lost");
   }
   try {
     const { c, token } = await credential(job.account_id);
@@ -767,6 +771,7 @@ async function processJob(partition: WorkerPartition) {
     const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
       ? err.message
       : "network_error";
+    if (code === "lock_lost" && !publishing) return { processed: 0, claimed: true };
     await syncLiveAccountHealth(job.account_id, job.shared_account_owner || job.user_id, {
       ok: false,
       code,
@@ -785,6 +790,9 @@ async function processJob(partition: WorkerPartition) {
       status: publishing ? "uncertain" : transient ? "scheduled" : "failed",
       error_code: code,
       last_error_details: details,
+      ...(transient && code === "container_EXPIRED"
+        ? { container_id: null, container_checks: 0 }
+        : {}),
       ...(transient
         ? {
           next_attempt_at: retryAt,
@@ -1763,7 +1771,7 @@ Deno.serve(async (req) => {
       const rows = checked(
         await db
           .from("ig_publication_jobs")
-          .update({ status: "cancelled" })
+          .update({ status: "cancelled", error_code: "user_cancelled" })
           .eq("id", body.id)
           .eq("user_id", user.id)
           .eq("status", "scheduled")
@@ -1883,9 +1891,20 @@ Deno.serve(async (req) => {
     }
     if (body.action === "create_flow") {
       const rawInput = body.flow as FlowInput;
-      const input: FlowInput = rawInput && typeof rawInput === "object"
-        ? { ...rawInput, gapPostDelay: true }
-        : rawInput;
+      if (!rawInput || typeof rawInput !== "object" || typeof rawInput.id !== "string" ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(rawInput.id) ||
+        Object.keys(rawInput).some(key => key.startsWith("_"))) throw new Error("invalid_flow");
+      const input: FlowInput & { _delay1to15Migrated: true } = {
+        ...rawInput,
+        // The AWS migration runner replays the legacy delay upgrade on deploy.
+        // New plans already include their draws and must not be randomized again.
+        _delay1to15Migrated: true,
+        id: rawInput.id.toLowerCase(),
+        accountIds: Array.isArray(rawInput.accountIds)
+          ? rawInput.accountIds.map(id => typeof id === "string" ? id.toLowerCase() : id)
+          : rawInput.accountIds,
+        gapPostDelay: true,
+      };
       const library = await flowLibrary(user.id);
       const existing = checked(
         await db.from("ig_flows").select("id").eq("id", input.id).eq(
@@ -1948,23 +1967,7 @@ Deno.serve(async (req) => {
       return reply({ ok: true });
     }
     if (body.action === "delete_flow") {
-      await Promise.resolve(
-        db.rpc("ig_control_flow", {
-          p_user: user.id,
-          p_id: body.id,
-          p_action: "stop",
-        }),
-      ).catch(() => null);
-      await db.from("ig_publication_jobs").update({ flow_id: null }).eq(
-        "flow_id",
-        body.id,
-      ).eq("user_id", user.id);
-      checked(
-        await db.from("ig_flows").delete().eq("id", body.id).eq(
-          "user_id",
-          user.id,
-        ),
-      );
+      checked(await db.rpc("ig_delete_flow", { p_user: user.id, p_id: body.id }));
       return reply({ ok: true });
     }
     if (body.action === "control_flow") {

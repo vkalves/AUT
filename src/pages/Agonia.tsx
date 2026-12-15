@@ -1419,7 +1419,7 @@ export default function Agonia() {
                           className="button button-secondary text-xs py-2 px-3 flex items-center gap-1.5 text-red-400 border-red-500/30 hover:bg-red-500/10"
                           onClick={async () => {
                             try {
-                              await deleteFlow(flow.id, user?.id);
+                              await deleteFlow(flow.id);
                               await refreshAll();
                               await flowsQuery.refetch();
                               toast.success("Fluxo apagado com sucesso.");

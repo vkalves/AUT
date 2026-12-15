@@ -28,58 +28,41 @@ export function validate(d: Draft, userId: string, now = Date.now()) {
   )
     throw new Error("invalid_media");
   for (const value of d.media_urls) {
-    if (typeof value !== "string" || value.length > 4096)
-      throw new Error("invalid_media");
-    let path: string;
-    if (value.startsWith("storage://")) {
-      path = value.slice(10);
-      if (!path.startsWith(userId + "/") || path.includes(".."))
-        throw new Error("invalid_media_owner");
-    } else {
-      let url: URL;
-      try {
-        url = new URL(value);
-      } catch {
-        throw new Error("invalid_media");
-      }
-      if (url.protocol !== "https:" || url.username || url.password)
-        throw new Error("invalid_media");
-      path = url.pathname;
-    }
-    const video = /\.mp4$/i.test(path),
-      photo = /\.jpe?g$/i.test(path);
-    if (
-      d.format === "Reel"
-        ? !video
-        : d.format === "Story"
-          ? !video && !photo
-          : !photo
-    )
-      throw new Error("invalid_media_format");
+    validateMedia(value, d.format, userId);
   }
   if (d.cover_url !== undefined && d.cover_url !== null && d.cover_url !== "") {
-    if (typeof d.cover_url !== "string" || d.cover_url.length > 4096) {
+    validateMedia(d.cover_url, "Feed", userId);
+  }
+}
+export function validateMedia(value: string, format: Format, userId: string) {
+  if (typeof value !== "string" || value.length > 4096)
+    throw new Error("invalid_media");
+  let path: string;
+  if (value.startsWith("storage://")) {
+    path = value.slice(10);
+    if (!path.startsWith(userId + "/") || path.includes(".."))
+      throw new Error("invalid_media_owner");
+  } else {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
       throw new Error("invalid_media");
     }
-    if (d.cover_url.startsWith("storage://")) {
-      const coverPath = d.cover_url.slice(10);
-      if (!coverPath.startsWith(userId + "/") || coverPath.includes("..")) {
-        throw new Error("invalid_media_owner");
-      }
-      if (!/\.jpe?g$/i.test(coverPath)) throw new Error("invalid_media_format");
-    } else {
-      let coverParsed: URL;
-      try {
-        coverParsed = new URL(d.cover_url);
-      } catch {
-        throw new Error("invalid_media");
-      }
-      if (coverParsed.protocol !== "https:" || coverParsed.username || coverParsed.password) {
-        throw new Error("invalid_media");
-      }
-      if (!/\.jpe?g$/i.test(coverParsed.pathname)) throw new Error("invalid_media_format");
-    }
+    if (url.protocol !== "https:" || url.username || url.password)
+      throw new Error("invalid_media");
+    path = url.pathname;
   }
+  const video = /\.mp4$/i.test(path),
+    photo = /\.jpe?g$/i.test(path);
+  if (
+    format === "Reel"
+      ? !video
+      : format === "Story"
+        ? !video && !photo
+        : !photo
+  )
+    throw new Error("invalid_media_format");
 }
 export type TrialGraduation = "MANUAL" | "SS_PERFORMANCE";
 /**

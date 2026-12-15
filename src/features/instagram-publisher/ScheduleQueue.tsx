@@ -1,3 +1,4 @@
+import { publicationWait } from "./publication-wait";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -561,7 +562,10 @@ export function ScheduleQueue({
                     const timeIso = postDateIso(post);
                     const isShared = Boolean(post.sharedFlowName);
                     const isFlow = Boolean(post.flow_id);
-                    const isOverdue =
+                    const retryAt = post.status === "scheduled" && post.next_attempt_at &&
+                      Date.parse(post.next_attempt_at) > Math.max(Date.now(), Date.parse(post.scheduled_at ?? ""))
+                      ? new Date(post.next_attempt_at) : null;
+                    const isOverdue = !retryAt &&
                       post.status === "scheduled" &&
                       Boolean(post.scheduled_at) &&
                       Date.parse(post.scheduled_at!) < Date.now() - 120_000;
@@ -671,7 +675,14 @@ export function ScheduleQueue({
                               )}
                             </div>
 
-                            {post.error_code && (
+                            {(retryAt || (post.error_code && (post.status === "scheduled" || post.status === "cancelled"))) && (
+                              <p role="status" className="text-xs text-muted-foreground">
+                                {publicationWait(post)}{retryAt && ` A partir de ${retryAt.toLocaleString("pt-BR", {
+                                  dateStyle: "short", timeStyle: "short",
+                                })}.`}
+                              </p>
+                            )}
+                            {post.error_code && (post.status === "failed" || post.status === "uncertain") && (
                               <p
                                 role="status"
                                 className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"

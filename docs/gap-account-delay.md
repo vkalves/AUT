@@ -1,29 +1,60 @@
-# Atraso aleatório por postagem no GAP
+# Horários e retomada do modo Fluxo
 
-No configurador **Intervalo (GAP)**, a opção **Atraso aleatório de 1 a 5 minutos
-por postagem** vem ativada para novos fluxos. Cada publicação recebe um novo
-sorteio independente de 60 a 300 segundos após seu horário base. A mesma conta
-pode receber um minuto na primeira postagem, quatro na segunda e dois na terceira.
-O sorteio independe da opção de embaralhar as mídias.
+Cada conta recebe um sorteio de 1 a 15 minutos por vídeo. O campo
+`flow_base_at` registra o horário nominal e `scheduled_at` registra o alvo
+com atraso. A fila só inicia o envio após o alvo. O processamento da Meta,
+a cota e a verificação a cada minuto podem adiar a confirmação.
 
-O horário base do GAP e os descansos entre lotes ficam salvos separadamente.
-As próximas execuções usam esses horários para evitar acúmulo dos atrasos. A
-fila respeita a ordem dos horários base mesmo quando dois alvos se sobrepõem.
-O intervalo mínimo de segurança de três minutos por conta permanece; atrasos
-operacionais, indisponibilidade ou intervalos curtos podem adiar o envio efetivo.
-O atraso de 1 a 5 minutos define o alvo de agendamento, não uma garantia de
-horário de publicação pelo Instagram.
+- Em **Horários fixos**, a data de início, a prévia e os horários diários usam
+  o fuso escolhido no fluxo. O intervalo mínimo é de três minutos.
+- Em **GAP**, cada publicação aguarda o intervalo configurado desde a última
+  confirmação no mesmo fluxo e conta. O descanso entre lotes é adicional.
+- Entre fluxos da mesma conta, inclusive compartilhada, o mínimo é de três
+  minutos. Uma publicação com resposta incerta também ocupa esse intervalo.
+  A fila usa o instante do envio enquanto não há confirmação.
+- Uma tentativa temporariamente adiada mantém sua posição na fila da conta
+  naquele fluxo. Mídias com falha definitiva ou envio incerto não são reenviadas.
 
-Contas adicionadas depois recebem novos sorteios por publicação, sem herdar o
-atraso das contas existentes. A regra de pular a próxima postagem continua
-usando o horário base. Fluxos existentes sem essa opção não são alterados, os
-agendamentos já criados não são reescritos e os horários fixos mantêm seu
-comportamento atual. Reutilizar um fluxo preserva o valor salvo da opção.
+## Retomada
 
-## Publicação
+A manutenção chama `ig_realign_flow_queue` a cada minuto. Em horários fixos,
+consideramos perdida a janela após 15 minutos de sorteio mais três minutos de
+tolerância para processamento. Em GAP, a janela vence quando passa um intervalo
+inteiro após o alvo, com tolerância mínima de 18 minutos. A reserva e a
+autorização final verificam a janela mesmo que a manutenção esteja atrasada.
 
-Aplicar `20261113123501_gap_account_delay.sql`, publicar `instagram-publisher`
-com o `flow.ts` atualizado e publicar o frontend. A migração adiciona a coluna
-opcional `ig_publication_jobs.flow_base_at` e atualiza criação, sincronização,
-avanço de ciclos, progresso e seleção de publicações. As permissões existentes
-das funções são preservadas. A opção fica em `settings.gapPostDelay`.
+A rotina redistribui a fila pendente em ordem, preservando IDs, mídias e
+tentativas. Para horários fixos, usa os horários locais disponíveis. Para GAP,
+retoma a cadência a partir da próxima ocorrência do intervalo. Preserva o atraso
+sorteado sempre que compatível com a ordem e os intervalos. Uma janela já
+utilizada por uma publicação do mesmo fluxo e conta não recebe outro vídeo.
+A rotina processa até 100 filas por rodada. Contas indisponíveis aguardam
+recuperação. Não há reenvio automático depois de iniciado o envio à Meta.
+
+## Ciclos independentes
+
+No modo contínuo, cada conta inicia seu próximo ciclo ao concluir a própria
+fila. O número da campanha indica o ciclo mais avançado entre as contas.
+A manutenção alterna até cinco campanhas por rodada. Cada plano tem uma
+autorização de uso único, invalidada ao pausar, encerrar ou mudar a seleção.
+O banco confere novamente as contas, as mídias e as filas antes de inserir os
+novos itens. Um horário cancelado pelo usuário conta como ocupado para o
+planejamento. Ele não entra no total de publicações.
+
+Encerrar ou excluir uma campanha cancela também as preparações que ainda não
+iniciaram o envio. Se a solicitação de publicação já saiu, a confirmação pode
+chegar depois do encerramento. Em caso de dúvida, a manutenção consulta o
+mesmo contêiner sem repetir a solicitação de publicação.
+
+## Implantação e verificação
+
+1. Aplicar `20261214000001_flow_delivery_windows.sql` e, em seguida,
+   `20261214000002_flow_account_cycles.sql` após as migrações anteriores.
+2. Publicar o backend com `instagram-publisher` atualizado e depois o frontend.
+3. Verificar a manutenção e as execuções do publicador a cada minuto. Comparar
+   `flow_base_at`, `scheduled_at`, `flow_dispatch_at`, `published_at` e `error_code`
+   em uma conta de teste. Uma falha de exclusão que clientes antigos ocultavam
+   pode fazer uma campanha ainda ativa reaparecer na lista.
+
+Para testar sem publicar, executar `npm test -- --maxWorkers=4 src/features/instagram-publisher`
+e `node scripts/test-instagram-concurrency.mjs` com Docker disponível.

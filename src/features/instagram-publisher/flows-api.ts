@@ -66,44 +66,6 @@ type Schema = {
 const db = supabase as unknown as SupabaseClient<Schema>;
 const DELETED_FLOWS_FIELD = "__deleted_flows__";
 
-function deletedFlowsStorageKey(userId: string): string {
-  return `organizafy:deleted_flows:${userId}`;
-}
-
-function readLocalDeletedFlowIds(userId: string): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(deletedFlowsStorageKey(userId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((id): id is string => typeof id === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalDeletedFlowIds(userId: string, ids: string[]) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      deletedFlowsStorageKey(userId),
-      JSON.stringify([...new Set(ids)]),
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function getDeletedFlowIdsSet(userId: string, prefs?: Prefs | null): Set<string> {
-  const fromPrefs = Array.isArray(prefs?.folder_captions?.[DELETED_FLOWS_FIELD])
-    ? (prefs!.folder_captions![DELETED_FLOWS_FIELD] as string[])
-    : [];
-  const fromLocal = readLocalDeletedFlowIds(userId);
-  return new Set([...fromPrefs, ...fromLocal]);
-}
-
 export type FollowerCounts = Record<string, number>;
 
 function countsFromRows(
@@ -208,39 +170,30 @@ export async function loadFlowData(userId: string) {
       .select("*")
       .eq("user_id", userId)
       .maybeSingle(),
-    db
-      .from("ig_flows")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(100),
+    readPages<Flow>(async (from, to) => {
+      const result = await db.from("ig_flows").select("*").eq("user_id", userId)
+        .order("created_at", { ascending: false }).order("id").range(from, to);
+      if (result.error) throw new Error("Não foi possível carregar os Fluxos. Tente atualizar.");
+      return (result.data ?? []) as Flow[];
+    }),
     publisherRequest<CampaignReport>("campaign_report").catch(() => null),
     loadFollowerCounts(userId),
   ]);
-  if (prefs.error || flows.error)
+  if (prefs.error)
     throw new Error("Não foi possível carregar os Fluxos. Tente atualizar.");
   const loadedPrefs = (prefs.data as unknown as Prefs | null) ?? {
     user_id: userId,
     folders: [],
     captions: [],
   };
-  const deletedIds = getDeletedFlowIdsSet(userId, loadedPrefs);
-  if (deletedIds.size > 0) {
-    writeLocalDeletedFlowIds(userId, [...deletedIds]);
-  }
-  const visibleFlows = ((flows.data as unknown as Flow[]) ?? []).filter(
-    (flow) => !deletedIds.has(flow.id),
-  );
-  const filteredReport = report
-    ? {
-        ...report,
-        flows: (report.flows ?? []).filter((f) => !deletedIds.has(f.id)),
-      }
-    : null;
+  // Older clients could hide a live flow even if cancellation failed.
+  // Show server state and keep legacy markers out of caption pools.
+  if (loadedPrefs.folder_captions) delete loadedPrefs.folder_captions[DELETED_FLOWS_FIELD];
   return {
     media,
     prefs: loadedPrefs,
-    flows: visibleFlows,
-    report: filteredReport,
+    flows,
+    report,
     followers,
   };
 }
@@ -385,18 +338,10 @@ export async function mediaInUseReason(id: string, url: string, userId: string):
   if (activeFlows.error || activeCovers.error || pendingJobs.error || pendingCovers.error || pendingDrafts.error)
     throw new Error("Não foi possível verificar se esta mídia está em uso.");
 
-  // Flows previously hidden via deleteFlow() may still have stale active/paused rows in DB
-  // if the server stop/delete call failed earlier. Stop them and do not block media deletion.
-  const deletedFlowIds = new Set(readLocalDeletedFlowIds(userId));
-  const rawFlowRefs = [
+  const liveFlowRefs = [
     ...((activeFlows.data as unknown as { id: string; name?: string | null; state?: string | null }[] | null) ?? []),
     ...((activeCovers.data as unknown as { id: string; name?: string | null; state?: string | null }[] | null) ?? []),
   ];
-  const zombieFlowIds = [...new Set(rawFlowRefs.filter((f) => deletedFlowIds.has(f.id)).map((f) => f.id))];
-  if (zombieFlowIds.length > 0) {
-    await Promise.all(zombieFlowIds.map((flowId) => cancelFlow(flowId).catch(() => null)));
-  }
-  const liveFlowRefs = rawFlowRefs.filter((f) => !deletedFlowIds.has(f.id));
   if (liveFlowRefs.length > 0) {
     const first = liveFlowRefs[0];
     const label = first.name?.trim() ? ` "${first.name.trim()}"` : "";
@@ -458,16 +403,7 @@ export async function deleteMedia(id: string, url: string, userId: string) {
     );
 }
 export async function savePrefs(prefs: Prefs) {
-  const deletedIds = [...getDeletedFlowIdsSet(prefs.user_id, prefs)];
-  const folderCaptions =
-    deletedIds.length > 0 || prefs.folder_captions
-      ? {
-          ...(prefs.folder_captions ?? {}),
-          ...(deletedIds.length > 0
-            ? { [DELETED_FLOWS_FIELD]: deletedIds }
-            : {}),
-        }
-      : undefined;
+  const folderCaptions = prefs.folder_captions;
   const payload: Prefs = {
     user_id: prefs.user_id,
     folders: prefs.folders ?? [],
@@ -540,69 +476,17 @@ export async function renameFolder(
 export const createFlow = (input: FlowInput) =>
   publisherRequest("create_flow", { flow: input });
 export const addFlowAccounts = (id: string, accountIds: string[]) =>
-  publisherRequest<{ added: number }>("add_flow_accounts", { id, account_ids: accountIds });
+  publisherRequest<{ added: number; queued: number }>("add_flow_accounts", { id, account_ids: accountIds });
 export const controlFlow = (id: string, control: "pause" | "resume" | "stop") =>
   publisherRequest("control_flow", { id, control });
-export const cancelFlow = (id: string) =>
-  publisherRequest("cancel_flow", { id });
+export async function cancelFlow(id: string) {
+  const result = await publisherRequest("cancel_flow", { id });
+  if (!result?.ok) throw new Error("Não foi possível confirmar o cancelamento do fluxo.");
+}
 
-export async function deleteFlow(id: string, userId?: string) {
-  await cancelFlow(id).catch(() => null);
-  await publisherRequest("delete_flow", { id }).catch(() => null);
-  await db
-    .from("ig_flows")
-    .delete()
-    .eq("id", id)
-    .then(
-      () => null,
-      () => null,
-    );
-
-  let resolvedUserId = userId;
-  if (!resolvedUserId) {
-    const { data } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-    resolvedUserId = data.user?.id;
-  }
-
-  if (resolvedUserId) {
-    const existingLocal = readLocalDeletedFlowIds(resolvedUserId);
-    const updatedLocal = [...new Set([...existingLocal, id])];
-    writeLocalDeletedFlowIds(resolvedUserId, updatedLocal);
-
-    const { data: currentPrefs } = await db
-      .from("ig_flow_preferences")
-      .select("*")
-      .eq("user_id", resolvedUserId)
-      .maybeSingle();
-
-    const basePrefs = (currentPrefs as unknown as Prefs | null) ?? {
-      user_id: resolvedUserId,
-      folders: [],
-      captions: [],
-    };
-    const allDeleted = [...getDeletedFlowIdsSet(resolvedUserId, basePrefs), id];
-    const uniqueDeleted = [...new Set(allDeleted)];
-    writeLocalDeletedFlowIds(resolvedUserId, uniqueDeleted);
-
-    await db
-      .from("ig_flow_preferences")
-      .upsert(
-        {
-          user_id: basePrefs.user_id,
-          folders: basePrefs.folders ?? [],
-          captions: basePrefs.captions ?? [],
-          folder_captions: {
-            ...(basePrefs.folder_captions ?? {}),
-            [DELETED_FLOWS_FIELD]: uniqueDeleted,
-          },
-        },
-        { onConflict: "user_id" },
-      )
-      .then(
-        () => null,
-        () => null,
-      );
-  }
+export async function deleteFlow(id: string) {
+  const result = await publisherRequest("delete_flow", { id });
+  if (!result?.ok) throw new Error("Não foi possível confirmar a exclusão do fluxo.");
 }
 
 export async function previewMedia(url: string) {

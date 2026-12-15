@@ -43,7 +43,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
   beforeAll(async () => {
     pg = new PGlite();
     sqlExecutor = {
-      async query<T = Record<string, any>>(sql: string, params: unknown[] = []) {
+      async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []) {
         const res = await pg.query<T>(sql, params);
         return { rows: res.rows, rowCount: res.affectedRows ?? res.rows.length };
       },
@@ -130,7 +130,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
       sqlExecutor,
       { role: "service_role", userId: null },
       async () => {
-        const res = await sqlExecutor.query<{ cfg: any }>(
+        const res = await sqlExecutor.query<{ cfg: { bucket: string; nativeOnly: boolean } }>(
           "SELECT public.aws_storage_config() AS cfg",
         );
         return res.rows[0].cfg;
@@ -408,7 +408,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
     };
 
     const repo = createMonitorRepository(
-      serviceClient as any,
+      serviceClient as unknown as Parameters<typeof createMonitorRepository>[0],
       (async () =>
         new Response(JSON.stringify(metaResponse.body), {
           status: metaResponse.status,
@@ -509,6 +509,10 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
       "../../../supabase/migrations/20261113134117_scalable_instagram_flows.sql",
       "../../../supabase/migrations/20261115193929_publisher_capacity.sql",
       "../../../supabase/migrations/20261116191940_flow_queue_recovery.sql",
+      "../../../supabase/migrations/20261128000000_flow_random_delay_1_15_all_modes.sql",
+      "../../../supabase/migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql",
+      "../../../supabase/migrations/20261214000001_flow_delivery_windows.sql",
+      "../../../supabase/migrations/20261214000002_flow_account_cycles.sql",
     ]) {
       await pg.exec(readFileSync(new URL(relPath, import.meta.url), "utf8"));
     }
@@ -613,6 +617,44 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
       lock_token: lockToken,
     });
 
+    const begin = () => serviceClient.rpc("ig_begin_flow_publication", { p_job: jobId, p_lock: lockToken });
+    expect(await begin()).toMatchObject({ error: null, data: true });
+    expect(await begin()).toMatchObject({ error: null, data: false });
+    expect(await serviceClient.rpc("ig_realign_flow_queue")).toMatchObject({ error: null, data: 0 });
+
+    const flowId = crypto.randomUUID();
+    const settings = { accountIds: [accountId], repeat: "loop", gapMinutes: 30, mediaIds: [crypto.randomUUID()] };
+    const created = await serviceClient.from("ig_flows").insert({ id: flowId, user_id: USER_A, name: "Loop", settings });
+    expect(created.error).toBeNull();
+    const due = await serviceClient.rpc("ig_campaign_due");
+    expect(due.error).toBeNull();
+    expect(due.data).toMatchObject([{ id: flowId, plan_token: expect.any(String) }]);
+    const progress = await serviceClient.rpc("ig_campaign_progress", { p_user: USER_A, p_id: flowId })
+      .order("account_id").range(0, 499);
+    expect(progress).toMatchObject({ error: null, data: [] });
+    const library = await serviceClient.from("ig_flow_library").insert({
+      id: settings.mediaIds[0], user_id: USER_A, url: mediaUrl, kind: "posts",
+    });
+    expect(library.error).toBeNull();
+    const planId = crypto.randomUUID();
+    const plannedJob = crypto.randomUUID();
+    const stage = await serviceClient.from("ig_flow_job_batches").insert({
+      user_id: USER_A, plan_id: planId, batch_index: 0,
+      jobs: [{ id: plannedJob, account_id: accountId, caption: "Ciclo", format: "Reel",
+        media_urls: [mediaUrl], flow_base_at: "2030-01-01T10:00:00Z", scheduled_at: "2030-01-01T10:04:00Z" }],
+    });
+    expect(stage.error).toBeNull();
+    const append = () => serviceClient.rpc("ig_append_flow_cycle", {
+      p_user: USER_A, p_id: flowId, p_cycle: due.data[0].cycle,
+      p_jobs: { plan_id: planId, batches: 1, plan_token: due.data[0].plan_token },
+    });
+    expect(await append()).toMatchObject({ error: null, data: true });
+    expect(await append()).toMatchObject({ error: null, data: false });
+    expect((await serviceClient.rpc("ig_delete_flow", { p_user: USER_A, p_id: flowId })).error).toBeNull();
+
+    const detached = await serviceClient.from("ig_publication_jobs").select("flow_id,status").eq("id", plannedJob);
+    expect(detached.data).toEqual([{ flow_id: null, status: "cancelled" }]);
+
     // Authenticated user upserting ig_flow_preferences (PK = user_id, no id column)
     const userClient = createAwsClient({
       apiUrl: "https://api.organizafy.site",
@@ -626,12 +668,12 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
         ),
     });
 
-    const prefsFirst = await (userClient as any)
+    const prefsFirst = await userClient
       .from("ig_flow_preferences")
       .upsert({ user_id: USER_A, folders: ["bianca r"], captions: [] });
     expect(prefsFirst.error).toBeNull();
 
-    const prefsSecond = await (userClient as any)
+    const prefsSecond = await userClient
       .from("ig_flow_preferences")
       .upsert(
         {
@@ -644,7 +686,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
       );
     expect(prefsSecond.error).toBeNull();
 
-    const prefsRead = await (userClient as any)
+    const prefsRead = await userClient
       .from("ig_flow_preferences")
       .select("*")
       .eq("user_id", USER_A)

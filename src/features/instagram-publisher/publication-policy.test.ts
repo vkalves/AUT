@@ -24,3 +24,17 @@ describe('publication failure policy',()=>{
   expect(quotaExhausted({data:[{quota_usage:100}]})).toBe(false);expect(quotaExhausted({data:[]})).toBe(false);
  });
 });
+
+it.each(["meta_190","meta_102","credential_missing","meta_10","meta_200","meta_9","container_EXPIRED"])(
+  "preserves a video on %s only before the irreversible call",code=>{
+    expect(canRetryBeforePublication(new Error(code),code,false)).toBe(true);
+    expect(canRetryBeforePublication(new Error(code),code,true)).toBe(false);
+  },
+);
+it("recognizes throttling and upstream failures even when the Graph code differs",()=>{
+  for(const status of [429,503]){
+    const error=new GraphFailure(status,{code:100},"access","account/media");
+    expect(canRetryBeforePublication(error,error.message,false)).toBe(true);
+    expect(canRetryBeforePublication(error,error.message,true)).toBe(false);
+  }
+});

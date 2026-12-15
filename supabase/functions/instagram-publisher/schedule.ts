@@ -4,7 +4,7 @@ export function parseSlots(slots: string[]) {
   if (!Array.isArray(slots) || slots.length < 1 || slots.length > 24)
     throw new Error("invalid_slots");
   const minutes = slots.map((slot) => {
-    const match = SLOT.exec(slot);
+    const match = typeof slot === "string" && SLOT.exec(slot);
     if (!match) throw new Error("invalid_slots");
     return Number(match[1]) * 60 + Number(match[2]);
   });
@@ -27,17 +27,24 @@ export function isValidTimeZone(timeZone: string) {
   }
 }
 
+// Large campaigns use the same zone thousands of times. Retain one formatter
+// instead of rebuilding ICU data for every candidate on every account.
+let lastZone: { name: string; formatter: Intl.DateTimeFormat } | undefined;
 function zonedParts(ms: number, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(ms));
+  if (lastZone?.name !== timeZone) {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    lastZone = { name: timeZone, formatter };
+  }
+  const parts = lastZone.formatter.formatToParts(ms);
   const get = (type: string) =>
     Number(parts.find((part) => part.type === type)?.value);
   const hour = get("hour") === 24 ? 0 : get("hour");
@@ -84,6 +91,15 @@ export function zonedTimeToUtc(
     parts.minute === minute
     ? utc
     : null;
+}
+
+// datetime-local has no offset. Interpret a fixed schedule in the same
+// IANA zone used by its preview and by the server, even when travelling.
+export function flowStartMs(value: string, zone?: string): number {
+  if (!zone) return Date.parse(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match || !isValidTimeZone(zone)) return NaN;
+  return zonedTimeToUtc(+match[1], +match[2], +match[3], +match[4], +match[5], zone) ?? NaN;
 }
 
 function nextDay(year: number, month: number, day: number) {
@@ -162,7 +178,7 @@ export function slotInstants(
         : Math.floor((offset + index - 1) / batch) - Math.floor(offset / batch);
     if (crossed > previous) cursor += restMs;
     let found: number | null = null;
-    let cursorParts = zonedParts(cursor, timeZone);
+    const cursorParts = zonedParts(cursor, timeZone);
     let year = cursorParts.year,
       month = cursorParts.month,
       day = cursorParts.day;
@@ -181,7 +197,7 @@ export function slotInstants(
     }
     if (found === null) throw new Error("invalid_schedule");
     times.push(found);
-    cursor = found + 60_000;
+    cursor = found + 180_000;
   }
   return times;
 }

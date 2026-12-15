@@ -3,7 +3,7 @@ import {
   buildFlow,
   type FlowInput,
 } from "../../../supabase/functions/instagram-publisher/flow";
-import { slotInstants } from "../../../supabase/functions/instagram-publisher/schedule";
+import { flowStartMs, slotInstants } from "../../../supabase/functions/instagram-publisher/schedule";
 const user = "00000000-0000-4000-8000-000000000001";
 const accounts = [
   "00000000-0000-4000-8000-000000000002",
@@ -31,6 +31,20 @@ const input: FlowInput = {
   coverId: null,
 };
 describe("Fluxos de publicação", () => {
+  it("rejects duplicated library files and invalid destinations before preparing a batch", () => {
+    const repeated = [...library, {...library[0], id:"copy"}];
+    expect(() => buildFlow({...input,mediaIds:["0","copy"]},repeated,user)).toThrow("invalid_media");
+    expect(() => buildFlow({...input,accountIds:[accounts[0],"-".repeat(36)]},library,user)).toThrow("invalid_accounts");
+    expect(() => buildFlow({...input,format:"Reel"},library,user)).toThrow("invalid_media_format");
+  });
+  it("recognizes videos and JPEG covers with signed URLs", () => {
+    const items = [
+      {...library[0],url:"https://cdn.example/video.mp4?expires=123"},
+      {...library[1],url:"https://cdn.example/capa.jpeg?expires=456",kind:"cover"},
+    ];
+    const [job] = buildFlow({...input,mediaIds:["0"],coverId:"1"},items,user);
+    expect(job).toMatchObject({format:"Reel",cover_url:items[1].url});
+  });
   it("ignores whitespace captions and empty variations when choosing a fallback", () => {
     const media = library.map((item) => ({ ...item, caption: "  \n " }));
     const jobs = buildFlow({ ...input, variations: [" ", "Variação", ""], caption: "Padrão" }, media, user, 0);
@@ -641,5 +655,21 @@ describe("Horários fixos", () => {
       "10:45",
       "11:00",
     ]);
+  });
+});
+
+describe("agenda de publicação por conta", () => {
+  it("uses the chosen timezone for the start and rejects skipped local hours", () => {
+    expect(flowStartMs("2026-12-15T10:00", "America/Fortaleza")).toBe(Date.parse("2026-12-15T13:00Z"));
+    expect(flowStartMs("2026-03-08T02:30", "America/New_York")).toBeNaN();
+  });
+  it("keeps the next minute and prevents overlapping draws from reversing two videos", () => {
+    const draws = [0.999999, 0];
+    const jobs = buildFlow({
+      ...input, accountIds: [accounts[0]], mediaIds: ["0","1"],
+      schedule: "slots", slots: ["09:00","09:03"], timeZone: "America/Fortaleza",
+    }, library, user, Date.parse("2026-12-15T11:59:45Z"), () => draws.shift()!);
+    expect(jobs.map(j=>j.flow_base_at)).toEqual(["2026-12-15T12:00:00.000Z","2026-12-15T12:03:00.000Z"]);
+    expect(jobs.map(j=>j.scheduled_at)).toEqual(["2026-12-15T12:15:00.000Z","2026-12-15T12:18:00.000Z"]);
   });
 });

@@ -29,11 +29,21 @@ export class GraphFailure extends Error {
   }
 }
 
-const retryable = new Set(["network_error", "database_error", "storage_error", "meta_500", "meta_502", "meta_503", "meta_504", "meta_1", "meta_2", "meta_4", "meta_17", "meta_32", "meta_613", "meta_429"]);
+// Authentication, permissions and quota belong to the account, not the
+// media. Keep its position until the connection can publish again.
+const retryable = new Set([
+  "credential_missing", "meta_102", "meta_190", "meta_10", "meta_9",
+  "container_EXPIRED",
+  "network_error", "database_error", "storage_error", "meta_500", "meta_502", "meta_503", "meta_504", "meta_1", "meta_2", "meta_4", "meta_17", "meta_32", "meta_613", "meta_429",
+]);
 export function canRetryBeforePublication(error: unknown, code: string, publishStarted: boolean) {
   // Never infer that a failed response means media_publish was not accepted.
   // Safe retries before that boundary do not permanently discard media after 30 calls.
-  return !publishStarted && (retryable.has(code) || error instanceof GraphFailure && error.details.transient);
+  if (publishStarted) return false;
+  if (retryable.has(code) || /^meta_2\d\d$/.test(code)) return true;
+  if (!(error instanceof GraphFailure)) return false;
+  const { transient, http_status } = error.details;
+  return transient || http_status === 429 || http_status >= 500;
 }
 
 /** Use the provider's returned quota instead of hardcoding a daily allowance. */

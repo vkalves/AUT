@@ -16,22 +16,28 @@ beforeAll(async()=>{
  db=new PGlite();
  await db.exec(file("tests/fixtures/instagram-publisher-queue.sql"));
  await db.exec(`alter table ig_flows add column created_at timestamptz default now();
- alter table ig_publication_jobs add column flow_base_at timestamptz,add column container_id text,add column created_at timestamptz default now(),add column media_id text;
+ alter table ig_publication_jobs add column container_id text,add column created_at timestamptz default now(),add column media_id text;
  alter table ig_publisher_connections add column publish_retry_at timestamptz default '-infinity',add column token_expires_at timestamptz,add column provider text default 'facebook',add column meta_app_id uuid;
+ create table ig_account_followers_latest(account_id uuid,user_id uuid,followers_count integer);
  create table ig_account_health(account_id uuid,user_id uuid,state text);
  create table ig_flow_shared_accounts(flow_id uuid,account_id uuid,account_owner uuid);
  create table ig_meta_apps(id uuid,user_id uuid,app_id text);
  create function avanca_account_status(uuid) returns text language sql as $$ select 'approved'::text $$;
- create unique index one_processing on ig_publication_jobs(account_id) where status='processing';`);
+`);
+ await db.exec(file("migrations/20261113123501_gap_account_delay.sql"));
+ await db.exec(file("migrations/20261113134117_scalable_instagram_flows.sql"));
  const old=file("migrations/20261112020647_isolate_flow_account_and_media_failures.sql");
- for(const name of ['ig_flow_account_ready','ig_flow_media_skipped']) await db.exec(definition(old,name));
+ for(const name of ['ig_flow_account_ready','ig_flow_media_skipped','ig_control_flow']) await db.exec(definition(old,name));
  await db.exec(definition(file("migrations/20261113085700_share_active_instagram_flows.sql"),'ig_flow_destination_ready'));
+ await db.exec(definition(file("migrations/20261113085700_share_active_instagram_flows.sql"),'ig_flow_runtime'));
  await db.exec(file("migrations/20261116191940_flow_queue_recovery.sql"));
  await db.exec(file("migrations/20261128000000_flow_random_delay_1_15_all_modes.sql"));
  await db.exec(file("migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql"));
+ await db.exec(file("migrations/20261214000001_flow_delivery_windows.sql"));
+ await db.exec(file("migrations/20261214000002_flow_account_cycles.sql"));
 },30000);
 beforeEach(async()=>{
- await db.exec('truncate ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
+ await db.exec('truncate ig_account_followers_latest,ig_flow_job_batches,ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
  await db.query('insert into ig_publisher_connections(account_id,user_id) values($1,$2)',[a,u]);
  await db.query('insert into ig_flows(id,user_id,settings) values($1,$2,$3)',[f,u,JSON.stringify({accountIds:[a],repeat:'once',gapMinutes:60})]);
 });
@@ -173,6 +179,8 @@ describe('flow queue recovery in Postgres',()=>{
   expect(cDelay).toBeLessThanOrEqual(900_000);
   expect(bDelay).not.toBe(cDelay);
   await db.exec(file("migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql"));
+ await db.exec(file("migrations/20261214000001_flow_delivery_windows.sql"));
+ await db.exec(file("migrations/20261214000002_flow_account_cycles.sql"));
  });
  it('advances a loop flow for healthy accounts even while another account is paused with pending jobs',async()=>{
   const pausedAcc='00000000-0000-4000-8000-000000000020';
@@ -208,14 +216,260 @@ describe('flow queue recovery in Postgres',()=>{
   expect(claimed).toHaveLength(1);
   expect(claimed[0].account_id).toBe(accB);
  });
- it('does not let an earlier job in error retry backoff block a later due slot',async()=>{
+ it('preserves the queue order during a temporary retry backoff',async()=>{
   // Earlier slot errored and is waiting in backoff (next_attempt_at in the future).
   await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,error_code,scheduled_at,flow_base_at,next_attempt_at) values($1,$2,$3,array['stuck.mp4'],'scheduled','meta_500',now()-interval '20 minutes',now()-interval '20 minutes',now()+interval '10 minutes')",[u,a,f]);
   // Later slot is due now and ready.
   await db.query("insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,flow_base_at,next_attempt_at) values($1,$2,$3,array['on-time.mp4'],'scheduled',now()-interval '1 minute',now()-interval '1 minute',now()-interval '1 minute')",[u,a,f]);
 
   const claimed=await rows<{media_urls:string[]}>('select media_urls from ig_claim_job_partition(gen_random_uuid(),0,1)');
-  expect(claimed).toHaveLength(1);
-  expect(claimed[0].media_urls).toEqual(['on-time.mp4']);
+  expect(claimed).toHaveLength(0);
+  await db.exec("update ig_publication_jobs set next_attempt_at=now() where error_code='meta_500'");
+  const retry=await rows("select media_urls from ig_claim_job_partition(gen_random_uuid(),0,1)");
+  expect(retry).toEqual([{media_urls:['stuck.mp4']}]);
  });
+});
+
+describe("flow timing across workers", () => {
+  const claim = () => rows("select id from ig_claim_job_partition(gen_random_uuid(),0,1)");
+  const published = async (minutes: number, flow = f) =>
+    rows(`insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,published_at)
+          values($1,$2,$3,array['done.mp4'],'published',now()-interval '2 hours',now()-make_interval(mins=>$4))`,
+      [u,a,flow,minutes]);
+  it("keeps the configured GAP after a delayed confirmation, including the batch rest", async () => {
+    await db.exec(`update ig_flows set settings=settings||'{"gapPostDelay":true,"batchSize":1,"restMinutes":10}'`);
+    await published(65);
+    await job();
+    expect(await claim()).toHaveLength(0);
+    await db.exec("update ig_publication_jobs set published_at=now()-interval '71 minutes' where status='published'");
+    expect(await claim()).toHaveLength(1);
+  });
+  it("does not claim a second flow immediately after the same account posted", async () => {
+    await rows("insert into ig_flows(id,user_id,settings) values($1,$2,'{}')",[other,u]);
+    await published(1,other);
+    await job();
+    expect(await claim()).toHaveLength(0);
+    await db.exec("update ig_publication_jobs set published_at=now()-interval '4 minutes' where status='published'");
+    expect(await claim()).toHaveLength(1);
+  });
+  it("does not drain missed fixed slots outside the selected hours", async () => {
+    await db.exec(`update ig_flows set settings=settings||'{"schedule":"slots","slots":["09:00","18:00"],"timeZone":"America/Fortaleza"}'`);
+    await job();
+    await db.exec(`update ig_publication_jobs set scheduled_at='2025-01-01 12:05Z',flow_base_at='2025-01-01 12:00Z'`);
+    expect(await claim()).toHaveLength(0);
+  });
+  it("reschedules missed slots in local time without duplicating media or resetting backoff", async () => {
+    await db.exec(`update ig_flows set settings=settings||'{"schedule":"slots","slots":["09:00","18:00"],"timeZone":"America/Fortaleza"}'`);
+    await rows(`insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,flow_base_at,scheduled_at,next_attempt_at)
+      values ($1,$2,$3,array['first.mp4'],'2025-01-01 12:00Z','2025-01-01 12:05Z',now()),
+             ($1,$2,$3,array['second.mp4'],'2025-01-01 21:00Z','2025-01-01 21:10Z',now()+interval '10 minutes')`,[u,a,f]);
+    expect(await rows("select ig_realign_flow_queue() n")).toEqual([{n:2}]);
+    expect(await rows("select ig_realign_flow_queue() n")).toEqual([{n:0}]);
+    const jobs=await rows(`select media_urls[1] as video,scheduled_at>=now() as future,
+      to_char(flow_base_at at time zone 'America/Fortaleza','HH24:MI') as slot,
+      extract(epoch from scheduled_at-flow_base_at)::int as delay,next_attempt_at>now() as retry
+      from ig_publication_jobs order by scheduled_at`);
+    expect(jobs.map(x=>x.video)).toEqual(["first.mp4","second.mp4"]);
+    expect(jobs.every(x=>x.future)).toBe(true);
+    expect(jobs.map(x=>x.slot).sort()).toEqual(["09:00","18:00"]);
+    expect(jobs.map(x=>x.delay)).toEqual([300,600]);
+    expect(jobs.map(x=>x.retry)).toEqual([false,true]);
+    expect(await claim()).toHaveLength(0);
+  });
+  it("finds the earliest valid local time during both daylight saving transitions", async () => {
+    const next = async (slot: string, start: string) => {
+      const [row] = await rows<{target:Date}>("select ig_next_flow_slot($1,$2) target",[
+        JSON.stringify({slots:[slot],timeZone:"America/New_York"}),start]);
+      return row.target.toISOString();
+    };
+    expect(await next("01:30","2026-11-01T04:30Z")).toBe("2026-11-01T05:30:00.000Z");
+    expect(await next("01:30","2026-11-01T06:00Z")).toBe("2026-11-01T06:30:00.000Z");
+    expect(await next("02:30","2026-03-08T06:15Z")).toBe("2026-03-09T06:30:00.000Z");
+  });
+  it("uses the next GAP anchor and preserves the batch rest on recovery", async () => {
+    await db.exec(`update ig_flows set settings=settings||'{"batchSize":1,"restMinutes":20}'`);
+    await rows(`insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,flow_base_at,scheduled_at)
+      select $1,$2,$3,array[n||'.mp4'],now()-make_interval(mins=>n),now()-make_interval(mins=>n-5)
+      from unnest(array[250,170]) n`,[u,a,f]);
+    expect(await claim()).toHaveLength(0);
+    expect(await rows("select ig_realign_flow_queue() n")).toEqual([{n:2}]);
+    expect(await rows(`select media_urls[1] video,round(extract(epoch from flow_base_at-now())/60)::int mins
+      from ig_publication_jobs order by scheduled_at`)).toEqual([{video:"250.mp4",mins:50},{video:"170.mp4",mins:130}]);
+  });
+  it("rechecks a pause before publishing and accepts only one begin per lease", async () => {
+    await job();
+    await claim();
+    const begin = () => rows("select ig_begin_flow_publication(id,lock_token) ok from ig_publication_jobs");
+    await db.exec("update ig_flows set state='paused'");
+    expect(await begin()).toEqual([{ok:false}]);
+    expect(await rows("select status,publish_started from ig_publication_jobs")).toEqual([{status:"scheduled",publish_started:false}]);
+    await db.exec("update ig_flows set state='active';update ig_publication_jobs set next_attempt_at=now()");
+    await claim();
+    expect(await begin()).toEqual([{ok:true}]);
+    expect(await begin()).toEqual([{ok:false}]);
+    await db.exec("update ig_publication_jobs set status='uncertain'");
+    await rows("insert into ig_flows(id,user_id,settings) values($1,$2,'{}')",[other,u]);
+    await rows("update ig_publication_jobs set flow_id=$1",[other]);
+    await job();
+    expect(await claim()).toHaveLength(0);
+  });
+  it("syncs a split flow with one video per upcoming slot, skipping only the first", async () => {
+    const b=crypto.randomUUID(), guest=crypto.randomUUID();
+    await rows("insert into ig_publisher_connections(account_id,user_id) values($1,$3),($2,$3)",[b,guest,u]);
+    await rows("update ig_flows set settings=$1",[JSON.stringify({accountIds:[a,b],distribution:"split",gapMinutes:60})]);
+    await rows(`insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,scheduled_at,flow_base_at)
+      select $1,c.account_id,$2,array[c.account_id::text||n||'.mp4'],now()+make_interval(hours=>n)+interval '2 minutes',
+      now()+make_interval(hours=>n) from ig_publisher_connections c cross join unnest(array[-1,1,2,3]) n
+      where c.account_id<>$3`,[u,f,guest]);
+    expect(await rows("select ig_sync_flow_accounts($1,$2,$3::uuid[],$1) result",[u,f,[guest]]))
+      .toEqual([{result:{added:1,queued:2}}]);
+    expect(await rows("select status from ig_publication_jobs where account_id=$1 order by flow_base_at",[guest]))
+      .toEqual([{status:"cancelled"},{status:"scheduled"},{status:"scheduled"}]);
+  });
+
+  it("deletes only the owner's flow and never turns a claimed video into a standalone post", async () => {
+    await job();
+    await claim();
+    await rows("select ig_delete_flow($1,$2)",[other,f]);
+    expect(await rows("select state from ig_flows")).toEqual([{state:"active"}]);
+    await rows("select ig_delete_flow($1,$2)",[u,f]);
+    expect(await rows("select state from ig_flows")).toEqual([]);
+    expect(await rows("select flow_id,status,ig_begin_flow_publication(id,lock_token) ok from ig_publication_jobs"))
+      .toEqual([{flow_id:null,status:"cancelled",ok:false}]);
+    expect(await claim()).toHaveLength(0);
+  });
+  it("keeps maintenance and deletion private to the worker",async()=>{
+    for (const fn of ["ig_realign_flow_queue()","ig_delete_flow(uuid,uuid)","ig_begin_flow_publication(uuid,uuid)"]) {
+      expect(await rows("select has_function_privilege('authenticated',$1,'execute') allowed",[fn])).toEqual([{allowed:false}]);
+    }
+  });
+
+  it("moves a legacy second video from an already used slot to the next day", async () => {
+    await db.exec(`update ig_flows set settings=settings||jsonb_build_object('schedule','slots','timeZone','UTC',
+      'slots',jsonb_build_array(to_char(now() at time zone 'UTC'-interval '10 minutes','HH24:MI')))`);
+    await published(7);
+    await job();
+    await db.exec(`update ig_publication_jobs set flow_base_at=date_trunc('minute',now())-interval '10 minutes'`);
+    expect(await claim()).toHaveLength(0);
+    expect(await rows("select ig_realign_flow_queue() n")).toEqual([{n:1}]);
+    expect(await rows("select scheduled_at>now()+interval '23 hours' as moved from ig_publication_jobs where status='scheduled'"))
+      .toEqual([{moved:true}]);
+  });
+  it("keeps an unstarted shared video from publishing after access was revoked", async () => {
+    await rows("update ig_publisher_connections set user_id=$1",[other]);
+    await rows("insert into ig_flow_shared_accounts values($1,$2,$3)",[f,a,other]);
+    await job();
+    await rows("update ig_publication_jobs set shared_account_owner=$1",[other]);
+    expect(await claim()).toHaveLength(1);
+    await db.exec("delete from ig_flow_shared_accounts");
+    expect(await rows("select ig_begin_flow_publication(id,lock_token) ok from ig_publication_jobs")).toEqual([{ok:false}]);
+    expect(await rows("select status,error_code from ig_publication_jobs")).toEqual([{status:"cancelled",error_code:"flow_access_revoked"}]);
+  });
+});
+
+describe("independent flow cycles", () => {
+  const b = "00000000-0000-4000-8000-000000000022";
+  const media = "00000000-0000-4000-8000-000000000023";
+  beforeEach(async () => {
+    await rows("insert into ig_publisher_connections(account_id,user_id) values($1,$2)",[b,u]);
+    await rows("insert into ig_flow_library(id,user_id,url) values($1,$2,'video.mp4')",[media,u]);
+    await rows("update ig_flows set settings=$1",[JSON.stringify({
+      accountIds:[a,b],mediaIds:[media],repeat:"loop",gapMinutes:30,distribution:"all",
+    })]);
+  });
+  const due = () => rows<{cycle:number;plan_token:string}>("select * from ig_campaign_due()");
+  const append = async (account:string, cycle:number, token:string) => {
+    const plan = crypto.randomUUID();
+    const draft = { id:crypto.randomUUID(),account_id:account,format:"Reel",media_urls:["video.mp4"],
+      caption:"",scheduled_at:"2030-01-01T10:06:00Z",flow_base_at:"2030-01-01T10:00:00Z" };
+    await rows("insert into ig_flow_job_batches(plan_id,user_id,batch_index,jobs) values($1,$2,0,$3)",[plan,u,JSON.stringify([draft])]);
+    return (await rows("select ig_append_flow_cycle($1,$2,$3,$4) ok",[u,f,cycle,
+      JSON.stringify({plan_id:plan,batches:1,plan_token:token})]))[0].ok;
+  };
+  it("refills the finished account without touching another account's pending video",async()=>{
+    await job();
+    await rows(`insert into ig_publication_jobs(user_id,account_id,flow_id,media_urls,status,scheduled_at,published_at)
+      values($1,$2,$3,array['video.mp4'],'published',now(),now())`,[u,b,f]);
+    const plans=await due();
+    expect(plans).toHaveLength(1);
+    expect(await rows("select ig_flow_runtime($1,$2)->'available' as available",[u,f])).toEqual([{available:[b]}]);
+    expect(await append(a,1,plans[0].plan_token)).toBe(false);
+    expect(await append(b,1,plans[0].plan_token)).toBe(true);
+    expect(await append(b,1,plans[0].plan_token)).toBe(false);
+    expect(await rows("select account_id,flow_cycle from ig_publication_jobs where status='scheduled' order by account_id"))
+      .toEqual([{account_id:a,flow_cycle:1},{account_id:b,flow_cycle:2}]);
+    expect(await due()).toHaveLength(0);
+  });
+  it("refuses a superseded plan even when the cycle counter did not change",async()=>{
+    const [old]=await due();
+    const [fresh]=await due();
+    expect(await append(a,old.cycle,old.plan_token)).toBe(false);
+    expect(await append(a,fresh.cycle,fresh.plan_token)).toBe(true);
+  });
+  it("invalidates old work after a pause and resume", async () => {
+    const [old] = await due();
+    await rows("select ig_control_flow($1,$2,'pause')",[u,f]);
+    await rows("select ig_control_flow($1,$2,'resume')",[u,f]);
+    expect(await append(a,old.cycle,old.plan_token)).toBe(false);
+  });
+  it("rotates the five planning slots so a sixth campaign is not starved", async () => {
+    await db.exec("insert into ig_flows(id,user_id,settings) select gen_random_uuid(),user_id,settings from ig_flows cross join generate_series(1,5)");
+    const first = await rows("select id from ig_campaign_due()");
+    const second = await rows("select id from ig_campaign_due()");
+    expect(first).toHaveLength(5);
+    expect(new Set([...first,...second].map(r => r.id)).size).toBe(6);
+  });
+  it("does not pause another destination when one exhausts its media", async () => {
+    await job();
+    const [plan] = await due();
+    await rows("select ig_flow_plan_failed($1,$2,$3,'no_available_media')",[u,f,plan.plan_token]);
+    expect(await rows("select state,plan_token from ig_flows")).toEqual([{state:"active",plan_token:null}]);
+  });
+  it("keeps a loop eligible for confirmation without repeating the uncertain video", async () => {
+    await job("uncertain");
+    await db.exec("update ig_publication_jobs set publish_started=true, container_id='pending', flow_dispatch_at=now()");
+    const [plan] = await due();
+    expect(await append(a,1,plan.plan_token)).toBe(false);
+    await rows("select ig_flow_plan_failed($1,$2,$3,'no_available_media')",[u,f,plan.plan_token]);
+    expect(await rows("select state from ig_flows")).toEqual([{state:"active"}]);
+    await db.exec("update ig_publication_jobs set status='published',published_at=now()");
+    const [fresh] = await due();
+    expect(await append(a,1,fresh.plan_token)).toBe(true);
+  });
+  it("uses a cancelled future slot as an anchor without counting a publication", async () => {
+    await job("cancelled");
+    await db.exec("update ig_publication_jobs set error_code='user_cancelled',flow_base_at=now()+interval '1 hour'");
+    expect(await rows("select total::int,last_at>now() as future from ig_campaign_progress($1,$2)",[u,f]))
+      .toEqual([{total:0,future:true}]);
+  });
+  it("rejects a null action and cancels a lease before dispatch on stop", async () => {
+    await job();
+    await expect(rows("select ig_control_flow($1,$2,null)",[u,f])).rejects.toThrow("invalid_campaign");
+    expect(await rows("select id from ig_claim_job_partition(gen_random_uuid(),0,1)")).toHaveLength(1);
+    await rows("select ig_control_flow($1,$2,'stop')",[u,f]);
+    expect(await rows("select status,ig_begin_flow_publication(id,lock_token) ok from ig_publication_jobs"))
+      .toEqual([{status:"cancelled",ok:false}]);
+  });
+  it("keeps an in-flight dispatch for confirmation when stopped", async () => {
+    await job();
+    await rows("select id from ig_claim_job_partition(gen_random_uuid(),0,1)");
+    const begin = () => rows("select ig_begin_flow_publication(id,lock_token) ok from ig_publication_jobs");
+    expect(await begin()).toEqual([{ok:true}]);
+    expect(await begin()).toEqual([{ok:false}]);
+    await rows("select ig_control_flow($1,$2,'stop')",[u,f]);
+    expect(await rows("select status,publish_started from ig_publication_jobs"))
+      .toEqual([{status:"processing",publish_started:true}]);
+  });
+  it("checks Reels Teste followers on creation and sync only for new accounts", async () => {
+    const create = () => rows("insert into ig_flows(id,user_id,settings) values($1,$2,$3)",[other,u,
+      JSON.stringify({accountIds:[a],trialReels:true})]);
+    await rows("insert into ig_account_followers_latest values($1,$2,200)",[a,u]);
+    await expect(create()).rejects.toThrow("trial_followers_required");
+    await db.exec("update ig_account_followers_latest set followers_count=201");
+    await create();
+    const add = () => rows("select ig_sync_flow_accounts($1,$2,$3::uuid[],$1)",[u,other,[b]]);
+    await expect(add()).rejects.toThrow("trial_followers_required");
+    await rows("update ig_account_followers_latest set account_id=$1",[b]);
+    await add();
+  });
 });

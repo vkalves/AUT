@@ -24,18 +24,25 @@ continua valendo. Erros novos registram código, subcódigo, etapa, trace ID e
 mensagem sanitizada em `last_error_details`, sem token ou URL assinada completa.
 
 Horários fixos usam o intervalo mínimo de três minutos, independentemente de
-um GAP residual no cadastro. A política de espaçamento entre fluxos diferentes
-não é alterada por esta atualização; a coordenação adicional é pela cota e App ID.
+um GAP residual no cadastro. Entre fluxos da mesma conta, a fila também exige três minutos.
+A [retomada de horários perdidos](gap-account-delay.md) preserva a ordem dos vídeos.
+
+Se a credencial expirar ou a Meta negar temporariamente uma permissão antes
+do envio, o vídeo mantém a posição até a conta ficar disponível. A fila exibe
+o horário a partir do qual uma nova tentativa pode ocorrer. Se o contêiner
+expirar antes de publicar, o publicador pode prepará-lo novamente. Depois do
+início do envio, apenas a confirmação é consultada.
 
 ## Implantação
 
-1. Aplicar a migração `flow_queue_recovery`.
+1. Aplicar as migrações em ordem, incluindo `flow_queue_recovery`,
+   `20261214000001_flow_delivery_windows.sql` e `20261214000002_flow_account_cycles.sql`.
 2. Publicar `instagram-publisher`, incluindo `publication-policy.ts`.
-3. Conferir manutenção, estados de jobs e respostas da Meta.
+3. Publicar a interface e conferir manutenção, estados de jobs e respostas da Meta.
 
 As alterações de banco são aditivas; a migração não restaura automaticamente
 nenhum job cancelado ou com falha. Os novos RPCs são exclusivos de service_role.
-Não exige alteração da interface nem novos secrets.
+Não são necessárias novas credenciais.
 
 ## Restaurar filas antigas
 

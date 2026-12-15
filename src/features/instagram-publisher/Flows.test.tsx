@@ -42,6 +42,8 @@ vi.mock("./sound", () => ({
 }));
 vi.mock("./LocalMediaPreviews", () => ({ LocalMediaPreviews: () => null }));
 import Flows from "./Flows";
+import { toast } from "sonner";
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 const media = {
   id: "m",
   url: "storage://u/a.jpg",
@@ -67,6 +69,20 @@ function show(accounts = [{ id: "a", username: "perfil" }]) {
   );
 }
 describe("Fluxos interface", () => {
+  it("informa falha parcial ao cancelar em lote e continua com as outras campanhas", async () => {
+    mocks.cancel.mockRejectedValueOnce(new Error("network_error")).mockResolvedValueOnce({ok:true});
+    mocks.load.mockResolvedValue({
+      media:[media],prefs:{user_id:"u",folders:[],captions:[]},
+      flows:["f1","f2"].map(id=>({id,name:id,state:"active",settings:{accountIds:["a"],mediaIds:["m"],kind:"posts"}})),
+      report:null,
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button",{name:/Campanhas \(2\)/}));
+    fireEvent.click(screen.getByRole("button",{name:"Cancelar todos ativos"}));
+    await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("1 de 2")));
+    expect(mocks.cancel).toHaveBeenCalledWith("f2");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
   it("permite sincronizar uma nova conta na campanha ativa sem recriar o fluxo", async () => {
     mocks.sync.mockResolvedValue({added:1,queued:2});
     mocks.load.mockResolvedValue({media:[media],prefs:{user_id:"u",folders:[],captions:[]},flows:[{id:"f1",name:"Campanha ativa",state:"active",cycle:1,settings:{accountIds:["a"],mediaIds:["m"],kind:"posts",repeat:"loop",gapMinutes:60}}],report:{flows:[],usage:[]}});
@@ -238,6 +254,21 @@ describe("Fluxos interface", () => {
         }),
       ),
     );
+  });
+  it("mantém o loop e o descanso mesmo sem o relatório de uso", async () => {
+    mocks.load.mockResolvedValue({
+      media: [media], prefs: { user_id: "u", folders: [], captions: [] }, flows: [], report: null,
+    });
+    show();
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Foto · M" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "@perfil" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Repetir campanha em loop" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Descansar entre lotes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Criar fluxo e iniciar" }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ repeat: "loop", restMinutes: 20 }),
+    ));
   });
   it("envia loop, descanso e legendas da pasta na criação da campanha", async () => {
     show();
@@ -443,7 +474,7 @@ describe("Fluxos interface", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Mais ações de Reels Diários" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Apagar fluxo" }));
     await waitFor(() => {
-      expect(mocks.remove).toHaveBeenCalledWith("f1", "u");
+      expect(mocks.remove).toHaveBeenCalledWith("f1");
     });
   });
 

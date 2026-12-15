@@ -69,6 +69,17 @@ const samplePosts: Post[] = [
 ];
 
 describe("ScheduleQueue", () => {
+  it("shows the retry time without marking a deferred flow as a permanent failure", () => {
+    const retry = new Date(Date.now() + 900_000);
+    render(<ScheduleQueue posts={[{ ...samplePosts[0], error_code: "publishing_quota_wait",
+      scheduled_at: new Date(Date.now() - 600_000).toISOString(), next_attempt_at: retry.toISOString() }]}
+      accounts={accounts} loading={false} fetching={false} busy={false}
+      onRefresh={vi.fn()} onNewPost={vi.fn()} onEdit={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByText(/Limite temporário da Meta/)).toHaveTextContent(
+      retry.toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"}));
+    expect(screen.queryByText("Na fila de envio")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Revise a mídia/)).not.toBeInTheDocument();
+  });
   it("shows KPI counts, defaults to active queue, and switches cleanly between status tabs and filters", () => {
     const onCancel = vi.fn();
     const onEdit = vi.fn();

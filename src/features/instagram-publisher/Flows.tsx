@@ -72,6 +72,7 @@ import type { FlowInput } from "../../../supabase/functions/instagram-publisher/
 import {
   isValidTimeZone,
   parseSlots,
+  flowStartMs,
   slotInstants,
 } from "../../../supabase/functions/instagram-publisher/schedule";
 import { playConfirmation, unlockAudio } from "./sound";
@@ -272,7 +273,7 @@ export default function Flows({
 
   const media = query.data?.media ?? [];
   const prefs = query.data?.prefs;
-  const flows = query.data?.flows ?? [];
+  const flows = useMemo(() => query.data?.flows ?? [], [query.data?.flows]);
   const report = query.data?.report;
   // Contas já usadas em outro fluxo continuam selecionáveis; o marcador serve
   // apenas para o usuário saber que o perfil está compartilhado entre fluxos.
@@ -331,7 +332,7 @@ export default function Flows({
     [eligibleAccounts, accountMeta, accountFolders],
   );
   const syncFlow = flows.find(flow => flow.id === syncFlowId);
-  const syncCandidates = eligibleAccounts.filter(account =>
+  const syncCandidates = accounts.filter(account =>
     // Adding accounts to an existing Reels Teste flow keeps the 200+ rule even
     // when the editor itself is in the standard mode.
     (!syncFlow?.settings.trialReels ||
@@ -615,9 +616,7 @@ export default function Flows({
         activeUploadWorkers.current -= 1;
         if (pendingUploads.current.length > 0 && activeUploadWorkers.current < FLOW_UPLOAD_CONCURRENCY) {
           void runUploadWorker();
-          return;
-        }
-        if (activeUploadWorkers.current === 0 && pendingUploads.current.length === 0) {
+        } else if (activeUploadWorkers.current === 0 && pendingUploads.current.length === 0) {
           const { saved, errors } = batchCounters.current;
           batchCounters.current = { saved: 0, errors: 0 };
           if (saved) toast.success(`${saved} mídia(s) pronta(s) para publicar.`);
@@ -728,7 +727,7 @@ export default function Flows({
 
     setRepeat(s.repeat ?? "once");
     const hasRest = Boolean(
-      s.restMinutes && s.restMinutes > 0 && s.batchSize && s.batchSize < 500,
+      s.restMinutes && s.restMinutes > 0 && s.batchSize && s.batchSize <= 500,
     );
     setBatchRest(hasRest);
     if (hasRest) {
@@ -736,7 +735,7 @@ export default function Flows({
       setRestMinutes(s.restMinutes ?? 20);
     }
     setAvoidReuse(s.avoidReuse ?? false);
-    setCoverId(s.coverId ?? null);
+    setCoverId(media.find(m => m.id === s.coverId && m.kind === "cover")?.id ?? null);
     setWhen("now");
     setStart("");
     setActiveTool("none");
@@ -744,6 +743,8 @@ export default function Flows({
     setWorkspace("composer");
     toast.success("Configurações carregadas no editor.");
   }
+
+  const startMs = flowStartMs(start, scheduleMode === "slots" ? timeZone : undefined);
 
   function submit() {
     unlockAudio();
@@ -754,6 +755,20 @@ export default function Flows({
             ? "Selecione ao menos uma conta com mais de 200 seguidores e um vídeo MP4 para Reels Teste."
             : "Selecione ao menos uma conta ativa e uma mídia.",
         );
+      if (uploadInProgress || activeUploadWorkers.current || pendingUploads.current.length)
+        throw new Error("Aguarde a conclusão dos uploads antes de criar o fluxo.");
+      if (available.length !== accountIds.length)
+        throw new Error("Uma conta selecionada ficou indisponível. Revise as contas do fluxo.");
+      if (new Set(picked.map(m => m.url)).size !== picked.length)
+        throw new Error("O mesmo arquivo foi selecionado mais de uma vez. Revise as mídias.");
+      const videoCount = picked.filter(m => /\.mp4$/i.test(m.url)).length;
+      if (kind === "posts" && format === "Reel" && videoCount !== picked.length)
+        throw new Error("Para publicar como Reel, selecione apenas vídeos MP4.");
+      if (kind === "posts" && format === "Feed" && videoCount)
+        throw new Error("Para publicar no Feed, selecione apenas imagens JPEG.");
+      const reelCover = kind === "posts" && videoCount ? coverId : null;
+      if (reelCover && !media.some(m => m.id === reelCover && m.kind === "cover"))
+        throw new Error("A capa selecionada não está mais disponível. Revise a capa do Reel.");
       let slotList: string[] | null = null;
       if (scheduleMode === "slots") {
         try {
@@ -768,7 +783,7 @@ export default function Flows({
       } else if (gap * unit < 3 || !Number.isFinite(gap * unit)) {
         throw new Error("O intervalo mínimo é de 3 minutos.");
       }
-      if (when === "schedule" && (!start || Date.parse(start) <= Date.now()))
+      if (when === "schedule" && (!Number.isFinite(startMs) || startMs <= Date.now()))
         throw new Error("Escolha uma data futura.");
       const input: FlowInput = {
         id: flowId,
@@ -786,21 +801,17 @@ export default function Flows({
           .split("\n---\n")
           .map((v) => v.trim())
           .filter(Boolean),
-        startAt: when === "schedule" ? new Date(start).toISOString() : null,
-        coverId,
+        startAt: when === "schedule" ? new Date(startMs).toISOString() : null,
+        coverId: reelCover,
         ...(isTrialFlow ? { trialReels: true, trialGraduation } : {}),
         ...(slotList
           ? { schedule: "slots" as const, slots: slotList, timeZone }
           : {}),
-        ...(report
-          ? {
-              repeat,
-              batchSize: batchRest ? batchSize : 500,
-              restMinutes: batchRest ? restMinutes : 0,
-              avoidReuse,
-              folderCaptions: folderPools,
-            }
-          : {}),
+        repeat,
+        batchSize: batchRest ? batchSize : 500,
+        restMinutes: batchRest ? restMinutes : 0,
+        avoidReuse,
+        folderCaptions: folderPools,
       };
       await createFlow(input);
       setFlowId(crypto.randomUUID());
@@ -819,9 +830,9 @@ export default function Flows({
   function nextSlotPreview() {
     if (scheduleMode !== "slots" || !picked.length) return [];
     try {
-      const from =
-        when === "schedule" && start ? Date.parse(start) : Date.now() + 60000;
-      if (!Number.isFinite(from) || from <= Date.now()) return [];
+      const now = Date.now();
+      const from = when === "schedule" ? startMs : now + 1;
+      if (!Number.isFinite(from) || from <= now) return [];
       return slotInstants(
         Math.min(3, picked.length),
         from,
@@ -842,8 +853,27 @@ export default function Flows({
     setActiveTool((current) => (current === tool ? "none" : tool));
   }
 
+  async function updateCampaigns(targets: Flow[], action: "cancel" | "delete") {
+    const run = action === "cancel" ? cancelFlow : deleteFlow;
+    let failed = 0;
+    for (const flow of targets) {
+      try {
+        await run(flow.id);
+      } catch {
+        failed++;
+      }
+    }
+    await onCreated();
+    if (failed) {
+      toast.error(`Não foi possível confirmar a operação em ${failed} de ${targets.length} campanha(s). Confira a lista atualizada.`);
+    } else {
+      toast.success(action === "cancel" ? "Todos os fluxos ativos foram cancelados." : "Fluxos encerrados apagados.");
+    }
+  }
+
   function handleCancelFlow(flowIdToCancel: string) {
     void perform(async () => {
+      await cancelFlow(flowIdToCancel);
       cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
         key,
         (previous) =>
@@ -864,7 +894,6 @@ export default function Flows({
               }
             : previous,
       );
-      await cancelFlow(flowIdToCancel);
       await onCreated();
       toast.success("Fluxo cancelado e envios pendentes interrompidos.");
     });
@@ -872,6 +901,7 @@ export default function Flows({
 
   function handleDeleteFlow(flowIdToDelete: string) {
     void perform(async () => {
+      await deleteFlow(flowIdToDelete);
       cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
         key,
         (previous) =>
@@ -890,7 +920,6 @@ export default function Flows({
               }
             : previous,
       );
-      await deleteFlow(flowIdToDelete, user?.id);
       await onCreated();
       toast.success("Fluxo apagado com sucesso.");
     });
@@ -1032,11 +1061,16 @@ export default function Flows({
           <Button disabled={busy || !syncAccountIds.length || syncFlow?.state !== "active"} onClick={() => {
             if (!syncFlowId) return;
             void perform(async () => {
-              await addFlowAccounts(syncFlowId, syncAccountIds);
+              if (syncAccountIds.some(id => !syncCandidates.some(account => account.id === id)))
+                throw new Error("As contas disponíveis mudaram. Revise a seleção antes de sincronizar.");
+              const result = await addFlowAccounts(syncFlowId, syncAccountIds);
               await onCreated();
               setSyncFlowId(null);
               setSyncAccountIds([]);
-              toast.success("Contas conectadas. A próxima postagem será ignorada para essas contas; elas começam na seguinte.");
+              if (!result.added) toast.info("Essas contas já estavam no fluxo.");
+              else if (!result.queued && syncFlow?.settings.repeat !== "loop")
+                toast.info("Contas conectadas. Não restam postagens após o horário de entrada.");
+              else toast.success("Contas conectadas. Elas começam após a próxima postagem.");
             });
           }}>Sincronizar contas</Button>
         </DialogContent>
@@ -1053,6 +1087,9 @@ export default function Flows({
             <DialogTitle className="text-sm font-semibold">
               Detalhes da mídia
             </DialogTitle>
+            <DialogDescription className="sr-only">
+              Confira a prévia e edite a pasta ou a legenda desta mídia.
+            </DialogDescription>
           </DialogHeader>
           {inspector && (
             <div className="space-y-4">
@@ -2575,7 +2612,9 @@ export default function Flows({
               )}
 
               <p className="text-xs text-muted-foreground">
-                Proteção anti-spam automática: a cada postagem, o sistema sorteia de 1 a 15 minutos após o horário programado, de forma independente para cada conta.
+                Cada postagem recebe um atraso de 1 a 15 minutos. A fila mantém a ordem dos vídeos e
+                respeita o intervalo do fluxo e o mínimo de 3 minutos por conta entre fluxos.
+                Vídeos que perderem a janela passam para os próximos horários disponíveis.
               </p>
             </div>
 
@@ -2647,12 +2686,12 @@ export default function Flows({
 
               {!report && (
                 <p role="status" className="text-[11px] text-muted-foreground">
-                  Loop e histórico avançado indisponíveis no momento; fluxos simples operam normalmente.
+                  O histórico avançado está indisponível no momento. As regras do fluxo continuam valendo.
                 </p>
               )}
 
               <fieldset
-                disabled={busy || !report}
+                disabled={busy}
                 className="ig-check-list border-0 p-0 m-0"
               >
                 <legend className="sr-only">Automação e proteção</legend>
@@ -3066,7 +3105,7 @@ export default function Flows({
               {when === "schedule" && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Label htmlFor="flow-start" className="text-xs text-muted-foreground">
-                    Início do fluxo
+                    Início do fluxo{scheduleMode === "slots" ? ` (${timeZone})` : ""}
                   </Label>
                   <Input
                     id="flow-start"
@@ -3097,6 +3136,7 @@ export default function Flows({
                 className="w-full"
                 disabled={
                   busy ||
+                  uploadInProgress ||
                   !picked.length ||
                   !available.length ||
                   (scheduleMode === "gap"
@@ -3281,13 +3321,7 @@ export default function Flows({
                           f.state === "active" ||
                           f.state === "paused",
                       );
-                      await Promise.all(
-                        activeTargets.map((f) =>
-                          cancelFlow(f.id).catch(() => null),
-                        ),
-                      );
-                      await onCreated();
-                      toast.success("Todos os fluxos ativos foram cancelados.");
+                      await updateCampaigns(activeTargets, "cancel");
                     })
                   }
                 >
@@ -3307,11 +3341,7 @@ export default function Flows({
                         (f) =>
                           f.state === "stopped" || f.state === "completed",
                       );
-                      for (const f of doneTargets) {
-                        await deleteFlow(f.id, user?.id);
-                      }
-                      await onCreated();
-                      toast.success("Fluxos encerrados apagados.");
+                      await updateCampaigns(doneTargets, "delete");
                     })
                   }
                 >

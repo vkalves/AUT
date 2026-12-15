@@ -15,7 +15,8 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: (table: str
   };
   return query;
 } } }));
-import { mediaInUse, deleteMedia, loadLibraryMedia } from "./flows-api";
+import { publisherRequest } from "./api";
+import { deleteFlow, mediaInUse, deleteMedia, loadLibraryMedia } from "./flows-api";
 beforeEach(() => { vi.clearAllMocks(); mocks.filters.length = 0; mocks.results = Array.from({ length: 5 }, () => ({ data: [], error: null })); });
 describe("media reference protection", () => {
   it("loads every library page before duplicate analysis", async () => {
@@ -45,4 +46,10 @@ describe("media reference protection", () => {
     await expect(deleteMedia("media", "storage://user/image.jpg", "user")).rejects.toThrow("Não foi possível verificar");
     expect(mocks.remove).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a flow visible when the server cannot confirm deletion", async () => {
+  vi.mocked(publisherRequest).mockRejectedValueOnce(new Error("offline"));
+  await expect(deleteFlow("campaign")).rejects.toThrow("offline");
+  expect(mocks.filters).toEqual([]);
 });

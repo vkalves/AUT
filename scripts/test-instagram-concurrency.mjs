@@ -24,6 +24,7 @@ const sql = (query) =>
     "-i",
     name,
     "psql",
+    "-v", "ON_ERROR_STOP=1",
     "-U",
     "postgres",
     "-At",
@@ -48,7 +49,7 @@ try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
-      await run(["exec", name, "pg_isready", "-U", "postgres"]);
+      await run(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]);
       ready = true;
       break;
     } catch {
@@ -61,12 +62,23 @@ try {
       read("supabase/migrations/20261113123501_gap_account_delay.sql") +
       read("supabase/migrations/20261113134117_scalable_instagram_flows.sql") +
       `
+    alter table ig_flows add column created_at timestamptz default now();
+    alter table ig_publication_jobs add column container_id text,add column created_at timestamptz default now(),add column media_id text;
+    alter table ig_publisher_connections add column publish_retry_at timestamptz default '-infinity',add column provider text default 'facebook',add column meta_app_id uuid;
+    create table ig_flow_shared_accounts(flow_id uuid,account_id uuid,account_owner uuid);
+    create table ig_meta_apps(id uuid,user_id uuid,app_id text);
+    create function avanca_account_status(uuid) returns text language sql as $$ select 'approved'::text $$;` +
+      read("supabase/migrations/20261116191940_flow_queue_recovery.sql") +
+      read("supabase/migrations/20261213000000_fix_flow_loop_and_claim_fairness.sql") +
+      read("supabase/migrations/20261214000001_flow_delivery_windows.sql") +
+      read("supabase/migrations/20261214000002_flow_account_cycles.sql") +
+      `
     insert into ig_flows(id,user_id,settings)
     select md5('flow-'||f)::uuid,md5('owner-'||f)::uuid,jsonb_build_object('gapMinutes',3,'accountIds','[]'::jsonb) from generate_series(1,10) f;
     insert into ig_publisher_connections(account_id,user_id)
     select md5('account-'||a)::uuid,md5('owner-'||((a-1)/20+1))::uuid from generate_series(1,200) a;
     insert into ig_publication_jobs(user_id,account_id,flow_id,format,media_urls,scheduled_at,flow_base_at)
-    select c.user_id,c.account_id,f.id,'Reel',array['load-'||n||'.mp4'],now()-interval '2 hours'+n*interval '1 minute',now()-interval '2 hours'+n*interval '1 minute'
+    select c.user_id,c.account_id,f.id,'Reel',array['load-'||n||'.mp4'],now()-interval '10 minutes'+n*interval '3 minutes',now()-interval '10 minutes'+n*interval '3 minutes'
     from ig_publisher_connections c join ig_flows f on f.user_id=c.user_id cross join generate_series(1,100) n;`,
   );
   const start = Date.now();
@@ -75,7 +87,7 @@ try {
   await Promise.all(Array.from({ length: 32 }, async () => {
     for (let batch = 0; batch < 2; batch++) {
       const result = await sql(
-        "begin; select id||','||account_id from ig_claim_job(gen_random_uuid()); select pg_sleep(0.15); commit;",
+        "begin; select id||','||account_id from ig_claim_job_partition(gen_random_uuid(),0,1); select pg_sleep(0.15); commit;",
       );
       calls++;
       claims.push(...result.split("\n").filter((line) => line.includes(",")));
@@ -94,6 +106,25 @@ try {
     )).trim(),
     "0",
   );
+  // Competing workers with a copy of the same lease must get exactly
+  // one positive authorization for the external call.
+  const [job] = claims[0].split(",");
+  const lease = (await sql(`select lock_token from ig_publication_jobs where id='${job}'`)).trim();
+  const starts = await Promise.all(Array.from({ length: 8 }, () =>
+    sql(`select ig_begin_flow_publication('${job}','${lease}')`)));
+  const authorizations = starts.filter(result => result.trim() === "t").length;
+  assert.equal(authorizations, 1, "The same publication was authorized more than once or blocked");
+  // Same-account competing campaigns must still wait after the lease is released.
+  await sql(`
+    update ig_publication_jobs set status='published',published_at=now() where status='processing';
+    insert into ig_flows(id,user_id,settings)
+    select gen_random_uuid(),user_id,'{"gapMinutes":3,"second":true}' from ig_flows;
+    insert into ig_publication_jobs(user_id,account_id,flow_id,format,media_urls,scheduled_at,flow_base_at)
+    select c.user_id,c.account_id,f.id,'Reel',array['other.mp4'],now(),now()
+    from ig_publisher_connections c join ig_flows f on f.user_id=c.user_id and f.settings ? 'second'
+    where c.last_worker_at is not null;
+    update ig_publisher_connections set paused=true where last_worker_at is null;`);
+  assert.equal((await sql("select count(*) from ig_claim_job_partition(gen_random_uuid(),0,1)")).trim(), "0");
   console.log(
     JSON.stringify({
       queuedJobs: 20000,
@@ -102,6 +133,8 @@ try {
       claimCalls: calls,
       claimedAccounts: accounts.length,
       duplicateLeases: 0,
+      concurrentDispatchAttempts: starts.length,
+      authorizations,
       elapsedSeconds: (Date.now() - start) / 1000,
     }),
   );
