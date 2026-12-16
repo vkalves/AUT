@@ -55,6 +55,7 @@ export async function getTikTokVideo(
     const media = await fetch(source.urls[0], options);
     if (media.status === 200) return await receive(media, source.id, Number(media.headers.get("content-length")), progress);
     await media.body?.cancel();
+    if (media.status === 429) throw new Error(errors.busy);
   } catch (error) {
     if (signal.aborted || (error instanceof Error && [errors.too_large, errors.busy].includes(error.message))) throw error;
   }

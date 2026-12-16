@@ -89,6 +89,13 @@ describe("TikWM", () => {
     expect(await (await request()).json()).toEqual({error:"provider_unavailable"});
     expect(net).toHaveBeenCalledTimes(2);
   });
+  it("respeita o limite de consultas sem repetir a busca no servidor", async () => {
+    for (const responses of [[new Response(null, {status:429})], [info(), new Response(null, {status:429})]]) {
+      const net = fakeNetwork(...responses);
+      await expect(getTikTokVideo(videoUrl, "owner", new AbortController().signal, vi.fn())).rejects.toThrow("limitou");
+      expect(net).toHaveBeenCalledTimes(responses.length);
+    }
+  });
   it("busca pelo navegador sem cookies, credenciais, rastreamento ou referer",async()=>{
     const net = fakeNetwork(info(),media());
     const file = await getTikTokVideo(videoUrl+"?track=abc","owner",new AbortController().signal,vi.fn());
