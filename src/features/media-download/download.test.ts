@@ -70,13 +70,60 @@ describe("TikTok download Worker", () => {
   it("fails closed on login redirects, a private account, a disabled download or a mismatched ID", async () => {
     for (const response of [Response.redirect("https://www.tiktok.com/login"),page({},10216),
       page({author:{privateAccount:true}}),page({allowDownload:false}),page({downloadSetting:3}),
-      page({author:{downloadSetting:3},allowDownload:true}),page({item_control:{can_download:false}}),
+      page({authorStats:{privateAccount:true}}),page({item_control:{can_download:false}}),
       page({forFriend:true}),page({isProhibited:true}),page({isReviewing:true}),
       page({id:"9012345678901234567"}),page({video:{playAddr:mediaUrl}}),new Response("<html>login required</html>")]) {
       const net = fakeNetwork(auth(),response);
       expect((await request()).ok).toBe(false);
       expect(net).toHaveBeenCalledTimes(2);
     }
+  });
+  it.each([3, "3", "unknown"])("uses a video's dedicated download URL despite profile setting %s", async setting => {
+    const url = "https://v16-webapp-prime.tiktok.com/video/download";
+    const net = fakeNetwork(auth(), page({
+      author: { privateAccount: false, downloadSetting: setting },
+      item_control: { can_repost: true },
+      video: { downloadAddr: url, playAddr: mediaUrl },
+    }), media());
+    const result = await request();
+    expect(result.status).toBe(200);
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(mp4);
+    expect(net.mock.calls.slice(2).map(([target]) => target)).toEqual([url]);
+  });
+  it("uses explicit video permission and parses serialized flags", async () => {
+    fakeNetwork(auth(), page({
+      author: {downloadSetting:3}, allowDownload:true,
+      video:{download:{forbidden:"false"},playAddr:mediaUrl},
+    }), media());
+    expect((await request()).status).toBe(200);
+  });
+  it("preserves explicit denials even when the response has a media URL", async () => {
+    for (const flags of [
+      {allowDownload:false}, {allowDownload:"false"}, {item_control:{can_download:0}},
+      {downloadSetting:"3"}, {video:{download:{forbidden:true,url:mediaUrl}}},
+    ]) {
+      const net = fakeNetwork(auth(), page({author:{downloadSetting:0}, ...flags}));
+      const result = await request();
+      expect(result.status).toBe(403);
+      expect(await result.json()).toEqual({error:"disabled"});
+      expect(net).toHaveBeenCalledTimes(2);
+    }
+  });
+  it("does not infer permission or creator intent from a playback URL and profile setting", async () => {
+    const net = fakeNetwork(auth(), page({author:{downloadSetting:3}, video:{playAddr:mediaUrl}}));
+    const result = await request();
+    expect(result.status).toBe(422);
+    expect(await result.json()).toEqual({error:"no_download"});
+    expect(net).toHaveBeenCalledTimes(2);
+  });
+  it("does not switch to playback after a CDN rejection without video permission", async () => {
+    const net = fakeNetwork(auth(), page({author:{downloadSetting:3}, video:{
+      downloadAddr:mediaUrl, playAddr:"https://v16.tiktokcdn.com/preview",
+    }}), new Response(null,{status:403}));
+    const result = await request();
+    expect(result.status).toBe(422);
+    expect(await result.json()).toEqual({error:"media_unavailable"});
+    expect(net).toHaveBeenCalledTimes(3);
   });
   it("does not follow login redirects or forward the token beyond the access check",async()=>{
     const net = fakeNetwork(Response.redirect("https://example.test/auth"));

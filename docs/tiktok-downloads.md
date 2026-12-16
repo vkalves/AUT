@@ -11,6 +11,8 @@ A adaptação em TypeScript roda no Worker da Cloudflare, sem executar processos
 
 A estrutura pública da página pode mudar. Se o TikTok exigir login, verificação adicional, restringir o download ou limitar requisições, o módulo pode recusar o link. Vídeos privados, transmissões e carrosséis de fotos estão fora do escopo.
 
+O campo `author.downloadSetting` representa uma configuração do perfil. Há [exemplos públicos](https://github.com/dmtrung14/tiktok-techjam24-factcheck/blob/8b6883679c088cb2e2815bc5f9c98772b2d8f0f2/backend/data/sample.json) em que o valor 3 aparece junto com um endereço de download. O módulo verifica as restrições do vídeo antes de usar `video.downloadAddr` ou `video.download.url`. Para usar `playAddr`, exige permissão explícita no próprio vídeo. A interface distingue restrições explícitas, ausência de um endereço para download e falhas na entrega do arquivo.
+
 ## Destinos
 
 O navegador valida o tamanho e a estrutura do MP4 antes de liberar a prévia. O download local usa o arquivo recebido. O envio ao Fluxo passa por `addMedia`, que limpa a mídia, usa o armazenamento configurado e registra o arquivo na biblioteca com categoria e pasta. Essa ação não cria nem altera agendamentos.

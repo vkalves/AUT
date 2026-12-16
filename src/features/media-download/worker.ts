@@ -37,6 +37,12 @@ async function limitedText(source: Request | Response, limit: number) {
   }
 }
 
+function flag(value: unknown): boolean | undefined {
+  if (value === true || value === 1 || value === "1" || value === "true") return true;
+  if (value === false || value === 0 || value === "0" || value === "false") return false;
+  return undefined;
+}
+
 function extractMedia(html: string, id: string) {
   const scripts = html.matchAll(/<script\b[^>]*\bid=["'](__UNIVERSAL_DATA_FOR_REHYDRATION__|SIGI_STATE|sigi-persisted-data)["'][^>]*>([\s\S]*?)<\/script>/gi);
   for (const [, name, raw] of scripts) {
@@ -49,14 +55,19 @@ function extractMedia(html: string, id: string) {
     if (!item) continue;
     if (String(item.id) !== id || item.privateItem || item.secret || item.author?.privateAccount ||
         item.forFriend || item.isProhibited || item.isReviewing || item.isContentClassified || item.imagePost || item.isAd) throw new Error("unavailable");
-    const permissions = [item.downloadSetting, item.author?.downloadSetting];
-    if (item.video?.download?.forbidden || item.allowDownload === false || item.item_control?.can_download === false ||
-        item.authorStats?.privateAccount || permissions.some(value => value != null && Number(value) !== 0)) {
+    if (item.authorStats?.privateAccount) throw new Error("unavailable");
+    // author.downloadSetting describes the profile. Even a value of 3 can
+    // accompany a dedicated downloadAddr for this specific public item.
+    const video = item.video;
+    const allowed = [flag(item.allowDownload), flag(item.item_control?.can_download)];
+    const setting = item.downloadSetting;
+    if (flag(video?.download?.forbidden) === true || allowed.includes(false) ||
+        setting === 3 || setting === "3") {
       throw new Error("disabled");
     }
-    const video = item.video;
     const candidates = [video?.downloadAddr, video?.download?.url];
-    if (item.allowDownload === true || item.item_control?.can_download === true || item.downloadSetting === 0) {
+    // A public playback URL by itself is not a download permission.
+    if (allowed.includes(true) || setting === 0 || setting === "0") {
       if (Array.isArray(video?.playAddr)) candidates.push(...video.playAddr.map((entry: {src?:string}) => entry?.src));
       else candidates.push(video?.playAddr);
     }
@@ -66,6 +77,7 @@ function extractMedia(html: string, id: string) {
       try { urls.add(mediaURL(candidate).href); } catch { continue; }
     }
     if (urls.size) return [...urls].slice(0, 3);
+    if (video?.playAddr && !candidates.some(Boolean)) throw new Error("no_download");
     throw new Error("unavailable");
   }
   throw new Error("unavailable");
@@ -169,9 +181,11 @@ export async function downloadTikTok(request: Request, api: string, key: string)
       const video = await streamVideo(url, page.id, page.referer, signal);
       if (video) return video;
     }
+    return fail("media_unavailable", 422);
   } catch (error) {
     if (error instanceof Error && error.message === "busy") return fail("busy", 429);
     if (error instanceof Error && error.message === "disabled") return fail("disabled", 403);
+    if (error instanceof Error && error.message === "no_download") return fail("no_download", 422);
     if (error instanceof Error && error.name === "TimeoutError") return fail("timeout", 504);
   }
   return fail("unavailable", 422);
