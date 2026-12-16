@@ -14,6 +14,7 @@ function show(returnTo?: string) {
   return render(<MemoryRouter initialEntries={[{ pathname: "/auth", state: { returnTo } }]}><Routes>
     <Route path="/auth" element={<Auth />} />
     <Route path="/avanca/integracao" element={<h1>Integração retomada</h1>} />
+    <Route path="/avanca/baixar-midias" element={<h1>Baixar mídias</h1>} />
     <Route path="/avanca" element={<h1>Workspace autenticado</h1>} />
   </Routes></MemoryRouter>);
 }
@@ -47,8 +48,9 @@ describe("Avança — contrato do formulário de acesso", () => {
     fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
     fireEvent.click(screen.getByRole("button", { name: "Esqueceu a senha?" }));
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Enviar link de recuperação" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar código de recuperação" }));
     await waitFor(() => expect(auth.resetPassword).toHaveBeenCalledWith("qa@example.test"));
+    expect(await screen.findByLabelText("Nova senha")).toBeRequired();
     fireEvent.click(screen.getByRole("button", { name: /Voltar ao login/ }));
     expect(screen.getByLabelText("Senha")).toBeInTheDocument();
   });
@@ -63,10 +65,13 @@ describe("Avança — contrato do formulário de acesso", () => {
   });
 });
 
-it("resumes the companion integration after signing in", async () => {
-  show("/avanca/integracao?expected_username=same.account");
+it.each([
+  ["/avanca/integracao?expected_username=same.account", "Integração retomada"],
+  ["/avanca/baixar-midias", "Baixar mídias"],
+])("retoma %s após o login", async (destination, heading) => {
+  show(destination);
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "qa@example.test" } });
   fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "test-only-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
-  await screen.findByRole("heading", { name: "Integração retomada" });
+  await screen.findByRole("heading", { name: heading });
 });

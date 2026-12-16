@@ -1,0 +1,23 @@
+# Baixar mídias do TikTok
+
+O módulo fica em `/avanca/baixar-midias`. Exige uma conta aprovada e um link HTTPS de um vídeo público que o usuário tenha autorização para baixar. Aceita links completos, links compartilhados com texto, `vm.tiktok.com`, `vt.tiktok.com` e caminhos `/t/`. Limite de 100 MiB por MP4.
+
+## Referências no GitHub
+
+- [n0l3r/tiktok-downloader — servidor web](https://github.com/n0l3r/tiktok-downloader/blob/1eb1274e487a69c15e02a0431d37c6ac2caa1683/web-server/server.js) (MIT). Referência para o fluxo de uma URL por vez e transferência do vídeo ao navegador.
+- [yt-dlp — extrator do TikTok](https://github.com/yt-dlp/yt-dlp/blob/484e9d210aa1133f5dd59c27276526089cdf71c2/yt_dlp/extractor/tiktok.py) (Unlicense). Base para interpretar o JSON público da página e localizar os endereços de mídia.
+
+A adaptação em TypeScript roda no Worker da Cloudflare, sem executar processos externos ou depender de uma API de download. O navegador envia o link ao endpoint de mesma origem `POST /api/download-tiktok`. O Worker confere a sessão em `app-admin`, restringe os redirecionamentos e envia o vídeo em fluxo contínuo. A credencial da Avança fica restrita à verificação de acesso. Não registre tokens, links assinados ou o texto compartilhado nos logs.
+
+A estrutura pública da página pode mudar. Se o TikTok exigir login, verificação adicional, restringir o download ou limitar requisições, o módulo pode recusar o link. Vídeos privados, transmissões e carrosséis de fotos estão fora do escopo.
+
+## Destinos
+
+O navegador valida o tamanho e a estrutura do MP4 antes de liberar a prévia. O download local usa o arquivo recebido. O envio ao Fluxo passa por `addMedia`, que limpa a mídia, usa o armazenamento configurado e registra o arquivo na biblioteca com categoria e pasta. Essa ação não cria nem altera agendamentos.
+
+## Verificação
+
+1. Rode `npm test -- src/features/media-download src/pages/MediaDownloads.test.tsx src/components/layout/AppLayout.test.tsx src/lib/integration-return.test.ts src/pages/Auth.test.tsx`. Os testes de rede simulam as respostas externas.
+2. Rode `npm run build` e valide o Worker com `wrangler deploy --dry-run`. Para testar a rota completa localmente, use `wrangler dev` com os serviços de teste. O servidor Vite sozinho só atende o frontend.
+3. Com uma conta de teste e um vídeo próprio com download permitido, confira um link completo e um curto. Verifique a reprodução do MP4 salvo no dispositivo e a ausência de novos registros na biblioteca.
+4. Escolha categoria e pasta, envie uma vez e confirme um único registro em Modo Fluxo, sem alterações nos fluxos ativos. Confira também cancelamento, arquivo inválido e falha de armazenamento.

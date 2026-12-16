@@ -14,6 +14,7 @@ import {
   Instagram,
   X,
   PlugZap,
+  Download,
   CalendarClock,
   Film,
   UserRound,
@@ -53,6 +54,7 @@ const agoniaSections: NavSection[] = [
     items: [
       { title: "Dashboard", path: "/avanca", icon: LayoutDashboard, exact: true },
       { title: "Modo Fluxo", path: "/avanca/fluxos", icon: Layers },
+      { title: "Baixar mídias", path: "/avanca/baixar-midias", icon: Download },
       { title: "Conectar", path: "/avanca/conectar", icon: PlugZap },
       { title: "Meta Developer", path: "/avanca/meta-developer", icon: Code2 },
     ],

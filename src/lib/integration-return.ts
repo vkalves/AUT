@@ -1,6 +1,7 @@
 // TypeScript / integration-return.ts / browser / bounded companion sign-in handoff
 export function integrationReturnPath(value: unknown): string {
   if (typeof value !== "string" || value.length > 200) return "/avanca";
+  if (value === "/avanca/baixar-midias") return value;
   try {
     const url = new URL(value, "https://local.invalid");
     if (!value.startsWith("/") || value.startsWith("//") || url.origin !== "https://local.invalid" || url.pathname !== "/avanca/integracao" || url.hash) return "/avanca";

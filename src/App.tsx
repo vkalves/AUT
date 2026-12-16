@@ -20,6 +20,7 @@ import { toast } from "sonner";
 
 const PublicInfo = lazy(() => import("./pages/PublicInfo"));
 const InstagramConnect = lazy(() => import("./pages/InstagramConnect"));
+const MediaDownloads = lazy(() => import("./pages/MediaDownloads"));
 const Agonia = lazy(() => import("./pages/Agonia"));
 const AutomationIntegration = lazy(() => import("./pages/AutomationIntegration"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -76,6 +77,7 @@ const App = () => (
               <Route path="/instagram/conectar" element={<InstagramConnect />} />
               <Route path="/" element={<Navigate to="/avanca" replace />} />
               <Route path="/avanca" element={<ProtectedRoute><Agonia /></ProtectedRoute>} />
+              <Route path="/avanca/baixar-midias" element={<ProtectedRoute><MediaDownloads /></ProtectedRoute>} />
               <Route path="/avanca/integracao" element={<ProtectedRoute><AutomationIntegration /></ProtectedRoute>} />
               <Route path="/avanca/stories-link" element={<Navigate to="/avanca/stories" replace />} />
               <Route path="/avanca/:section" element={<ProtectedRoute><Agonia /></ProtectedRoute>} />

@@ -154,6 +154,13 @@ async function loadFollowerCounts(
   return fromSnapshots ?? fromView;
 }
 
+export async function loadFlowFolders(userId: string) {
+  const { data, error } = await db.from("ig_flow_preferences")
+    .select("folders").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error("Não foi possível carregar as pastas.");
+  return (data as Pick<Prefs, "folders"> | null)?.folders ?? [];
+}
+
 export async function loadFlowData(userId: string) {
   const [media, prefs, flows, report, followers] = await Promise.all([
     readPages<Media>(async (from,to) => {

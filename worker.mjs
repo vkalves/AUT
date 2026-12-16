@@ -1,3 +1,5 @@
+import { downloadTikTok } from "./src/features/media-download/worker.ts";
+
 const DEFAULT_API_BASE_URL = "https://u1qlecg8vl.execute-api.us-east-2.amazonaws.com";
 const DEFAULT_CLIENT_KEY = "5vv5jjam04u8kqbfn9c4guhjv6";
 const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
@@ -211,6 +213,10 @@ async function fetchAsset(env, request, targetPath) {
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+
+    if (pathname === "/api/download-tiktok") {
+      return downloadTikTok(request, apiBaseUrl(env), apiClientKey(env));
+    }
 
     if (pathname === "/api/p" || pathname === "/api/p/") {
       return handlePublicMedia(request, env);
