@@ -5,8 +5,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MAX_VIDEO_BYTES } from "@/features/media-download/tiktok";
-import { getTikTokVideo, validateMP4 } from "@/features/media-download/client";
+import { getTikTokVideo } from "@/features/media-download/client";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 
 const mb = (bytes: number) => (bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB";
@@ -22,10 +21,9 @@ function Downloader({ userId }: { userId: string }) {
   const [video, setVideo] = useState<{ file: File; url: string }>();
   const [kind, setKind] = useState<"posts" | "stories">("posts");
   const [folder, setFolder] = useState("");
-  const [stage, setStage] = useState<"fetch" | "save" | "open" | null>(null);
+  const [stage, setStage] = useState<"fetch" | "save" | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [alternate, setAlternate] = useState(false);
   const [saved, setSaved] = useState(false);
   const controller = useRef<AbortController>();
   const saving = useRef(false);
@@ -46,41 +44,25 @@ function Downloader({ userId }: { userId: string }) {
     setInput(value);
     setVideo(undefined);
     setFolder("");
-    setAlternate(false);
     setError("");
     setMessage("");
     setSaved(false);
   }
 
-  async function openMP4(file: File) {
-    if (controller.current || saving.current || stage || video) return;
-    if (!/\.mp4$/i.test(file.name)) return setError("Escolha um arquivo com extensão .mp4.");
-    changeLink("");
-    if (file.size > MAX_VIDEO_BYTES) return setError("O vídeo ultrapassa o limite de 100 MB.");
-    setStage("open");
-    try {
-      await validateMP4(file);
-      setVideo({file, url: URL.createObjectURL(file)});
-    } catch { setError("Escolha um arquivo MP4 válido e completo."); }
-    finally { setStage(null); }
-  }
-
-  async function prepare(provider = false) {
+  async function prepare() {
     if (video || stage || controller.current || saving.current || !input.trim()) return;
     const job = new AbortController();
     controller.current = job;
     const timer = window.setTimeout(() => job.abort("timeout"), 130000);
     setStage("fetch");
     setError("");
-    setAlternate(false);
-    setMessage(provider ? "Buscando vídeo pelo TikWM…" : "Buscando vídeo no TikTok…");
+    setMessage("Buscando vídeo pelo TikWM…");
     try {
       const file = await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
         setMessage(total ? `Recebendo ${mb(bytes)} de ${mb(total)}` : `Recebendo ${mb(bytes)}`);
-      }, provider);
+      });
       if (!job.signal.aborted) setVideo({ file, url: URL.createObjectURL(file) });
     } catch (e) {
-      if (e instanceof Error && "retryProvider" in e && e.retryProvider && !job.signal.aborted) setAlternate(true);
       if (job.signal.reason === "timeout") setError("O download demorou demais. Tente novamente.");
       else if (!job.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError)
         ? e.message : "A transferência foi interrompida. Verifique a conexão e tente novamente.");
@@ -119,7 +101,7 @@ function Downloader({ userId }: { userId: string }) {
     <section className="mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-10" aria-label="Baixar mídias">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Baixar mídias</h1>
-        <p className="text-sm text-muted-foreground">Baixe um vídeo público do TikTok ou salve na biblioteca do Modo Fluxo.</p>
+        <p className="text-sm text-muted-foreground">A busca envia o link público do TikTok ao TikWM, sem compartilhar suas credenciais da Avança.</p>
       </header>
       <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void prepare(); }}>
         <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok</label>
@@ -131,7 +113,7 @@ function Downloader({ userId }: { userId: string }) {
             <X className="mr-2 h-4 w-4"/>Novo vídeo
           </Button> : stage === "fetch" ?
             <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>Cancelar</Button> :
-            <Button type="submit" disabled={!!stage || !input.trim()}><Video className="mr-2 h-4 w-4"/>Buscar vídeo</Button>}
+            <Button type="submit" disabled={!!stage || !input.trim()}><Video className="mr-2 h-4 w-4"/>Buscar pelo TikWM</Button>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>MP4 de até 100 MB · Use apenas vídeos que você tem autorização para baixar.</span>
@@ -146,21 +128,6 @@ function Downloader({ userId }: { userId: string }) {
       </form>
 
       {!video && error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
-      {!video && !stage && <div className="space-y-4">
-        {alternate && <div className="rounded-xl border bg-card p-4 space-y-3">
-          <p className="text-sm">Você pode buscar o vídeo pelo TikWM. Ao continuar, seu navegador envia o link público ao serviço externo, sem credenciais da Avança.</p>
-          <Button type="button" onClick={() => void prepare(true)}>Tentar pelo TikWM</Button>
-        </div>}
-        <label className="block space-y-2 text-sm">
-          <span>Já baixou o vídeo? Abra o MP4 para enviar ao Fluxo.</span>
-          <Input type="file" accept="video/mp4,.mp4" aria-label="Abrir MP4" onChange={event => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) void openMP4(file);
-          }}/>
-        </label>
-      </div>}
-
       {video && <div ref={preview} className="grid scroll-mb-24 gap-5 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:p-6">
         <video aria-label="Prévia do vídeo" src={video.url} className="max-h-56 sm:max-h-96 w-full self-center rounded-lg bg-black object-contain"
           controls playsInline preload="metadata" />

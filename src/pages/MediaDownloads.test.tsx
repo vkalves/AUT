@@ -24,7 +24,7 @@ function start() {
   download.mockResolvedValue(file);
   render(<QueryClientProvider client={cache}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
   fireEvent.change(screen.getByLabelText("Link do TikTok"), {target:{value:"https://vt.tiktok.com/abcd/"}});
-  fireEvent.click(screen.getByText("Buscar vídeo"));
+  fireEvent.click(screen.getByText("Buscar pelo TikWM"));
   return invalidate;
 }
 afterEach(() => {
@@ -80,19 +80,20 @@ it("cancela a busca sem criar arquivo ou enviar mídia", async () => {
     new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("cancelado")))));
   start();
   fireEvent.click(screen.getByText("Cancelar"));
-  await waitFor(() => expect(screen.getByText("Buscar vídeo")).toBeEnabled());
+  await waitFor(() => expect(screen.getByText("Buscar pelo TikWM")).toBeEnabled());
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText("Baixar no computador")).toBeNull();
   expect(save).not.toHaveBeenCalled();
 });
 
-it("só tenta o serviço alternativo após um clique explícito", async () => {
-  download.mockRejectedValueOnce(Object.assign(new Error("Sem dados"),{retryProvider:true}));
+it("mantém uma única busca pelo TikWM mesmo após falha", async () => {
+  download.mockRejectedValueOnce(new Error("Sem dados"));
   start();
-  const button = await screen.findByText("Tentar pelo TikWM");
-  expect(download).toHaveBeenCalledTimes(1);
-  fireEvent.click(button);
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Tentar pelo TikWM")).toBeNull();
+  expect(screen.queryByLabelText("Abrir MP4")).toBeNull();
+  fireEvent.click(screen.getByText("Buscar pelo TikWM"));
   await screen.findByText("Baixar no computador");
-  expect(download.mock.calls[1][4]).toBe(true);
+  expect(download).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
 });
