@@ -1,6 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
 import { MAX_VIDEO_BYTES, parseTikTokLink, VIDEO_ID } from "./tiktok";
 
+import { providerURL, providerVideo } from "./tikwm";
+
 const errors: Record<string, string> = {
   invalid_link: "Cole um link de vídeo do TikTok, incluindo https://.",
   unauthorized: "Entre novamente com uma conta aprovada na Avança.",
@@ -10,7 +12,10 @@ const errors: Record<string, string> = {
   busy: "O TikTok limitou as consultas. Aguarde alguns minutos e tente novamente.",
   too_large: "O vídeo ultrapassa o limite de 100 MB.",
   timeout: "O download demorou demais. Confira a conexão e tente novamente.",
-  unavailable: "O TikTok não liberou um vídeo público para download. Confira o link e a permissão do criador.",
+  unavailable: "A Avança não conseguiu localizar o vídeo pelo link informado.",
+  page_format: "A página recebida do TikTok veio sem os dados do vídeo.",
+  page_denied: "O TikTok recusou a consulta do servidor da Avança.",
+  provider_unavailable: "O TikWM também não conseguiu entregar este vídeo. Você pode abrir um MP4 do seu dispositivo.",
   incomplete: "O vídeo chegou incompleto ou em formato incompatível. Tente baixar novamente.",
 };
 
@@ -40,23 +45,49 @@ export async function validateMP4(file: Blob) {
 
 export async function getTikTokVideo(
   input: string, userId: string, signal: AbortSignal, progress: (bytes: number, total: number) => void,
+  provider = false,
 ) {
   let link;
   try { link = parseTikTokLink(input); } catch { throw new Error(errors.invalid_link); }
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token || session.user.id !== userId) throw new Error(errors.unauthorized);
+  if (provider) {
+    // A public lookup from the browser keeps the media request on the same
+    // network as the lookup. If CORS prevents it, the Worker can try instead.
+    const options: RequestInit = { credentials:"omit", referrerPolicy:"no-referrer", redirect:"error", signal };
+    try {
+      const result = await fetch(providerURL(link), options);
+      if (!result.ok) throw new Error("provider_unavailable");
+      const source = providerVideo(await result.json(), link);
+      const media = await fetch(source.urls[0], options);
+      if (media.status === 200) return await receive(media, source.id, Number(media.headers.get("content-length")), progress);
+      await media.body?.cancel();
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.message === errors.too_large)) throw error;
+    }
+  }
   const response = await fetch("/api/download-tiktok", {
     method: "POST", body: link.url, signal, redirect: "error", credentials: "omit",
-    headers: { Authorization: "Bearer " + session.access_token, "Content-Type": "text/plain" },
+    headers: { Authorization: "Bearer " + session.access_token, "Content-Type": "text/plain", ...(provider ? {"X-Video-Source":"tikwm"} : {}) },
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null);
-    throw new Error(errors[result?.error] ?? errors.unavailable);
+    const code = result?.error;
+    throw Object.assign(new Error(errors[code] ?? errors.unavailable), {
+      retryProvider: !provider && ["page_format","page_denied","unavailable","media_unavailable","timeout"].includes(code),
+    });
   }
   const id = response.headers.get("x-video-id") ?? "";
   const total = Number(response.headers.get("x-video-bytes"));
-  if (!response.body || !VIDEO_ID.test(id) || (link.id && id !== link.id) ||
-      response.headers.get("content-type")?.split(";")[0] !== "video/mp4") {
+  if (!VIDEO_ID.test(id) || (link.id && id !== link.id)) {
+    await response.body?.cancel();
+    throw new Error(errors.unavailable);
+  }
+  return receive(response,id,total,progress);
+}
+
+async function receive(response: Response, id: string, total: number, progress: (bytes: number, total: number) => void) {
+  if (!response.body || !["video/mp4","application/octet-stream"].includes(response.headers.get("content-type")?.split(";")[0] ?? "")) {
     await response.body?.cancel();
     throw new Error(errors.unavailable);
   }

@@ -20,3 +20,13 @@ export function parseTikTokLink(input: string) {
   if (!regular || !video) throw new Error("invalid_link");
   return { url: "https://www.tiktok.com" + url.pathname, id: video[1] };
 }
+
+const cdns = ["tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "tiktok.com", "muscdn.com"];
+export function mediaURL(raw: string): URL {
+  const url = new URL(raw.startsWith("//") ? "https:" + raw : raw);
+  if (url.protocol !== "https:" || url.port || url.username || url.password ||
+      !cdns.some(host => url.hostname === host || url.hostname.endsWith("." + host))) {
+    throw new Error("unavailable");
+  }
+  return url;
+}

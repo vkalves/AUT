@@ -207,3 +207,53 @@ describe("TikTok download Worker", () => {
     }
   });
 });
+
+describe("busca alternativa por escolha do usuário", () => {
+  const alternate = () => site.fetch(new Request(endpoint, {
+    method:"POST", headers:{Authorization:"Bearer mock","X-Video-Source":"tikwm"}, body:videoUrl,
+  }),env);
+  const info = (play = "/video/media/play/" + id, key = id) =>
+    Response.json({code:0,data:{id:key,play}});
+  it("distingue página recusada e dados ausentes sem consultar terceiros", async () => {
+    for (const [status, error] of [[403,"page_denied"],[200,"page_format"]] as const) {
+      const net = fakeNetwork(auth(), new Response("<html></html>",{status}));
+      expect(await (await request()).json()).toEqual({error});
+      expect(net).toHaveBeenCalledTimes(2);
+    }
+  });
+  it("busca pelo navegador sem cookies, credenciais, rastreamento ou referer",async()=>{
+    const net = fakeNetwork(info(),media());
+    const file = await getTikTokVideo(videoUrl+"?track=abc","owner",new AbortController().signal,vi.fn(),true);
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(mp4);
+    expect(new URL(net.mock.calls[0][0]).searchParams.get("url")).toBe(videoUrl);
+    for(const [url,init] of net.mock.calls){
+      expect(new URL(url).hostname).toBe("www.tikwm.com");
+      expect(init).toMatchObject({credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+    }
+  });
+  it("tenta pelo Worker se o navegador rejeitar a consulta externa",async()=>{
+    const net = fakeNetwork(auth(),info(),Response.redirect(mediaUrl),media());
+    vi.stubGlobal("fetch",(url:string, init:RequestInit)=>url === "/api/download-tiktok"
+      ? site.fetch(new Request(endpoint,init),env)
+      : url.startsWith("https://www.tikwm.com/api/") && init.credentials === "omit"
+      ? Promise.reject(new TypeError("CORS")) : net(url,init));
+    const file = await getTikTokVideo(videoUrl,"owner",new AbortController().signal,vi.fn(),true);
+    expect(file.size).toBe(mp4.length);
+    expect(net.mock.calls[3][0]).toBe(mediaUrl);
+    for(const [,init] of net.mock.calls.slice(1)) expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+  });
+  it("recusa outro vídeo, endereço não confiável, redirecionamento externo ou conta bloqueada",async()=>{
+    for (const row of [info("https://tikwm.com.fake.test/v"),info(mediaUrl,"7777777777777777777")]) {
+      const net = fakeNetwork(auth(),row);
+      expect((await alternate()).ok).toBe(false);
+      expect(net).toHaveBeenCalledTimes(2);
+    }
+    const net = fakeNetwork(auth(),info(),Response.redirect("https://fake.test/"));
+    expect((await alternate()).ok).toBe(false);
+    expect(net).toHaveBeenCalledTimes(3);
+    const denied = fakeNetwork(Response.json({account_status:"pending"}));
+    expect((await alternate()).status).toBe(403);
+    expect(denied).toHaveBeenCalledTimes(1);
+  });
+});

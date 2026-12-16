@@ -1,20 +1,12 @@
 // Adapted for Workers from the public web data formats in yt-dlp's TikTok
 // extractor. See docs/tiktok-downloads.md for the source and supported scope.
-import { MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
+import { MAX_VIDEO_BYTES, mediaURL, parseTikTokLink } from "./tiktok";
+
+import { providerURL, providerVideo, providerMediaURL } from "./tikwm";
 
 const privateHeaders = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 const fail = (error: string, status = 400) => Response.json({ error }, { status, headers: privateHeaders });
-const cdns = ["tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "tiktok.com", "muscdn.com"];
 const redirects = new Set([301, 302, 303, 307, 308]);
-
-function mediaURL(raw: string): URL {
-  const url = new URL(raw.startsWith("//") ? "https:" + raw : raw);
-  if (url.protocol !== "https:" || url.port || url.username || url.password ||
-      !cdns.some(host => url.hostname === host || url.hostname.endsWith("." + host))) {
-    throw new Error("unavailable");
-  }
-  return url;
-}
 
 async function limitedText(source: Request | Response, limit: number) {
   if (!source.body || Number(source.headers.get("content-length")) > limit) {
@@ -93,7 +85,7 @@ function extractMedia(html: string, id: string) {
     if (urls.size) return [...urls];
     throw new Error("unavailable");
   }
-  throw new Error("unavailable");
+  throw new Error("page_format");
 }
 
 async function resolvePage(input: ReturnType<typeof parseTikTokLink>, signal: AbortSignal) {
@@ -114,6 +106,7 @@ async function resolvePage(input: ReturnType<typeof parseTikTokLink>, signal: Ab
     if (!page.ok || !link.id) {
       await page.body?.cancel();
       if (page.status === 429) throw new Error("busy");
+      if (page.status === 403 || page.status === 401) throw new Error("page_denied");
       break;
     }
     const html = await limitedText(page, 4 * 1024 * 1024);
@@ -122,7 +115,16 @@ async function resolvePage(input: ReturnType<typeof parseTikTokLink>, signal: Ab
   throw new Error("unavailable");
 }
 
-async function streamVideo(url: string, id: string, referer: string, signal: AbortSignal) {
+async function resolveProvider(link: ReturnType<typeof parseTikTokLink>, signal: AbortSignal) {
+  const res = await fetch(providerURL(link), { signal, redirect:"manual", headers:{Accept:"application/json"} });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error("provider_unavailable");
+  }
+  return providerVideo(JSON.parse(await limitedText(res, 512 * 1024)), link);
+}
+
+async function streamVideo(url: string, id: string, referer: string, signal: AbortSignal, provider: boolean) {
   for (let index = 0; index <= 3; index++) {
     const response = await fetch(url, { redirect: "manual", signal, headers: {
       Referer: referer, Accept: "video/mp4,application/octet-stream", "Accept-Encoding": "identity",
@@ -131,7 +133,8 @@ async function streamVideo(url: string, id: string, referer: string, signal: Abo
       await response.body?.cancel();
       const location = response.headers.get("location");
       if (!location) break;
-      url = mediaURL(new URL(location, url).href).href;
+      const target = new URL(location, url).href;
+      url = provider ? providerMediaURL(target) : mediaURL(target).href;
       continue;
     }
     const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -187,13 +190,14 @@ export async function downloadTikTok(request: Request, api: string, key: string)
     if (user.account_status !== "approved") return fail("unauthorized", 403);
   } catch { return fail("auth_unavailable", 503); }
 
+  const provider = request.headers.get("X-Video-Source") === "tikwm";
   try {
-    const page = await resolvePage(link, AbortSignal.timeout(20000));
+    const page = await (provider ? resolveProvider : resolvePage)(link, AbortSignal.timeout(20000));
     const signal = AbortSignal.timeout(90000);
     let oversized = false;
     for (const url of page.urls) {
       try {
-        const video = await streamVideo(url, page.id, page.referer, signal);
+        const video = await streamVideo(url, page.id, page.referer, signal, provider);
         if (video?.status === 413) oversized = true;
         else if (video) return video;
       } catch (error) {
@@ -202,8 +206,10 @@ export async function downloadTikTok(request: Request, api: string, key: string)
       }
     }
     if (oversized) return fail("too_large", 413);
-    return fail("media_unavailable", 422);
+    return fail(provider ? "provider_unavailable" : "media_unavailable", 422);
   } catch (error) {
+    if (provider) return fail("provider_unavailable", 422);
+    if (error instanceof Error && ["page_format","page_denied"].includes(error.message)) return fail(error.message, 422);
     if (error instanceof Error && error.message === "busy") return fail("busy", 429);
     if (error instanceof Error && error.message === "disabled") return fail("disabled", 403);
     if (error instanceof Error && error.name === "TimeoutError") return fail("timeout", 504);

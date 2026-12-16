@@ -85,3 +85,14 @@ it("cancela a busca sem criar arquivo ou enviar mídia", async () => {
   expect(screen.queryByText("Baixar no computador")).toBeNull();
   expect(save).not.toHaveBeenCalled();
 });
+
+it("só tenta o serviço alternativo após um clique explícito", async () => {
+  download.mockRejectedValueOnce(Object.assign(new Error("Sem dados"),{retryProvider:true}));
+  start();
+  const button = await screen.findByText("Tentar pelo TikWM");
+  expect(download).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await screen.findByText("Baixar no computador");
+  expect(download.mock.calls[1][4]).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+});
