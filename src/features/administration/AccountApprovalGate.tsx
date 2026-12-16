@@ -4,16 +4,20 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAdministrationAccess } from "./api";
 
 export function AccountApprovalGate({ children }: { children: ReactNode }) {
-  const access = useAdministrationAccess();
+  const access = useAdministrationAccess({ poll: true });
   const { signOut } = useAuth();
-  if (access.isPending) return <p role="status">Verificando aprovação da conta…</p>;
+  if (access.isPending) return <p role="status">{access.failureCount
+    ? "Tentando verificar seu acesso novamente…"
+    : "Verificando aprovação da conta…"}</p>;
   if (access.isError) {
     return (
       <AuthLayout>
         <h2>Não foi possível verificar seu acesso</h2>
         <p className="auth-card-description" role="alert">{access.error.message}</p>
         <div className="auth-form">
-          <button className="auth-submit" onClick={() => void access.refetch()}>Tentar novamente</button>
+          <button className="auth-submit" disabled={access.isFetching} onClick={() => void access.refetch()}>
+            {access.isFetching ? "Verificando…" : "Tentar novamente"}
+          </button>
           <button className="auth-text-button" onClick={() => void signOut()}>Sair</button>
         </div>
       </AuthLayout>

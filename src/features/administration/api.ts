@@ -43,14 +43,51 @@ export async function adminRequest<T>(action: string, values: Record<string, unk
   if (data?.error) throw new Error(messages[data.error] || "Não foi possível concluir a solicitação.");
   return data;
 }
-export function useAdministrationAccess() {
+class TemporaryAccessError extends Error {}
+
+// Keep retries local to this read. Administrative mutations must never be replayed.
+async function checkAccess(): Promise<UserAccess> {
+  const { data, error } = await supabase.functions.invoke<UserAccess & { error?: string }>("app-admin", {
+    body: { action: "access" },
+    timeout: 10_000,
+  });
+  const status = error?.context?.status ?? error?.status;
+  let code = data?.error;
+  if (error?.context) {
+    try { code = (await error.context.json())?.error; } catch { /* Gateway responses may be plain text. */ }
+  }
+  if (status === 401 || code === "unauthorized") {
+    throw new Error("Sua sessão não foi aceita. Saia e entre novamente.");
+  }
+  if (status === 403 || code === "forbidden") {
+    throw new Error("Acesso negado. Verifique sua conta com a administração.");
+  }
+  if (error || code) {
+    if (status === 429) throw new TemporaryAccessError("Muitas verificações de acesso. Aguarde alguns segundos.");
+    if (status === 408 || status >= 500 || error?.name === "FunctionsFetchError") {
+      throw new TemporaryAccessError("O serviço de acesso está temporariamente indisponível. Verifique sua conexão e tente novamente.");
+    }
+    throw new Error("Não foi possível consultar as permissões desta conta.");
+  }
+  if (!data || !["approved", "pending", "rejected"].includes(data.account_status)) {
+    throw new Error("O servidor não confirmou a situação da conta. Tente novamente.");
+  }
+  return data;
+}
+
+export function useAdministrationAccess({ poll = false } = {}) {
   const { user } = useAuth();
   return useQuery({
     queryKey: ["avanca-access", user?.id],
-    queryFn: () => adminRequest<UserAccess>("access"),
+    queryFn: checkAccess,
     enabled: !!user,
-    staleTime: 0,
-    refetchInterval: 30_000,
-    retry: false,
+    staleTime: 20_000,
+    gcTime: 0,
+    // Only the gate owns the timer. Layout and page consumers share its result.
+    refetchInterval: poll ? 30_000 : false,
+    networkMode: "always",
+    refetchOnReconnect: true,
+    retry: (failures, error) => error instanceof TemporaryAccessError && failures < 3,
+    retryDelay: attempt => 1_000 * 2 ** attempt,
   });
 }
