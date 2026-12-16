@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addFlowAccounts, controlFlow, createFlow, loadFlowData } from "./flows-api";
+import { addFlowMedia, addFlowAccounts, controlFlow, createFlow, loadFlowData } from "./flows-api";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn(), request: vi.fn() }));
@@ -41,6 +41,7 @@ describe("Fluxo API", () => {
 
   it("rejects unconfirmed creation, control and sync responses", async () => {
     mocks.request.mockResolvedValue({});
+    await expect(addFlowMedia("flow",["new"])).rejects.toThrow("confirmar");
     await expect(createFlow({id:"flow"} as FlowInput)).rejects.toThrow("confirmar");
     await expect(controlFlow("flow","pause")).rejects.toThrow("confirmar");
     await expect(addFlowAccounts("flow",["account"])).rejects.toThrow("confirmar");

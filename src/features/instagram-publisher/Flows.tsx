@@ -76,6 +76,7 @@ import {
   slotInstants,
 } from "../../../supabase/functions/instagram-publisher/schedule";
 import { playConfirmation, unlockAudio } from "./sound";
+import { AppendFlowMediaDialog } from "./AppendFlowMediaDialog";
 import { FlowSharingDialog } from "./FlowSharingDialog";
 import { LibrarySharingDialog } from "./LibrarySharingDialog";
 import { DuplicateMediaDialog } from "./DuplicateMediaDialog";
@@ -209,6 +210,7 @@ export default function Flows({
   const [editingFolder, setEditingFolder] = useState<string | null>(null);
   const [editFolderName, setEditFolderName] = useState("");
   const [editFolderError, setEditFolderError] = useState("");
+  const [appendId, setAppendId] = useState<string | null>(null);
   const [syncFlowId, setSyncFlowId] = useState<string | null>(null);
   const [syncAccountIds, setSyncAccountIds] = useState<string[]>([]);
 
@@ -331,6 +333,7 @@ export default function Flows({
     () => groupAccountsByFolder(eligibleAccounts, accountMeta, accountFolders),
     [eligibleAccounts, accountMeta, accountFolders],
   );
+  const appendFlow = flows.find(flow => flow.id === appendId);
   const syncFlow = flows.find(flow => flow.id === syncFlowId);
   const syncCandidates = accounts.filter(account =>
     // Adding accounts to an existing Reels Teste flow keeps the 200+ rule even
@@ -959,6 +962,14 @@ export default function Flows({
       </div>
     );
 
+  function appendButton(flow: Flow) {
+    if (flow.state !== "active") return null;
+    return <Button size="sm" variant="outline" disabled={busy || uploadInProgress}
+      className="h-8 text-xs" onClick={() => setAppendId(flow.id)}>
+      <Plus size={13} className="mr-1.5" />Adicionar mídias
+    </Button>;
+  }
+
   const customFolderEmpty =
     folder !== "*" &&
     folder !== "" &&
@@ -966,6 +977,21 @@ export default function Flows({
 
   return (
     <div className="ig-flows">
+      {appendFlow && user && <AppendFlowMediaDialog key={appendFlow.id} flow={appendFlow} userId={user.id}
+        library={media} onClose={() => setAppendId(null)}
+        onUploaded={items => {
+          cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(key, previous => {
+            if (!previous) return previous;
+            const saved = new Map(previous.media.map(item => [item.id,item]));
+            for (const item of items) saved.set(item.id,item);
+            return { ...previous, media: [...saved.values()] };
+          });
+        }}
+        onChanged={() => {
+          void query.refetch();
+          void onCreated();
+        }}
+      />}
       {sharing && user && <FlowSharingDialog target={sharing === "join" ? null : sharing} userId={user.id}
         onClose={() => setSharing(null)} onChanged={() => {
           void query.refetch();
@@ -3251,6 +3277,7 @@ export default function Flows({
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {appendButton(flow)}
                     {state === "active" && (
                       <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs"
                         onClick={() => setSharing({ id: flow.id, name: flow.name || "Campanha sem nome" })}>
@@ -3531,6 +3558,7 @@ export default function Flows({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {appendButton(flow)}
                       {state === "active" && (
                         <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs"
                           onClick={() => setSharing({ id: flow.id, name: flow.name || "Campanha sem nome" })}>

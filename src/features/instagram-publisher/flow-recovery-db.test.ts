@@ -37,6 +37,7 @@ beforeAll(async()=>{
  await db.exec(file("migrations/20261214000001_flow_delivery_windows.sql"));
  await db.exec(file("migrations/20261214000002_flow_account_cycles.sql"));
  await db.exec(file("migrations/20261215000001_flow_worker_reliability.sql"));
+ await db.exec(file("migrations/20261216000001_flow_append_media.sql"));
 },30000);
 beforeEach(async()=>{
  await db.exec('truncate ig_account_followers_latest,ig_flow_job_batches,ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
@@ -524,6 +525,9 @@ describe("Fluxo HTTP worker through the AWS adapter and PostgreSQL", () => {
         ig_flow_library,ig_flows,ig_flow_shared_accounts to service_role;
       grant select on ig_meta_apps,ig_account_followers_latest to service_role;
     `);
+    await db.exec(definition(file("migrations/20261106000000_instagram_campaigns.sql"),"ig_flow_used"));
+    await db.exec(definition(file("migrations/20261113085700_share_active_instagram_flows.sql"),"ig_guard_campaign_jobs"));
+    await db.exec("create trigger ig_guard_campaign_jobs before insert on ig_publication_jobs for each row execute function ig_guard_campaign_jobs()");
     worker = await flowWorkerHarness(db,u);
   });
   afterAll(() => vi.unstubAllGlobals());
@@ -534,6 +538,107 @@ describe("Fluxo HTTP worker through the AWS adapter and PostgreSQL", () => {
     await rows("update ig_publication_jobs set format='Reel',media_urls=array[$1::text]",[`storage://${u}/video.mp4`]);
   });
   const queue = () => rows("select status,container_id,publish_started,error_code from ig_publication_jobs");
+  describe("adding media to an active flow", () => {
+    const ids = Array.from({length:5}, () => crypto.randomUUID());
+    const url = (i:number) => `storage://${u}/${i}.mp4`;
+    const append = (...media_ids:string[]) => worker.request({action:"add_flow_media",id:f,media_ids});
+    const config = async (settings:Record<string,unknown>={}) => {
+      await rows("update ig_flows set settings=$1", [JSON.stringify({
+        id:f,name:"Teste",accountIds:[a],mediaIds:[ids[0]],gapMinutes:30,distribution:"all",random:false,
+        format:"auto",kind:"posts",caption:"Legenda",variations:[],startAt:null,coverId:null,repeat:"once",...settings,
+      })]);
+    };
+    beforeEach(async () => {
+      for (const [i,id] of ids.entries()) await rows("insert into ig_flow_library(id,user_id,url) values($1,$2,$3)",[id,u,url(i)]);
+      await rows("update ig_publication_jobs set media_urls=array[$1::text],flow_base_at=now()+interval '1 hour',scheduled_at=now()+interval '75 minutes'",[url(0)]);
+      await config();
+    });
+    it("appends once after an in-flight job and respects batch rest",async()=>{
+      await config({batchSize:1,restMinutes:10});
+      await db.exec("update ig_publication_jobs set status='processing',container_id='running',lock_token=gen_random_uuid()");
+      const initial=await rows("select * from ig_publication_jobs");
+      expect(await append(ids[1],ids[2],ids[1])).toMatchObject({added:2,queued:2});
+      expect(await append(ids[1],ids[2])).toMatchObject({added:0,queued:0});
+      expect(await rows("select * from ig_publication_jobs where status='processing'")).toEqual(initial);
+      expect(await rows(`select media_urls[1] as url, scheduled_at-flow_base_at between interval '1 minute' and interval '15 minutes' as jitter,
+        flow_base_at-lag(flow_base_at) over(order by flow_base_at) as gap
+        from ig_publication_jobs order by flow_base_at`)).toMatchObject([
+          {url:url(0)}, {url:url(1),jitter:true,gap:"00:40:00"},{url:url(2),jitter:true,gap:"00:40:00"}]);
+      expect(await rows("select plan_id from ig_flow_job_batches")).toHaveLength(0);
+    });
+    it("respects the next local slot, invalidates a planned cycle and keeps new files in the loop",async()=>{
+      await config({repeat:"loop",schedule:"slots",slots:["09:00","10:00"],timeZone:"America/Sao_Paulo"});
+      await db.exec("update ig_flows set plan_token=gen_random_uuid();update ig_publication_jobs set flow_base_at=current_date+interval '2 days 13 hours',scheduled_at=current_date+interval '2 days 13 hours 2 minutes'");
+      expect(await append(ids[1])).toMatchObject({added:1,queued:1});
+      expect(await rows("select flow_base_at=current_date+interval '3 days 12 hours' as ok from ig_publication_jobs order by flow_base_at desc limit 1")).toEqual([{ok:true}]);
+      expect(await rows("select plan_token from ig_flows")).toEqual([{plan_token:null}]);
+      await db.exec("update ig_publication_jobs set status='published',published_at=now()");
+      await worker.tick("maintenance");
+      expect(await rows("select media_urls[1] as url from ig_publication_jobs where flow_cycle=2 order by flow_base_at")).toEqual([{url:url(0)},{url:url(1)}]);
+    });
+    it("keeps split ownership across shuffled loop cycles",async()=>{
+      await rows("insert into ig_publisher_connections(account_id,user_id) values($1,$2)",[other,u]);
+      await config({accountIds:[a,other],distribution:"split",random:true,repeat:"loop"});
+      expect(await append(ids[1],ids[2],ids[3])).toMatchObject({queued:3});
+      expect(await append(ids[4])).toMatchObject({queued:1});
+      const original=await rows("select account_id,media_urls from ig_publication_jobs order by media_urls");
+      expect(original).toHaveLength(5);
+      await db.exec("update ig_publication_jobs set status='published',published_at=now()");
+      await worker.tick("maintenance");
+      expect(await rows("select account_id,media_urls from ig_publication_jobs where flow_cycle=2 order by media_urls")).toEqual(original);
+    });
+    it("protects the existing queue on incompatible, missing or foreign media and stale state",async()=>{
+      const initial=await rows("select * from ig_publication_jobs");
+      await config({format:"Reel"});
+      await rows("update ig_flow_library set url=$1 where id=$2",[`storage://${u}/image.jpg`,ids[2]]);
+      await rows("update ig_flow_library set user_id=$1 where id=$2",[other,ids[3]]);
+      for (const bad of [ids[2],ids[3],crypto.randomUUID()]) expect(await append(ids[1],bad)).toHaveProperty("error");
+      await db.exec("update ig_flows set state='completed'");
+      expect(await rows("select state from ig_flows")).toEqual([{state:"active"}]);
+      await db.exec("update ig_flows set state='paused'");
+      expect(await append(ids[1])).toHaveProperty("error");
+      expect(await rows("select * from ig_publication_jobs")).toEqual(initial);
+      expect(await rows("select settings->'mediaIds' as ids from ig_flows")).toEqual([{ids:[ids[0]]}]);
+    });
+    it("retains the shared owner and rolls back a revoked destination",async()=>{
+      await rows("update ig_publisher_connections set user_id=$1",[other]);
+      await rows("insert into ig_flow_shared_accounts values($1,$2,$3)",[f,a,other]);
+      await rows("update ig_publication_jobs set shared_account_owner=$1,flow_cycle=4",[other]);
+      expect(await append(ids[1])).toMatchObject({queued:1});
+      expect(await rows("select shared_account_owner,flow_cycle from ig_publication_jobs where media_urls[1]=$1",[url(1)]))
+        .toEqual([{shared_account_owner:other,flow_cycle:4}]);
+      await db.exec("delete from ig_flow_shared_accounts");
+      expect(await append(ids[2])).toEqual({error:"account_not_connected"});
+      expect(await rows("select settings->'mediaIds' as ids from ig_flows")).toEqual([{ids:ids.slice(0,2)}]);
+      expect(await rows("select plan_id from ig_flow_job_batches")).toHaveLength(0);
+    });
+    it("preserves Reels Teste format and rejects photos in automatic mode",async()=>{
+      await rows("insert into ig_account_followers_latest values($1,$2,300)",[a,u]);
+      await config({trialReels:true,trialGraduation:"MANUAL"});
+      await rows("update ig_flow_library set url=$1 where id=$2",[`storage://${u}/photo.jpg`,ids[2]]);
+      expect(await append(ids[2])).toEqual({error:"invalid_media_format"});
+      expect(await append(ids[1])).toMatchObject({queued:1});
+      expect(await rows("select format from ig_publication_jobs where media_urls[1]=$1",[url(1)])).toEqual([{format:"Reel"}]);
+    });
+    it("adds stories without carrying over the post caption and respects first-entry skip",async()=>{
+      await config({kind:"stories",_entrySkipAccountIds:[a]});
+      await db.exec("update ig_flow_library set kind='stories';truncate ig_publication_jobs");
+      expect(await append(ids[1],ids[2])).toEqual({added:2,queued:1,skipped:1});
+      expect(await append(ids[3])).toEqual({added:1,queued:1,skipped:0});
+      expect(await rows("select status,format,caption from ig_publication_jobs order by flow_base_at")).toEqual([
+        {status:"cancelled",format:"Story",caption:""},
+        {status:"scheduled",format:"Story",caption:""},
+        {status:"scheduled",format:"Story",caption:""},
+      ]);
+    });
+    it("filters used videos independently for each account",async()=>{
+      await rows("insert into ig_publisher_connections(account_id,user_id) values($1,$2)",[other,u]);
+      await config({accountIds:[a,other],avoidReuse:true});
+      await rows("insert into ig_publication_jobs(user_id,account_id,media_urls,status,scheduled_at) values($1,$2,array[$3::text],'published',now())",[u,a,url(1)]);
+      expect(await append(ids[1])).toMatchObject({queued:1});
+      expect(await rows("select account_id from ig_publication_jobs where flow_id=$1 and media_urls[1]=$2",[f,url(1)])).toEqual([{account_id:other}]);
+    });
+  });
   it("creates a loop once across retries, publishes and schedules exactly one next cycle", async () => {
     await db.exec("truncate ig_publication_jobs,ig_flows");
     const mediaId = crypto.randomUUID();

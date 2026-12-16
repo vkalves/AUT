@@ -44,7 +44,8 @@ const messages: Record<string, string> = {
   library_import_failed: "Não foi possível registrar a cópia na sua biblioteca. Tente novamente.",
   account_connection_disabled: "O administrador não liberou novas conexões para seu usuário.",
   account_limit_reached: "Você atingiu o limite de contas permitido. Solicite um aumento ao administrador.",
-  campaign_not_active: "Só é possível adicionar contas a uma campanha ativa.",
+  campaign_not_active: "Só é possível fazer esta alteração em um fluxo ativo.",
+  flow_changed: "A fila mudou durante a inclusão. Confira a campanha e tente novamente.",
   invalid_campaign: "Revise o tamanho dos lotes e o descanso da campanha.",
   no_unused_media:
     "Todas as mídias selecionadas já foram usadas ou reservadas nessas contas. Escolha outras mídias ou desative a proteção contra repetição.",

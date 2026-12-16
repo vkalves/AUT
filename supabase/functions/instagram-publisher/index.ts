@@ -24,7 +24,7 @@ import {
 } from "./published-today.ts";
 import { createBackendClient } from "../_shared/aws-backend.ts";
 import { type Draft, mediaParams, trialFormatAllowed, validate } from "./model.ts";
-import { buildFlowJobs, type FlowInput, type LibraryMedia } from "./flow.ts";
+import { buildFlowJobs, loopSplitOrder, type FlowInput, type LibraryMedia } from "./flow.ts";
 import { drainQueue, readPages, stageJobs } from "./queue.ts";
 import { publishContainer } from "./publication.ts";
 import { GraphFailure, canRetryBeforePublication, quotaExhausted, temporaryGraphFailure } from "./publication-policy.ts";
@@ -44,6 +44,9 @@ function checked<T>({ data, error }: { data: T; error: unknown }): T {
   if (
     error && typeof error === "object" && "message" in error && [
       "invalid_campaign",
+      "media_already_used",
+      "flow_changed",
+      "invalid_media",
       "campaign_stopped",
       "invalid_flow",
       "duplicate_conflict",
@@ -414,13 +417,75 @@ async function enqueuePlan(
     }
   }
 }
+type AppendSnapshot = {
+  state: string;
+  revision: string;
+  settings: FlowInput & { _splitOrder?: string[] };
+  accounts: Record<string, { total: number; base_at: string; target_at: string }>;
+};
+
+async function appendFlowMedia(user: string, id: string, ids: string[]) {
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+  if (typeof id !== "string" || !uuid.test(id)) throw new Error("invalid_flow");
+  if (!Array.isArray(ids) || !ids.length || ids.some(v => typeof v !== "string" || !uuid.test(v)))
+    throw new Error("invalid_media");
+
+  const snapshot = checked(await db.rpc("ig_flow_append_snapshot", {
+    p_user: user, p_id: id,
+  })) as AppendSnapshot | null;
+  if (!snapshot) throw new Error("invalid_flow");
+  if (snapshot.state !== "active") throw new Error("campaign_not_active");
+  const cfg = snapshot.settings;
+  const existing = new Set(cfg.mediaIds);
+  const additions = [...new Set(ids)].filter(value => !existing.has(value));
+  if (!additions.length) return { added: 0, queued: 0, skipped: 0 };
+
+  const input = { ...cfg, id, mediaIds: additions, gapPostDelay: true, startAt: null };
+  const library = await flowLibrary(user, input);
+  const used = cfg.avoidReuse
+    ? await flowUsed(user, library.filter(m => m.kind !== "cover").map(m => m.url))
+    : [];
+  const offsets: Record<string, number> = {};
+  const starts: Record<string, number> = {};
+  const previousTargets: Record<string, number> = {};
+  const now = Date.now();
+  const fixed = cfg.schedule === "slots";
+  const spacing = (fixed ? 3 : cfg.gapMinutes) * 60000;
+  for (const account of cfg.accountIds) {
+    const tail = snapshot.accounts[account];
+    const earliest = Math.max(now + (fixed ? 1 : 60000), cfg.startAt ? Date.parse(cfg.startAt) : 0);
+    if (!tail) {
+      starts[account] = earliest;
+      continue;
+    }
+    const rest = tail.total && tail.total % (cfg.batchSize || 500) === 0
+      ? (cfg.restMinutes || 0) * 60000 : 0;
+    offsets[account] = tail.total;
+    previousTargets[account] = Date.parse(tail.target_at);
+    starts[account] = Math.max(earliest, Date.parse(tail.base_at) + spacing + rest,
+      previousTargets[account] + spacing + rest - 15 * 60000);
+  }
+  const splitOrder = cfg.distribution === "split" && cfg.random && cfg.repeat === "loop"
+    ? loopSplitOrder(id, additions) : undefined;
+  const jobs = buildFlowJobs(input, library, user, now, Math.random, {
+    used, offsets, starts, previousTargets, splitOffset: cfg.mediaIds.length, splitOrder,
+  });
+  return enqueuePlan(user, jobs, async plan => checked(await db.rpc("ig_append_flow_media", {
+    p_user: user, p_id: id,
+    p_jobs: {
+      ...plan, revision: snapshot.revision, mediaIds: additions,
+      ...(splitOrder ? { splitOrder: [...(cfg._splitOrder ?? loopSplitOrder(id, cfg.mediaIds)), ...splitOrder] } : {}),
+    },
+  })));
+}
+
 async function advanceCampaigns(deadline: number) {
   if (Date.now() + 10_000 >= deadline) return;
   const due = checked(await db.rpc("ig_campaign_due"));
   for (const flow of due) {
     if (Date.now() + 10_000 >= deadline) break;
     try {
-      const input = flow.settings as FlowInput;
+      const input = flow.settings as FlowInput & { _splitOrder?: string[] };
       const runtime = checked(
         await db.rpc("ig_flow_runtime", {
           p_user: flow.user_id,
@@ -472,6 +537,7 @@ async function advanceCampaigns(deadline: number) {
           used,
           offsets,
           starts,
+          splitOrder: input._splitOrder,
           disabledAccounts: input.accountIds.filter((id) =>
             !available.has(id)
           ),
@@ -1905,6 +1971,9 @@ Deno.serve(async (req) => {
           }),
         ),
       );
+    }
+    if (body.action === "add_flow_media") {
+      return reply(await appendFlowMedia(user.id, body.id, body.media_ids));
     }
     if (body.action === "add_flow_accounts") {
       if (

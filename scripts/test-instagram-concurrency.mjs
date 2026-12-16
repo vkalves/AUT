@@ -73,6 +73,7 @@ try {
       read("supabase/migrations/20261214000001_flow_delivery_windows.sql") +
       read("supabase/migrations/20261214000002_flow_account_cycles.sql") +
       read("supabase/migrations/20261215000001_flow_worker_reliability.sql") +
+      read("supabase/migrations/20261216000001_flow_append_media.sql") +
       `
     insert into ig_flows(id,user_id,settings)
     select md5('flow-'||f)::uuid,md5('owner-'||f)::uuid,jsonb_build_object('gapMinutes',3,'accountIds','[]'::jsonb) from generate_series(1,10) f;
@@ -126,6 +127,30 @@ try {
     where c.last_worker_at is not null;
     update ig_publisher_connections set paused=true where last_worker_at is null;`);
   assert.equal((await sql("select count(*) from ig_claim_job_partition(gen_random_uuid(),0,1)")).trim(), "0");
+  // Multiple browsers prepared the same selection from a single snapshot.
+  // Exactly one transaction can extend this queue.
+  const ownerId = randomUUID(), accountId = randomUUID(), flowId = randomUUID();
+  const mediaId = randomUUID(), planId = randomUUID();
+  await sql(`
+    alter table ig_flow_library add column kind text default 'posts';
+    insert into ig_flows(id,user_id,settings) values('${flowId}','${ownerId}',
+      '{"kind":"posts","mediaIds":[],"accountIds":["${accountId}"]}');
+    insert into ig_publisher_connections(account_id,user_id) values('${accountId}','${ownerId}');
+    insert into ig_flow_library(id,user_id,url) values('${mediaId}','${ownerId}','new.mp4');
+    insert into ig_flow_job_batches(plan_id,user_id,batch_index,jobs) values('${planId}','${ownerId}',0,
+      jsonb_build_array(jsonb_build_object('id',gen_random_uuid(),'account_id','${accountId}',
+        'media_urls',jsonb_build_array('new.mp4'),'caption','','format','Reel',
+        'scheduled_at',now()+interval '65 minutes','flow_base_at',now()+interval '60 minutes')));
+  `);
+  const revision = (await sql(`select ig_flow_append_snapshot('${ownerId}','${flowId}')->>'revision'`)).trim();
+  const append = `select ig_append_flow_media('${ownerId}','${flowId}',
+    '{"revision":"${revision}","mediaIds":["${mediaId}"],"plan_id":"${planId}","batches":1}');`;
+  const requests = await Promise.allSettled(Array.from({ length: 8 }, () => sql(append)));
+  const accepted = requests.filter(r => r.status === "fulfilled").length;
+  for (const result of requests) if (result.status === "rejected") assert.match(result.reason.message, /flow_changed/);
+  assert.equal(accepted, 1);
+  assert.equal((await sql(`select count(*) from ig_publication_jobs where flow_id='${flowId}'`)).trim(), "1");
+  assert.equal((await sql(`select jsonb_array_length(settings->'mediaIds') from ig_flows where id='${flowId}'`)).trim(), "1");
   console.log(
     JSON.stringify({
       queuedJobs: 20000,
@@ -136,6 +161,8 @@ try {
       duplicateLeases: 0,
       concurrentDispatchAttempts: starts.length,
       authorizations,
+      concurrentAppends: requests.length,
+      acceptedAppends: accepted,
       elapsedSeconds: (Date.now() - start) / 1000,
     }),
   );

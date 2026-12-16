@@ -46,6 +46,15 @@ export type FlowInput = {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isVideo = (url: string) => /\.mp4$/i.test(url.split(/[?#]/, 1)[0]);
 const isPhoto = (url: string) => /\.jpe?g$/i.test(url.split(/[?#]/, 1)[0]);
+// Preserve the original partition when more files join a shuffled loop.
+export function loopSplitOrder(flowId: string, ids: string[]) {
+  const rank = (id: string) => [...(flowId + id)].reduce(
+    (hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0,
+    2166136261,
+  );
+  return ids.map(id => ({ id, rank: rank(id) })).sort((a,b) => a.rank - b.rank).map(row => row.id);
+}
+
 export function* buildFlowJobs(
   input: FlowInput,
   library: LibraryMedia[],
@@ -53,6 +62,9 @@ export function* buildFlowJobs(
   now = Date.now(),
   random = Math.random,
   context: {
+    splitOffset?: number;
+    splitOrder?: string[];
+    previousTargets?: Record<string, number>;
     used?: { account_id: string; url: string }[];
     offsets?: Record<string, number>;
     starts?: Record<string, number>;
@@ -215,25 +227,28 @@ export function* buildFlowJobs(
     }
     return result;
   };
-  // Loop campaigns keep the same split membership in every cycle.
-  const stableHash = (value: string) =>
-    [...value].reduce(
-      (hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0,
-      2166136261,
-    );
-  const split = input.distribution === "split" && input.random
-    ? input.repeat === "loop"
-      ? media.map(item => ({ item, rank: stableHash(input.id + item.id) }))
-        .sort((a, b) => a.rank - b.rank)
-        .map(({ item }) => item)
-      : shuffle(media)
-    : media;
+  let split = media;
+  if (input.distribution === "split" && input.random) {
+    if (input.repeat === "loop") {
+      const byMediaId = new Map(media.map(item => [item.id, item]));
+      const order = context.splitOrder ?? loopSplitOrder(input.id, input.mediaIds);
+      if (order.length !== media.length || new Set(order).size !== media.length)
+        throw new Error("invalid_media");
+      split = order.map(id => {
+        const item = byMediaId.get(id);
+        if (!item) throw new Error("invalid_media");
+        return item;
+      });
+    } else split = shuffle(media);
+  }
   function accountMedia(accountIndex: number) {
     if (input.distribution === "all") return shuffle(media);
     // Walk only this destination's share, keeping unavailable accounts in
     // the stride so their assignments never move to a different account.
     const items: typeof media = [];
-    for (let i = accountIndex; i < split.length; i += input.accountIds.length)
+    const count = input.accountIds.length;
+    const first = (accountIndex + count - (context.splitOffset ?? 0) % count) % count;
+    for (let i = first; i < split.length; i += count)
       items.push(split[i]);
     return shuffle(items);
   }
@@ -251,7 +266,7 @@ export function* buildFlowJobs(
     const rest = (input.restMinutes || 0) * 60000;
     const ownStart = context.starts?.[accountId] ?? start;
     const times = planSlots?.(fresh.length, ownStart, { offset, batch, restMs: rest });
-    let previousTarget = -Infinity;
+    let previousTarget = context.previousTargets?.[accountId] ?? -Infinity;
     for (const [index, item] of fresh.entries()) {
       const pool = input.folderCaptions?.[item.folder || ""] || [];
       const folderCaption = pool.length
@@ -269,7 +284,8 @@ export function* buildFlowJobs(
         : accountIndex * 5000;
       // Independent draws can invert adjacent slots. Keep nominal anchors
       // for future cycles and leave actual confirmation spacing to Postgres.
-      const batchRest = index > 0 && (offset + index) % batch === 0 ? rest : 0;
+      const batchRest = offset + index > 0 && (offset + index) % batch === 0 ? rest : 0;
+      const variationIndex = context.previousTargets ? offset + index : index;
       const target = Math.max(baseAt + delayMs, previousTarget + 180_000 + batchRest);
       previousTarget = target;
       const job = {
@@ -278,7 +294,7 @@ export function* buildFlowJobs(
         format,
         caption: format === "Story" ? "" : [
           item.caption, folderCaption,
-          variations[index % (variations.length || 1)], input.caption,
+          variations[variationIndex % (variations.length || 1)], input.caption,
         ].find((caption) => caption?.trim()) ?? "",
         media_urls: [item.url],
         scheduled_at: new Date(target).toISOString(),

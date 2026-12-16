@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   remove: vi.fn(),
   sync: vi.fn(),
+  append: vi.fn(),
   importReel: vi.fn(),
   deleteMedia: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock("./flows-api", () => ({
   loadFlowData: mocks.load,
   createFlow: mocks.create,
   addFlowAccounts: mocks.sync,
+  addFlowMedia: mocks.append,
   savePrefs: mocks.save,
   addMedia: mocks.add,
   setMedia: mocks.setMedia,
@@ -82,6 +84,45 @@ describe("Fluxos interface", () => {
     await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("1 de 2")));
     expect(mocks.cancel).toHaveBeenCalledWith("f2");
     expect(toast.success).not.toHaveBeenCalled();
+  });
+  it("adiciona vídeos compatíveis ao fluxo ativo e preserva a seleção em caso de falha", async () => {
+    const settings = {accountIds:["a"],kind:"posts",format:"Reel",mediaIds:["old"],gapMinutes:30};
+    const video = {...media,id:"new",url:"storage://u/video.mp4",caption:"Vídeo novo"};
+    mocks.load.mockResolvedValue({media:[media,video,{...video,id:"old",caption:"Em uso",url:"storage://u/old.mp4"}],
+      prefs:{user_id:"u",folders:[],captions:[]},report:null,
+      flows:["active","paused","stopped","completed"].map(state=>({id:state,name:state,state,settings}))});
+    mocks.append.mockRejectedValueOnce(new Error("A fila mudou")).mockResolvedValueOnce({added:1,queued:1,skipped:0});
+    show();
+    fireEvent.click(await screen.findByRole("button",{name:"Adicionar mídias"}));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.queryByText("Em uso")).toBeNull();
+    expect(dialog.getByText("Selecionar todas (1)")).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button",{name:"Vídeo novo"}));
+    fireEvent.click(dialog.getByRole("button",{name:"Adicionar à fila (1)"}));
+    await dialog.findByText("A fila mudou");
+    fireEvent.click(dialog.getByRole("button",{name:"Adicionar à fila (1)"}));
+    await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.append).toHaveBeenLastCalledWith("active",["new"]);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+  it("mantém a ordem do upload e exige confirmação no painel de campanhas",async()=>{
+    mocks.load.mockResolvedValue({media:[media],prefs:{user_id:"u",folders:[],captions:[]},report:null,
+      flows:[{id:"f",state:"active",name:"Teste",settings:{accountIds:["a"],kind:"posts",mediaIds:["m"],gapMinutes:30}}]});
+    mocks.add.mockImplementationOnce(async (_files,_user,_kind,_folder,_progress,callbacks)=>{
+      for (const id of ["b","a"]) callbacks.onSaved({...media,id,url:"storage://u/"+id+".mp4"});
+      return {ids:["a","b"],errors:[]};
+    });
+    mocks.append.mockResolvedValueOnce({added:2,queued:2,skipped:0});
+    show();
+    fireEvent.click(await screen.findByRole("button",{name:/Campanhas \(1\)/}));
+    fireEvent.click(screen.getByRole("button",{name:"Adicionar mídias"}));
+    fireEvent.change(screen.getByLabelText("Novos arquivos para o fluxo"),{target:{
+      files:["a","b"].map(name=>new File(["x"],name+".mp4",{type:"video/mp4"})),
+    }});
+    const save=await screen.findByRole("button",{name:"Adicionar à fila (2)"});
+    expect(mocks.append).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    await waitFor(()=>expect(mocks.append).toHaveBeenCalledWith("f",["a","b"]));
   });
   it("permite sincronizar uma nova conta na campanha ativa sem recriar o fluxo", async () => {
     mocks.sync.mockResolvedValue({added:1,queued:2});

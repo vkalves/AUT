@@ -475,6 +475,18 @@ export async function createFlow(input: FlowInput) {
   if (!result?.ok) throw new Error("Não foi possível confirmar a criação. Confira as campanhas antes de tentar novamente.");
   return result;
 }
+export async function addFlowMedia(id: string, mediaIds: string[]) {
+  // The publisher rejects bodies over 100,000 characters. Validate before
+  // sending so a large library selection can be adjusted without losing it.
+  if (JSON.stringify({ action: "add_flow_media", id, media_ids: mediaIds }).length > 100000)
+    throw new Error("A seleção é grande demais para um único envio. Adicione as mídias em grupos menores.");
+  const result = await publisherRequest<{added: number; queued: number; skipped: number}>(
+    "add_flow_media", { id, media_ids: mediaIds },
+  );
+  if (![result?.added, result?.queued, result?.skipped].every(value => Number.isSafeInteger(value) && value >= 0))
+    throw new Error("Não foi possível confirmar a inclusão. Confira a fila antes de tentar novamente.");
+  return result;
+}
 export async function addFlowAccounts(id: string, accountIds: string[]) {
   const result = await publisherRequest<{ added: number; queued: number }>("add_flow_accounts", { id, account_ids: accountIds });
   if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))

@@ -514,6 +514,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
       "../../../supabase/migrations/20261214000001_flow_delivery_windows.sql",
       "../../../supabase/migrations/20261214000002_flow_account_cycles.sql",
       "../../../supabase/migrations/20261215000001_flow_worker_reliability.sql",
+      "../../../supabase/migrations/20261216000001_flow_append_media.sql",
     ]) {
       await pg.exec(readFileSync(new URL(relPath, import.meta.url), "utf8"));
     }
@@ -624,7 +625,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
     expect(await serviceClient.rpc("ig_realign_flow_queue")).toMatchObject({ error: null, data: 0 });
 
     const flowId = crypto.randomUUID();
-    const settings = { accountIds: [accountId], repeat: "loop", gapMinutes: 30, mediaIds: [crypto.randomUUID()] };
+    const settings = { kind:"posts", accountIds: [accountId], repeat: "loop", gapMinutes: 30, mediaIds: [crypto.randomUUID()] };
     const created = await serviceClient.from("ig_flows").insert({ id: flowId, user_id: USER_A, name: "Loop", settings });
     expect(created.error).toBeNull();
     const due = await serviceClient.rpc("ig_campaign_due");
@@ -651,6 +652,26 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
     });
     expect(await append()).toMatchObject({ error: null, data: true });
     expect(await append()).toMatchObject({ error: null, data: false });
+    const newMedia = crypto.randomUUID();
+    const newUrl = `storage://${USER_A}/new.mp4`;
+    const newPlan = crypto.randomUUID();
+    expect((await serviceClient.from("ig_flow_library").insert({
+      id:newMedia,user_id:USER_A,url:newUrl,kind:"posts",
+    })).error).toBeNull();
+    const snapshot = await serviceClient.rpc("ig_flow_append_snapshot",{p_user:USER_A,p_id:flowId});
+    expect(snapshot.data).toMatchObject({state:"active",revision:expect.any(String)});
+    expect((await serviceClient.from("ig_flow_job_batches").insert({
+      user_id: USER_A, plan_id: newPlan, batch_index: 0,
+      jobs: [{id:crypto.randomUUID(),account_id:accountId,format:"Reel",caption:"Extra",
+        media_urls:[newUrl],flow_base_at:"2030-01-01T10:30:00Z",scheduled_at:"2030-01-01T10:37:00Z"}],
+    })).error).toBeNull();
+    const extension = {p_user:USER_A, p_id:flowId, p_jobs:{
+      plan_id:newPlan, batches:1, mediaIds:[newMedia], revision:snapshot.data.revision,
+    }};
+    expect(await serviceClient.rpc("ig_append_flow_media",extension))
+      .toMatchObject({error:null,data:{added:1,queued:1}});
+    expect(await serviceClient.rpc("ig_append_flow_media",extension))
+      .toMatchObject({error:{message:"flow_changed"}});
     expect((await serviceClient.rpc("ig_delete_flow", { p_user: USER_A, p_id: flowId })).error).toBeNull();
 
     const detached = await serviceClient.from("ig_publication_jobs").select("flow_id,status").eq("id", plannedJob);
@@ -669,6 +690,8 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
         ),
     });
 
+    expect((await userClient.rpc("ig_append_flow_media",extension)).error).toBeTruthy();
+    expect((await userClient.rpc("ig_flow_append_snapshot",{p_user:USER_A,p_id:flowId})).error).toBeTruthy();
     const prefsFirst = await userClient
       .from("ig_flow_preferences")
       .upsert({ user_id: USER_A, folders: ["bianca r"], captions: [] });
