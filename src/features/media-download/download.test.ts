@@ -72,7 +72,7 @@ describe("TikTok download Worker", () => {
       page({author:{privateAccount:true}}),page({allowDownload:false}),page({downloadSetting:3}),
       page({authorStats:{privateAccount:true}}),page({item_control:{can_download:false}}),
       page({forFriend:true}),page({isProhibited:true}),page({isReviewing:true}),
-      page({id:"9012345678901234567"}),page({video:{playAddr:mediaUrl}}),new Response("<html>login required</html>")]) {
+      page({id:"9012345678901234567"}),new Response("<html>login required</html>")]) {
       const net = fakeNetwork(auth(),response);
       expect((await request()).ok).toBe(false);
       expect(net).toHaveBeenCalledTimes(2);
@@ -102,28 +102,46 @@ describe("TikTok download Worker", () => {
       {allowDownload:false}, {allowDownload:"false"}, {item_control:{can_download:0}},
       {downloadSetting:"3"}, {video:{download:{forbidden:true,url:mediaUrl}}},
     ]) {
-      const net = fakeNetwork(auth(), page({author:{downloadSetting:0}, ...flags}));
+      const net = fakeNetwork(auth(), page({author:{downloadSetting:0}, video:{playAddr:mediaUrl}, ...flags}));
       const result = await request();
       expect(result.status).toBe(403);
       expect(await result.json()).toEqual({error:"disabled"});
       expect(net).toHaveBeenCalledTimes(2);
     }
   });
-  it("does not infer permission or creator intent from a playback URL and profile setting", async () => {
-    const net = fakeNetwork(auth(), page({author:{downloadSetting:3}, video:{playAddr:mediaUrl}}));
+  it.each([[mediaUrl], [[{src:mediaUrl}]], [[mediaUrl]]])("downloads a public player-only MP4 (%j)", async playback => {
+    const net = fakeNetwork(auth(), page({author:{downloadSetting:3}, video:{playAddr:playback}}), media());
     const result = await request();
-    expect(result.status).toBe(422);
-    expect(await result.json()).toEqual({error:"no_download"});
-    expect(net).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe(200);
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(mp4);
+    expect(net.mock.calls[2][0]).toBe(mediaUrl);
   });
-  it("does not switch to playback after a CDN rejection without video permission", async () => {
-    const net = fakeNetwork(auth(), page({author:{downloadSetting:3}, video:{
-      downloadAddr:mediaUrl, playAddr:"https://v16.tiktokcdn.com/preview",
-    }}), new Response(null,{status:403}));
-    const result = await request();
-    expect(result.status).toBe(422);
-    expect(await result.json()).toEqual({error:"media_unavailable"});
-    expect(net).toHaveBeenCalledTimes(3);
+  it("tries public playback after the dedicated URL expires", async () => {
+    const backup = "https://v16.tiktokcdn.com/preview";
+    const net = fakeNetwork(auth(), page({video:{downloadAddr:mediaUrl, playAddr:backup}}),
+      new Response(null,{status:403}),media());
+    expect((await request()).status).toBe(200);
+    expect(net.mock.calls.slice(2).map(([url]) => url)).toEqual([mediaUrl,backup]);
+  });
+  it("prefers AVC, filters unsafe URLs and retries another CDN on network failure", async () => {
+    const backup = "https://v19-webapp-prime.tiktok.com/media";
+    const net = vi.fn().mockResolvedValueOnce(auth()).mockResolvedValueOnce(page({video:{bitrateInfo:[
+      {CodecType:"h265",PlayAddr:{UrlList:["https://v16.tiktokcdn.com/hevc"]}},
+      {CodecType:"h264",PlayAddr:{UrlList:["https://evil.example/",mediaUrl,mediaUrl,backup]}},
+    ]}})).mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(media());
+    vi.stubGlobal("fetch",net);
+    expect((await request()).status).toBe(200);
+    expect(net.mock.calls.slice(2).map(([url]) => url)).toEqual([mediaUrl,backup]);
+  });
+  it("limits retries and stops immediately on a rate limit", async () => {
+    const sources = Array.from({length:10},(_,i)=>mediaUrl+i);
+    const net = fakeNetwork(auth(), page({video:{playAddr:sources}}),
+      ...sources.map(()=>new Response(null,{status:404})));
+    expect(await (await request()).json()).toEqual({error:"media_unavailable"});
+    expect(net).toHaveBeenCalledTimes(8);
+    const limited = fakeNetwork(auth(),page({video:{playAddr:sources}}),new Response(null,{status:429}));
+    expect((await request()).status).toBe(429);
+    expect(limited).toHaveBeenCalledTimes(3);
   });
   it("does not follow login redirects or forward the token beyond the access check",async()=>{
     const net = fakeNetwork(Response.redirect("https://example.test/auth"));

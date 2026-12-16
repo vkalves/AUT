@@ -65,19 +65,32 @@ function extractMedia(html: string, id: string) {
         setting === 3 || setting === "3") {
       throw new Error("disabled");
     }
-    const candidates = [video?.downloadAddr, video?.download?.url];
-    // A public playback URL by itself is not a download permission.
-    if (allowed.includes(true) || setting === 0 || setting === "0") {
-      if (Array.isArray(video?.playAddr)) candidates.push(...video.playAddr.map((entry: {src?:string}) => entry?.src));
-      else candidates.push(video?.playAddr);
-    }
+    // Public pages can expose only player sources, without a separate
+    // downloadAddr. Keep each candidate bound to this verified item.
     const urls = new Set<string>();
-    for (const candidate of candidates) {
-      if (typeof candidate !== "string" || !candidate) continue;
-      try { urls.add(mediaURL(candidate).href); } catch { continue; }
+    function add(raw: unknown) {
+      if (typeof raw !== "string" || !raw || urls.size >= 6) return;
+      try { urls.add(mediaURL(raw).href); } catch { /* Skip untrusted sources. */ }
     }
-    if (urls.size) return [...urls].slice(0, 3);
-    if (video?.playAddr && !candidates.some(Boolean)) throw new Error("no_download");
+    add(video?.downloadAddr);
+    add(video?.download?.url);
+    const playback = video?.playAddr;
+    if (Array.isArray(playback)) {
+      for (const entry of playback) add(entry?.src ?? entry);
+    } else add(playback);
+
+    // Prefer AVC variants for browser preview and Instagram compatibility.
+    const variants = Array.isArray(video?.bitrateInfo) ? video.bitrateInfo : [];
+    for (const avc of [true, false]) {
+      for (const variant of variants) {
+        if (urls.size >= 6) break;
+        if (/^(h264|avc)/i.test(variant?.CodecType ?? "") !== avc) continue;
+        const address = variant?.PlayAddr;
+        if (Number(address?.DataSize) > MAX_VIDEO_BYTES || !Array.isArray(address?.UrlList)) continue;
+        for (const url of address.UrlList.slice(0, 4)) add(url);
+      }
+    }
+    if (urls.size) return [...urls];
     throw new Error("unavailable");
   }
   throw new Error("unavailable");
@@ -177,15 +190,22 @@ export async function downloadTikTok(request: Request, api: string, key: string)
   try {
     const page = await resolvePage(link, AbortSignal.timeout(20000));
     const signal = AbortSignal.timeout(90000);
+    let oversized = false;
     for (const url of page.urls) {
-      const video = await streamVideo(url, page.id, page.referer, signal);
-      if (video) return video;
+      try {
+        const video = await streamVideo(url, page.id, page.referer, signal);
+        if (video?.status === 413) oversized = true;
+        else if (video) return video;
+      } catch (error) {
+        if (signal.aborted || (error instanceof Error && error.message === "busy")) throw error;
+        // A broken CDN host should not prevent trying the next verified URL.
+      }
     }
+    if (oversized) return fail("too_large", 413);
     return fail("media_unavailable", 422);
   } catch (error) {
     if (error instanceof Error && error.message === "busy") return fail("busy", 429);
     if (error instanceof Error && error.message === "disabled") return fail("disabled", 403);
-    if (error instanceof Error && error.message === "no_download") return fail("no_download", 422);
     if (error instanceof Error && error.name === "TimeoutError") return fail("timeout", 504);
   }
   return fail("unavailable", 422);
