@@ -89,6 +89,10 @@ import {
   consumeRecentInstagramConnection,
   subscribeOAuthPopupFinished,
 } from "@/features/instagram-publisher/browser-login";
+import {
+  META_API_QUEUE_OPTIONS,
+  runRateLimited,
+} from "@/lib/rate-limit-queue";
 import type { Post } from "@/features/instagram-publisher/model";
 import {
   TIMEZONES,
@@ -926,16 +930,20 @@ export default function Agonia() {
     const nowIso = new Date().toISOString();
     const nextMeta: AccountMetaMap = { ...accountMeta };
     try {
-      for (const acc of accounts) {
-        try {
-          await monitorRequest("refresh", acc.id).catch(() => null);
-          await publisherRequest("verify", { account_id: acc.id });
-          okCount += 1;
-          nextMeta[acc.id] = { ...nextMeta[acc.id], lastCheckedAt: nowIso };
-        } catch {
-          /* continue checking remaining accounts */
-        }
-      }
+      await runRateLimited(
+        accounts,
+        async (acc) => {
+          try {
+            await monitorRequest("refresh", acc.id).catch(() => null);
+            await publisherRequest("verify", { account_id: acc.id });
+            okCount += 1;
+            nextMeta[acc.id] = { ...nextMeta[acc.id], lastCheckedAt: nowIso };
+          } catch {
+            /* continue checking remaining accounts */
+          }
+        },
+        META_API_QUEUE_OPTIONS,
+      );
       setAccountMeta(nextMeta);
       saveAccountMeta(user.id, nextMeta);
       await refreshAll();
@@ -952,12 +960,16 @@ export default function Agonia() {
     if (!paused.length) return;
     setOpsBusy(true);
     try {
-      for (const item of paused) {
-        await publisherRequest("pause", {
-          account_id: item.account_id,
-          paused: false,
-        });
-      }
+      await runRateLimited(
+        paused,
+        async (item) => {
+          await publisherRequest("pause", {
+            account_id: item.account_id,
+            paused: false,
+          });
+        },
+        META_API_QUEUE_OPTIONS,
+      );
       await refreshAll();
       toast.success(`${paused.length} conta(s) reativada(s).`);
     } catch (err) {

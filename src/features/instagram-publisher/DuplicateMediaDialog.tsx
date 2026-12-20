@@ -10,18 +10,24 @@ export function DuplicateMediaDialog({ userId, onClose, onDeleted }: {
   onDeleted: (ids: string[]) => void;
 }) {
   const [phase, setPhase] = useState<"ready" | "scanning" | "review" | "deleting" | "done">("ready");
+  const [includeVisual, setIncludeVisual] = useState(false);
   const [scan, setScan] = useState<DuplicateScan | null>(null);
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const controller = useRef<AbortController | null>(null);
   const busy = phase === "scanning" || phase === "deleting";
+  const visualIds = new Set(scan?.visualDuplicateIds ?? []);
 
   async function analyze() {
     setPhase("scanning"); setError(""); setMessage(""); setScan(null); setProgress({ completed: 0, total: 0 });
     const active = new AbortController(); controller.current = active;
     try {
-      setScan(await scanDuplicateMedia(userId, { signal: active.signal, onProgress: (completed, total) => setProgress({ completed, total }) }));
+      setScan(await scanDuplicateMedia(userId, {
+        signal: active.signal,
+        onProgress: (completed, total) => setProgress({ completed, total }),
+        ...(includeVisual ? { includeVisual: true } : {}),
+      }));
       setPhase("review");
     } catch (failure) {
       if (active.signal.aborted) setMessage("Análise cancelada. Nenhum arquivo foi excluído.");
@@ -52,9 +58,22 @@ export function DuplicateMediaDialog({ userId, onClose, onDeleted }: {
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>Remover arquivos repetidos</DialogTitle>
-        <DialogDescription>Analisa toda a sua biblioteca, incluindo todas as pastas, posts, stories e capas. Compara o conteúdo exato dos arquivos e mantém uma cópia de cada. Mídias em uso serão preservadas.</DialogDescription>
+        <DialogDescription>Analisa toda a sua biblioteca, incluindo todas as pastas, posts, stories e capas. Compara o conteúdo exato dos arquivos e, se ativado, também detecta mídias visualmente iguais. Mídias em uso serão preservadas.</DialogDescription>
       </DialogHeader>
-      <p className="text-sm text-muted-foreground">A análise baixa um arquivo por vez e pode demorar em bibliotecas grandes. Arquivos com conteúdo diferente, mesmo visualmente parecidos, não serão excluídos.</p>
+      <p className="text-sm text-muted-foreground">A análise baixa um arquivo por vez e pode demorar em bibliotecas grandes.</p>
+      <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/80 bg-secondary/30 p-3 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0"
+          checked={includeVisual}
+          disabled={busy}
+          onChange={(e) => setIncludeVisual(e.target.checked)}
+        />
+        <span className="space-y-0.5">
+          <span className="block font-medium text-foreground">Detectar também mídias visualmente iguais (hash perceptual)</span>
+          <span className="block text-xs text-muted-foreground">Encontra vídeos e imagens repetidos mesmo quando foram baixados novamente ou recompressados com tamanho diferente.</span>
+        </span>
+      </label>
       {phase === "scanning" && <p role="status">{progress.total ? `Analisando arquivos: ${progress.completed} de ${progress.total}. Verificando também o uso nos fluxos…` : "Carregando biblioteca…"}</p>}
       {phase === "deleting" && <p role="status">Removendo repetidos: {progress.completed} de {progress.total}</p>}
       {phase === "review" && scan && <div className="space-y-2 text-sm">
@@ -64,7 +83,16 @@ export function DuplicateMediaDialog({ userId, onClose, onDeleted }: {
         {!!scan.duplicates.length && <>
           <p>A exclusão é permanente. As cópias podem estar em pastas diferentes e ter legendas distintas. A cópia em uso será mantida; se nenhuma estiver em uso, será mantida a mais antiga.</p>
           <ul aria-label="Cópias repetidas para excluir" className="max-h-40 overflow-y-auto rounded border p-2">
-            {scan.duplicates.map((item) => <li key={item.id} className="border-b py-2 last:border-0">{item.folder || "Sem pasta"} · {item.kind === "cover" ? "Capa" : item.kind === "stories" ? "Story" : "Post"} · {item.caption || "Sem legenda"}</li>)}
+            {scan.duplicates.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-2 border-b py-2 last:border-0">
+                <span>{item.folder || "Sem pasta"} · {item.kind === "cover" ? "Capa" : item.kind === "stories" ? "Story" : "Post"} · {item.caption || "Sem legenda"}</span>
+                {visualIds.has(item.id) && (
+                  <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-400">
+                    Visualmente igual
+                  </span>
+                )}
+              </li>
+            ))}
           </ul>
         </>}
       </div>}

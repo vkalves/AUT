@@ -1,4 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
+import {
+  PROFILE_PHOTO_QUEUE_OPTIONS,
+  runRateLimited,
+} from "@/lib/rate-limit-queue";
 export type AccountPhoto = { account_id: string; avatar_url: string | null };
 const messages: Record<string, string> = {
   account_busy: "Há uma publicação em andamento nesta conta. Aguarde a conclusão e tente remover novamente.",
@@ -18,12 +22,12 @@ export async function loadAccountPhotos(accountIds: string[], refresh = false): 
   const ids = [...new Set(accountIds)];
   const batches: string[][] = [];
   for (let i = 0; i < ids.length; i += 10) batches.push(ids.slice(i, i + 10));
-  const photos: AccountPhoto[] = [];
-  for (let i = 0; i < batches.length; i += 2) {
-    const responses = await Promise.all(batches.slice(i, i + 2).map((account_ids) => accountRequest<{ photos: AccountPhoto[] }>("profiles", { account_ids, refresh })));
-    photos.push(...responses.flatMap((response) => response.photos));
-  }
-  return photos;
+  const responses = await runRateLimited(
+    batches,
+    (account_ids) => accountRequest<{ photos: AccountPhoto[] }>("profiles", { account_ids, refresh }),
+    PROFILE_PHOTO_QUEUE_OPTIONS,
+  );
+  return responses.flatMap((response) => response.photos);
 }
 export async function disconnectAccount(accountId: string): Promise<void> {
   await accountRequest("disconnect", { account_id: accountId });

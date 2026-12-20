@@ -6,6 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getTikTokVideo } from "@/features/media-download/client";
+import { ContentFeedDiscovery } from "@/features/media-download/ContentFeedDiscovery";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 
 const mb = (bytes: number) => (bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB";
@@ -171,6 +172,7 @@ function Downloader({ userId }: { userId: string }) {
       </div>}
       {video && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {message && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin"/>{message}</p>}
+      <ContentFeedDiscovery userId={userId} onPickTikTokUrl={(picked) => changeLink(picked)} />
     </section>
   );
 }

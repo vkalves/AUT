@@ -4,6 +4,10 @@ import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
 import { validatePost, type Post } from "./model";
 import { cleanMedia } from "@/features/x/clean-media";
 import { getFilePoster, seedVideoPoster } from "./video-poster";
+import {
+  MEDIA_UPLOAD_QUEUE_OPTIONS,
+  runRateLimited,
+} from "@/lib/rate-limit-queue";
 export type PublisherAccount = {
   id: string;
   user_id: string;
@@ -429,81 +433,64 @@ export async function uploadMedia(
   userId: string,
   progress?: (message: string) => void,
 ): Promise<string[]> {
-  const CONCURRENCY = 3;
-  const result: string[] = new Array(files.length);
-  let nextIndex = 0;
-
-  async function processOne(index: number) {
-    const file = files[index];
-    const cleaned = await cleanMedia(file, {
-      maxBytes: 100 * 1024 * 1024,
-      jpeg: true,
-      ...(progress
-        ? {
-            onProgress: (stage, percent) =>
-              progress(
-                stage === "loading"
-                  ? "Preparando o processador de vídeo…"
-                  : stage === "verifying"
-                    ? "Verificando os metadados removidos…"
-                    : `Limpando vídeo${percent === undefined ? "" : `: ${percent}%`}…`,
-              ),
-          }
-        : {}),
-    });
-    const ext =
-      cleaned.type === "image/jpeg"
-        ? "jpg"
-        : cleaned.type === "video/mp4"
-          ? "mp4"
-          : null;
-    if (!ext || file.size > 100 * 1024 * 1024)
-      throw new Error("Use JPG ou MP4, com até 100 MB por arquivo.");
-    progress?.("Enviando arquivo limpo…");
-    let path = userId + "/" + crypto.randomUUID() + "." + ext;
-    let uploadRes = await storage
-      .from("instagram-publisher")
-      .upload(path, cleaned, { contentType: cleaned.type, upsert: false });
-    if (
-      uploadRes.error &&
-      !/Limite de armazenamento|solicite mais espaço/i.test(
-        uploadRes.error.message || "",
-      )
-    ) {
-      await new Promise((r) => setTimeout(r, 600));
-      path = userId + "/" + crypto.randomUUID() + "." + ext;
-      uploadRes = await storage
+  return runRateLimited(
+    files,
+    async (file) => {
+      const cleaned = await cleanMedia(file, {
+        maxBytes: 100 * 1024 * 1024,
+        jpeg: true,
+        ...(progress
+          ? {
+              onProgress: (stage, percent) =>
+                progress(
+                  stage === "loading"
+                    ? "Preparando o processador de vídeo…"
+                    : stage === "verifying"
+                      ? "Verificando os metadados removidos…"
+                      : `Limpando vídeo${percent === undefined ? "" : `: ${percent}%`}…`,
+                ),
+            }
+          : {}),
+      });
+      const ext =
+        cleaned.type === "image/jpeg"
+          ? "jpg"
+          : cleaned.type === "video/mp4"
+            ? "mp4"
+            : null;
+      if (!ext || file.size > 100 * 1024 * 1024)
+        throw new Error("Use JPG ou MP4, com até 100 MB por arquivo.");
+      progress?.("Enviando arquivo limpo…");
+      let path = userId + "/" + crypto.randomUUID() + "." + ext;
+      let uploadRes = await storage
         .from("instagram-publisher")
         .upload(path, cleaned, { contentType: cleaned.type, upsert: false });
-    }
-    if (uploadRes.error)
-      throw new Error(
-        uploadRes.error.message || "Falha no upload. Tente novamente.",
-      );
-    const storageUrl = "storage://" + path;
-    if (ext === "mp4") {
-      const poster = getFilePoster(cleaned) || getFilePoster(file);
-      if (poster) {
-        seedVideoPoster(`${userId}:${storageUrl}`, poster);
+      if (
+        uploadRes.error &&
+        !/Limite de armazenamento|solicite mais espaço/i.test(
+          uploadRes.error.message || "",
+        )
+      ) {
+        await new Promise((r) => setTimeout(r, 600));
+        path = userId + "/" + crypto.randomUUID() + "." + ext;
+        uploadRes = await storage
+          .from("instagram-publisher")
+          .upload(path, cleaned, { contentType: cleaned.type, upsert: false });
       }
-    }
-    result[index] = storageUrl;
-  }
-
-  async function worker() {
-    while (true) {
-      const index = nextIndex++;
-      if (index >= files.length) return;
-      await processOne(index);
-    }
-  }
-
-  await Promise.all(
-    Array.from(
-      { length: Math.min(CONCURRENCY, files.length) },
-      () => worker(),
-    ),
+      if (uploadRes.error)
+        throw new Error(
+          uploadRes.error.message || "Falha no upload. Tente novamente.",
+        );
+      const storageUrl = "storage://" + path;
+      if (ext === "mp4") {
+        const poster = getFilePoster(cleaned) || getFilePoster(file);
+        if (poster) {
+          seedVideoPoster(`${userId}:${storageUrl}`, poster);
+        }
+      }
+      return storageUrl;
+    },
+    MEDIA_UPLOAD_QUEUE_OPTIONS,
   );
-  return result;
 }
 

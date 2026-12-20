@@ -46,4 +46,17 @@ describe("exact duplicate media scan", () => {
     await expect(scanDuplicateMedia("user", { signal: controller.signal, onProgress: vi.fn() })).rejects.toThrow();
     expect(mocks.download).not.toHaveBeenCalled();
   });
+  it("detects visually identical media with different bytes when includeVisual is enabled", async () => {
+    mocks.load.mockResolvedValue([media("a"), media("b"), media("c")]);
+    mocks.download.mockImplementation(async (path: string) => ({ data: new Blob([`unique-bytes-${path}`]), error: null }));
+    const scan = await scanDuplicateMedia("user", {
+      ...options(),
+      includeVisual: true,
+      visualHasher: async (_blob, item) =>
+        item.id === "c" ? "ffffffffffffffff" : item.id === "a" ? "0000000000000000" : "0000000000000001",
+    });
+    expect(scan.duplicates.map((m) => m.id)).toEqual(["b"]);
+    expect(scan.visualDuplicateIds).toEqual(["b"]);
+    expect(scan.groups).toBe(1);
+  });
 });

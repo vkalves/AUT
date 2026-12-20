@@ -210,12 +210,76 @@ async function fetchAsset(env, request, targetPath) {
   );
 }
 
+const MAX_RSS_BYTES = 2 * 1024 * 1024;
+const PRIVATE_FEED_HOST_RE =
+  /^(localhost|.*\.local|.*\.internal|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[?::1\]?|\[?fe80:.*|\[?fc.*|\[?fd.*)$/i;
+
+async function handleRssFeed(request) {
+  const headers = {
+    "Cache-Control": "public, max-age=180",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (request.method !== "GET") {
+    return new Response("Method not allowed", { status: 405, headers });
+  }
+  const raw = new URL(request.url).searchParams.get("url") || "";
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    return new Response("Invalid feed URL", { status: 400, headers });
+  }
+  if (
+    target.protocol !== "https:" ||
+    target.username ||
+    target.password ||
+    !target.hostname ||
+    PRIVATE_FEED_HOST_RE.test(target.hostname)
+  ) {
+    return new Response("Blocked feed URL", { status: 400, headers });
+  }
+  try {
+    const upstream = await fetch(target.toString(), {
+      headers: {
+        Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1",
+        "User-Agent": "AvancaFeedReader/1.0",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!upstream.ok) {
+      return new Response("Feed unavailable", { status: 502, headers });
+    }
+    const finalUrl = new URL(upstream.url || target.toString());
+    if (finalUrl.protocol !== "https:" || PRIVATE_FEED_HOST_RE.test(finalUrl.hostname)) {
+      return new Response("Blocked redirect", { status: 400, headers });
+    }
+    const bytes = await upstream.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > MAX_RSS_BYTES) {
+      return new Response("Feed too large", { status: 413, headers });
+    }
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Type": "application/xml; charset=utf-8",
+      },
+    });
+  } catch {
+    return new Response("Feed timeout", { status: 504, headers });
+  }
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
 
     if (pathname === "/api/download-tiktok") {
       return downloadTikTok(request, apiBaseUrl(env), apiClientKey(env));
+    }
+
+    if (pathname === "/api/rss-feed" || pathname === "/api/rss-feed/") {
+      return handleRssFeed(request);
     }
 
     if (pathname === "/api/p" || pathname === "/api/p/") {
