@@ -175,6 +175,15 @@ export function collectAllKnownAccountFolders(
               }
             }
           }
+        } else if (key.startsWith("agonia:account-meta:")) {
+          const record = JSON.parse(localStorage.getItem(key) || "{}");
+          if (record && typeof record === "object") {
+            for (const entry of Object.values(record as AccountMetaMap)) {
+              if (typeof entry?.folder === "string" && entry.folder.trim()) {
+                fromStorage.push(entry.folder.trim());
+              }
+            }
+          }
         }
       }
     } catch {

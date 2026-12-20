@@ -73,6 +73,65 @@ async function restart(row: RecoveryRow) {
   checked(await db.from("ig_login_states").update({operation_status:"restart_required",operation_updated_at:new Date().toISOString(),pending_grant:null})
     .eq("state_hash",row.state_hash).eq("verifier_hash",row.verifier_hash).eq("operation_status","processing"));
 }
+function normalizeFolderName(value: unknown): string {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string") throw new Error("invalid_folder");
+  const trimmed = value.trim();
+  if (trimmed.length > 60 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error("invalid_folder");
+  }
+  return trimmed;
+}
+function escapeLike(value: string): string {
+  return value.replace(/[%_\\]/g, "\\$&");
+}
+async function loadAccountFolderContext(userId: string, username: string): Promise<{
+  account_id?: string;
+  folder?: string;
+  folders?: string[];
+}> {
+  try {
+    const normalized = username.trim().toLowerCase();
+    const [accountsRes, foldersRes] = await Promise.all([
+      db
+        .from("instagram_accounts")
+        .select("id,username,folder")
+        .eq("user_id", userId),
+      db
+        .from("ig_account_folders")
+        .select("folders")
+        .eq("user_id", userId)
+        .maybeSingle(),
+    ]);
+    if (accountsRes.error) return {};
+    const rows = (accountsRes.data || []) as Array<{ id: string; username: string; folder?: string | null }>;
+    const match = rows.find((item) => String(item.username || "").toLowerCase() === normalized);
+    const savedFolders = !foldersRes.error && Array.isArray(foldersRes.data?.folders)
+      ? (foldersRes.data.folders as unknown[])
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const fromAccounts = rows
+      .map((item) => (typeof item.folder === "string" ? item.folder.trim() : ""))
+      .filter(Boolean);
+    const folders = [...new Set([...savedFolders, ...fromAccounts])];
+    return {
+      ...(match?.id ? { account_id: match.id } : {}),
+      folder: typeof match?.folder === "string" ? match.folder.trim() : "",
+      folders,
+    };
+  } catch {
+    return {};
+  }
+}
+async function enrichCompletedResult(userId: string, result: unknown) {
+  if (!result || typeof result !== "object" || !("username" in result)) return result;
+  const username = (result as { username?: unknown }).username;
+  if (typeof username !== "string" || !username) return result;
+  const context = await loadAccountFolderContext(userId, username);
+  return { ...(result as Record<string, unknown>), ...context };
+}
 async function saveAccount(row: RecoveryRow, grant: Grant, profile: Profile) {
   assertExpectedIdentity(row,profile);
   const result=await db.rpc("ig_complete_login",{
@@ -84,7 +143,7 @@ async function saveAccount(row: RecoveryRow, grant: Grant, profile: Profile) {
     const safe=["account_mismatch","account_already_connected","provider_conflict","app_not_found","account_connection_disabled","account_limit_reached","invalid_state","account_not_approved"];
     throw new Error(safe.includes(result.error.message)?result.error.message:"database_error");
   }
-  return result.data;
+  return await enrichCompletedResult(row.user_id, result.data);
 }
 async function json(url: string, init?: RequestInit) {
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
@@ -227,13 +286,76 @@ Deno.serve(async (req) => {
         await restart(row);
         row=await recoveryRow(b.state,b.selection,b.verifier);
       }
-      return reply(publicRecovery(row));
+      const recovered = publicRecovery(row);
+      if (recovered.status === "completed" && recovered.result) {
+        return reply({
+          status: "completed",
+          result: await enrichCompletedResult(row.user_id, recovered.result),
+        });
+      }
+      return reply(recovered);
+    }
+    if (b.action === "assign_folder") {
+      const row = await recoveryRow(b.state, b.selection, b.verifier);
+      const done = completedResult(row);
+      if (!done || !("username" in done)) throw new Error("invalid_state");
+      const folder = normalizeFolderName(b.folder);
+      const username = done.username;
+      const matches = checked(
+        await db
+          .from("instagram_accounts")
+          .select("id,username")
+          .eq("user_id", row.user_id)
+          .ilike("username", escapeLike(username)),
+      ) as Array<{ id: string; username: string }>;
+      const account = matches.find(
+        (item) => String(item.username || "").toLowerCase() === username.toLowerCase(),
+      );
+      if (!account) throw new Error("account_not_found");
+      checked(
+        await db
+          .from("instagram_accounts")
+          .update({ folder })
+          .eq("id", account.id)
+          .eq("user_id", row.user_id),
+      );
+      if (folder) {
+        const existingFoldersRes = await db
+          .from("ig_account_folders")
+          .select("folders")
+          .eq("user_id", row.user_id)
+          .maybeSingle();
+        if (!existingFoldersRes.error) {
+          const current = Array.isArray(existingFoldersRes.data?.folders)
+            ? (existingFoldersRes.data.folders as unknown[])
+                .filter((item): item is string => typeof item === "string")
+                .map((item) => item.trim())
+                .filter(Boolean)
+            : [];
+          if (!current.includes(folder)) {
+            await db
+              .from("ig_account_folders")
+              .upsert(
+                { user_id: row.user_id, folders: [...current, folder] },
+                { onConflict: "user_id" },
+              );
+          }
+        }
+      }
+      const context = await loadAccountFolderContext(row.user_id, username);
+      return reply({
+        ok: true,
+        account_id: account.id,
+        username,
+        folder,
+        folders: context.folders ?? (folder ? [folder] : []),
+      });
     }
     if(b.action==="select_account") {
       let row=await recoveryRow(undefined,b.selection,b.verifier);
       if(typeof b.account_id!=="string"||!/^\d{5,30}$/.test(b.account_id))throw new Error("invalid_selection");
       const done=completedResult(row,b.account_id);
-      if(done)return reply(done);
+      if(done)return reply(await enrichCompletedResult(row.user_id, done));
       if(row.operation_status!=="selection_required")throw new Error(row.operation_status==="processing"?"operation_in_progress":"authorization_restart_required");
       const grant=await openGrant(row,serviceKey);
       const profile=grant.accounts.find(a=>a.id===b.account_id);
@@ -249,7 +371,7 @@ Deno.serve(async (req) => {
     if(b.action==="finish") {
       let row=await recoveryRow(b.state,undefined,b.verifier);
       const done=completedResult(row);
-      if(done)return reply(done);
+      if(done)return reply(await enrichCompletedResult(row.user_id, done));
       if(row.operation_status==="selection_required")return reply(publicRecovery(row).result);
       if(row.operation_status!=="pending")throw new Error(row.operation_status==="processing"?"operation_in_progress":"authorization_restart_required");
       if(typeof b.code!=="string"||b.code.length<1||b.code.length>4096)throw new Error("invalid_state");
@@ -299,6 +421,8 @@ Deno.serve(async (req) => {
       "invalid_invite",
       "invalid_state",
       "invalid_selection",
+      "invalid_folder",
+      "account_not_found",
       "meta_authorization_failed",
       "missing_permission",
       "account_already_connected",

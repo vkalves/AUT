@@ -245,4 +245,32 @@ it("shows metrics and ranking for shared flow accounts on the dashboard", async 
   expect(screen.getByLabelText("Curtidas de Reels")).toHaveTextContent("310");
 });
 
+it("exibe organização rápida de pasta ao voltar de uma conexão recente e move a conta para a pasta escolhida", async () => {
+  const { rememberRecentInstagramConnection } = await import("@/features/instagram-publisher/browser-login");
+  const { loadAccountMeta } = await import("@/features/agonia/schedule");
+  saveAccountFolders("visual-qa", ["Clientes", "Fitness"]);
+  rememberRecentInstagramConnection({ username: "conta_teste", accountId: "a" });
+  show("instagram");
+  const region = await screen.findByRole("region", { name: "Organizar conta recém-conectada" });
+  expect(within(region).getByText("@conta_teste conectada!")).toBeInTheDocument();
+  fireEvent.change(within(region).getByLabelText("Escolher pasta para a conta recém-conectada"), {
+    target: { value: "Clientes" },
+  });
+  fireEvent.click(within(region).getByRole("button", { name: "Adicionar à pasta" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Organizar conta recém-conectada" })).not.toBeInTheDocument(),
+  );
+  expect(loadAccountMeta("visual-qa")["a"]?.folder).toBe("Clientes");
+});
+
+it("hidrata automaticamente a pasta vinda do banco de dados quando a conta é conectada em outro navegador", async () => {
+  const { loadAccountMeta } = await import("@/features/agonia/schedule");
+  vi.mocked(listAccounts).mockResolvedValueOnce([
+    { id: "a", user_id: "visual-qa", username: "conta_teste", folder: "VIP" },
+  ]);
+  show("instagram");
+  await screen.findByText("@conta_teste");
+  await waitFor(() => expect(loadAccountMeta("visual-qa")["a"]?.folder).toBe("VIP"));
+});
+
 

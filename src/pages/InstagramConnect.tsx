@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { AVANCA_SITE_ORIGIN } from "../../supabase/functions/_shared/integration-origins";
-import { Instagram, Loader2 } from "lucide-react";
+import { Check, Folder, Instagram, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { collectAllKnownAccountFolders } from "@/features/agonia/schedule";
 import { loginRequest } from "@/features/instagram-publisher/login";
 import {
   isAuxiliaryPopupWindow,
   notifyOAuthPopupFinished,
+  rememberRecentInstagramConnection,
 } from "@/features/instagram-publisher/browser-login";
 import {
   clearBrowserAuthorization, readBrowserAuthorization, readPendingAuthorization,
@@ -15,11 +17,42 @@ import {
 const accountsUrl = `${AVANCA_SITE_ORIGIN}/avanca/instagram`;
 
 type AccountChoice = { id: string; username: string };
-type FinishResult = { username: string } | { selection: string; accounts: AccountChoice[] };
+type CompletedConnection = {
+  username: string;
+  account_id?: string;
+  folder?: string;
+  folders?: string[];
+};
+type FinishResult = CompletedConnection | { selection: string; accounts: AccountChoice[] };
 type RecoveryResult = {
   status: "pending" | "processing" | "selection_required" | "completed" | "restart_required";
   result?: FinishResult;
 };
+type AssignFolderResult = {
+  ok: boolean;
+  account_id?: string;
+  username?: string;
+  folder?: string;
+  folders?: string[];
+};
+type CompletedProof = {
+  state: string;
+  selection?: string;
+  verifier: string;
+};
+
+function mergeFolderList(remote?: string[], currentFolder?: string): string[] {
+  const local = collectAllKnownAccountFolders();
+  return [
+    ...new Set(
+      [...(remote ?? []), ...local, currentFolder ?? ""]
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 async function beginAuthorization(invite: string | null, expectedUsername?: string, popup?: boolean) {
   const verifier = Array.from(crypto.getRandomValues(new Uint8Array(32)))
     .map(v => v.toString(16).padStart(2, "0")).join("");
@@ -38,12 +71,22 @@ export default function InstagramConnect() {
   const [expectedUsername, setExpectedUsername] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [connectedAccountId, setConnectedAccountId] = useState("");
+  const [completedProof, setCompletedProof] = useState<CompletedProof | null>(null);
+  const [availableFolders, setAvailableFolders] = useState<string[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [savedFolder, setSavedFolder] = useState("");
+  const [folderSaved, setFolderSaved] = useState(false);
+  const [folderSaving, setFolderSaving] = useState(false);
+  const [folderError, setFolderError] = useState("");
   const [busy, setBusy] = useState(true);
   const [recoverable, setRecoverable] = useState(false);
   const [authorization, setAuthorization] = useState<BrowserAuthorization | null>(null);
   const [choice, setChoice] = useState<{ selection: string; accounts: AccountChoice[] } | null>(null);
   const [accountId, setAccountId] = useState("");
   const started = useRef(false);
+
+  const hasUnsavedFolder = Boolean(success) && selectedFolder !== savedFolder;
 
   function applyResult(result: FinishResult, proof: BrowserAuthorization) {
     setRecoverable(false);
@@ -56,18 +99,167 @@ export default function InstagramConnect() {
       setChoice(result);
     } else {
       clearBrowserAuthorization(proof.state);
+      const initialFolder = typeof result.folder === "string" ? result.folder.trim() : "";
+      const mergedFolders = mergeFolderList(result.folders, initialFolder);
       setSuccess(result.username);
+      setConnectedAccountId(typeof result.account_id === "string" ? result.account_id : "");
+      setCompletedProof({
+        state: proof.state,
+        selection: proof.selection,
+        verifier: proof.verifier,
+      });
+      setAvailableFolders(mergedFolders);
+      setSelectedFolder(initialFolder);
+      setSavedFolder(initialFolder);
+      setFolderSaved(false);
+      setFolderError("");
       setChoice(null);
       setAuthorization(null);
       if (popupMode) {
-        notifyOAuthPopupFinished({ username: result.username, close: false });
+        notifyOAuthPopupFinished({
+          username: result.username,
+          accountId: typeof result.account_id === "string" ? result.account_id : undefined,
+          folder: initialFolder,
+          folderAssigned: Boolean(initialFolder),
+          close: false,
+        });
       }
     }
   }
+
+  async function saveAccountFolderSelection(targetFolder: string): Promise<boolean> {
+    if (!success || folderSaving) return false;
+    const cleanFolder = targetFolder.trim();
+    setFolderSaving(true);
+    setFolderError("");
+    let persistedAccountId = connectedAccountId;
+    try {
+      if (completedProof) {
+        const res = await loginRequest<AssignFolderResult>("assign_folder", {
+          ...(completedProof.selection
+            ? { selection: completedProof.selection }
+            : { state: completedProof.state }),
+          verifier: completedProof.verifier,
+          folder: cleanFolder,
+        });
+        if (typeof res?.account_id === "string" && res.account_id) {
+          persistedAccountId = res.account_id;
+          setConnectedAccountId(res.account_id);
+        }
+        if (Array.isArray(res?.folders)) {
+          setAvailableFolders(mergeFolderList(res.folders, cleanFolder));
+        }
+      }
+      setSavedFolder(cleanFolder);
+      setSelectedFolder(cleanFolder);
+      setFolderSaved(true);
+      rememberRecentInstagramConnection({
+        username: success,
+        accountId: persistedAccountId || undefined,
+        folder: cleanFolder,
+        folderAssigned: true,
+      });
+      if (isPopup || isAuxiliaryPopupWindow()) {
+        notifyOAuthPopupFinished({
+          username: success,
+          accountId: persistedAccountId || undefined,
+          folder: cleanFolder,
+          folderAssigned: true,
+          close: false,
+        });
+      }
+      return true;
+    } catch (e) {
+      const localFolders = collectAllKnownAccountFolders();
+      const canFallbackLocally =
+        isPopup || isAuxiliaryPopupWindow() || localFolders.length > 0;
+      if (canFallbackLocally) {
+        setSavedFolder(cleanFolder);
+        setSelectedFolder(cleanFolder);
+        setFolderSaved(true);
+        rememberRecentInstagramConnection({
+          username: success,
+          accountId: persistedAccountId || undefined,
+          folder: cleanFolder,
+          folderAssigned: true,
+        });
+        if (isPopup || isAuxiliaryPopupWindow()) {
+          notifyOAuthPopupFinished({
+            username: success,
+            accountId: persistedAccountId || undefined,
+            folder: cleanFolder,
+            folderAssigned: true,
+            close: false,
+          });
+        }
+        return true;
+      }
+      setFolderError(
+        e instanceof Error
+          ? e.message
+          : "Não foi possível salvar a pasta agora. Tente novamente.",
+      );
+      return false;
+    } finally {
+      setFolderSaving(false);
+    }
+  }
+
+  function finishAndReturn(folderToReport: string, assigned: boolean) {
+    if (success) {
+      rememberRecentInstagramConnection({
+        username: success,
+        accountId: connectedAccountId || undefined,
+        folder: folderToReport,
+        folderAssigned: assigned,
+      });
+    }
+    if (isPopup || isAuxiliaryPopupWindow()) {
+      notifyOAuthPopupFinished({
+        username: success || undefined,
+        accountId: connectedAccountId || undefined,
+        folder: folderToReport,
+        folderAssigned: assigned,
+        close: true,
+      });
+      try {
+        window.close();
+      } catch {
+        /* ignore */
+      }
+      setCloseFallback(true);
+      return;
+    }
+    window.location.assign(accountsUrl);
+  }
+
   function handleReturnToAvanca(event: MouseEvent<HTMLAnchorElement>) {
+    if (hasUnsavedFolder) {
+      event.preventDefault();
+      void saveAccountFolderSelection(selectedFolder).then((ok) => {
+        if (ok) {
+          finishAndReturn(selectedFolder.trim(), true);
+        }
+      });
+      return;
+    }
+    if (success) {
+      rememberRecentInstagramConnection({
+        username: success,
+        accountId: connectedAccountId || undefined,
+        folder: savedFolder,
+        folderAssigned: folderSaved || Boolean(savedFolder),
+      });
+    }
     if (!isPopup && !isAuxiliaryPopupWindow()) return;
     event.preventDefault();
-    notifyOAuthPopupFinished({ username: success || undefined, close: true });
+    notifyOAuthPopupFinished({
+      username: success || undefined,
+      accountId: connectedAccountId || undefined,
+      folder: savedFolder,
+      folderAssigned: folderSaved || Boolean(savedFolder),
+      close: true,
+    });
     try {
       window.close();
     } catch {
@@ -155,7 +347,7 @@ export default function InstagramConnect() {
     if (!choice || !authorization || !accountId || busy) return;
     setBusy(true); setError("");
     try {
-      const result = await loginRequest<{ username: string }>("select_account", {
+      const result = await loginRequest<CompletedConnection>("select_account", {
         selection: choice.selection, verifier: authorization.verifier, account_id: accountId,
       });
       applyResult(result, authorization);
@@ -192,14 +384,83 @@ export default function InstagramConnect() {
           </form>
         )}
         {success ? (
-          <div role="status">
-            <h2 className="font-semibold">@{success} conectado!</h2>
-            <p>O responsável já pode agendar publicações autorizadas. Use o botão abaixo para voltar às suas contas.</p>
-            <Button asChild className="mt-4">
-              <a href={accountsUrl} onClick={handleReturnToAvanca}>Voltar à Avança</a>
+          <div role="status" className="space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-semibold">@{success} conectado!</h2>
+              <p className="text-sm text-muted-foreground">O responsável já pode agendar publicações autorizadas. Use o botão abaixo para voltar às suas contas.</p>
+            </div>
+            {availableFolders.length > 0 ? (
+              <div className="space-y-2.5 rounded-lg border border-border bg-secondary/40 p-3.5">
+                <label htmlFor="connect-account-folder" className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <Folder className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  Organizar em uma pasta
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Opcional — adicione @{success} a uma das pastas já criadas na Avança.
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <select
+                    id="connect-account-folder"
+                    aria-label="Pasta para a conta conectada"
+                    value={selectedFolder}
+                    disabled={folderSaving}
+                    onChange={(event) => {
+                      setSelectedFolder(event.target.value);
+                      setFolderSaved(false);
+                      setFolderError("");
+                    }}
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  >
+                    <option value="">Sem pasta</option>
+                    {availableFolders.map((folder) => (
+                      <option key={folder} value={folder}>
+                        {folder}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={folderSaving || !hasUnsavedFolder}
+                    onClick={() => void saveAccountFolderSelection(selectedFolder)}
+                    className="shrink-0"
+                  >
+                    {folderSaving ? (
+                      <>
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        Salvando…
+                      </>
+                    ) : (
+                      "Salvar pasta"
+                    )}
+                  </Button>
+                </div>
+                {folderSaved && !hasUnsavedFolder && (
+                  <p className="flex items-center gap-1.5 text-xs text-emerald-500">
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {savedFolder
+                      ? `Conta organizada na pasta "${savedFolder}".`
+                      : "Conta mantida em Sem pasta."}
+                  </p>
+                )}
+                {folderError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {folderError}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Você pode criar pastas na aba Contas da Avança para organizar seus perfis.
+              </p>
+            )}
+            <Button asChild className="w-full sm:w-auto" disabled={folderSaving}>
+              <a href={accountsUrl} onClick={handleReturnToAvanca}>
+                {hasUnsavedFolder ? "Salvar pasta e voltar à Avança" : "Voltar à Avança"}
+              </a>
             </Button>
             {closeFallback && (
-              <p className="mt-3 text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Sua conta já foi atualizada na aba principal da Avança. Você já pode fechar esta janela.
               </p>
             )}

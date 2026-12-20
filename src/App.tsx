@@ -45,7 +45,11 @@ function OAuthPopupListener() {
       void queryClient.invalidateQueries({ queryKey: ["instagram-publisher-links"] });
       void queryClient.invalidateQueries({ queryKey: ["instagram-monitor"] });
       if (evt.username && !evt.close) {
-        toast.success(`@${evt.username} conectado com sucesso!`);
+        if (evt.folderAssigned && evt.folder) {
+          toast.success(`@${evt.username} organizada na pasta "${evt.folder}"!`);
+        } else if (!evt.folderAssigned) {
+          toast.success(`@${evt.username} conectado com sucesso!`);
+        }
       }
     });
   }, []);

@@ -11,6 +11,11 @@ export type PublisherAccount = {
   avatar_url?: string | null;
   created_at?: string;
   notes?: string | null;
+  folder?: string | null;
+};
+type AccountFoldersRow = {
+  user_id: string;
+  folders: string[];
 };
 type Schema = {
   public: {
@@ -19,6 +24,12 @@ type Schema = {
         Row: PublisherAccount;
         Insert: Partial<PublisherAccount>;
         Update: Partial<PublisherAccount>;
+        Relationships: [];
+      };
+      ig_account_folders: {
+        Row: AccountFoldersRow;
+        Insert: Partial<AccountFoldersRow>;
+        Update: Partial<AccountFoldersRow>;
         Relationships: [];
       };
       instagram_publication_drafts: {
@@ -276,18 +287,125 @@ export async function listAccounts(
 ): Promise<PublisherAccount[]> {
   const links = await connections();
   if (!links.length) return [];
-  const { data, error } = await db
+  const accountIds = links.map((c) => c.account_id);
+  const withFolder = await db
+    .from("instagram_accounts")
+    .select("id,user_id,username,avatar_url,created_at,notes,folder")
+    .eq("user_id", userId)
+    .in("id", accountIds)
+    .order("username");
+  if (!withFolder.error && withFolder.data) {
+    return withFolder.data;
+  }
+  const fallback = await db
     .from("instagram_accounts")
     .select("id,user_id,username,avatar_url,created_at,notes")
     .eq("user_id", userId)
-    .in(
-      "id",
-      links.map((c) => c.account_id),
-    )
+    .in("id", accountIds)
     .order("username");
-  if (error) throw new Error("Não foi possível carregar as contas.");
-  return data;
+  if (fallback.error) throw new Error("Não foi possível carregar as contas.");
+  return fallback.data;
 }
+
+function cleanFolderName(folder: string): string {
+  return folder.trim().slice(0, 60);
+}
+
+export async function loadRemoteAccountFolders(
+  userId: string,
+): Promise<string[] | null> {
+  if (!userId) return null;
+  try {
+    const { data, error } = await db
+      .from("ig_account_folders")
+      .select("folders")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return null;
+    if (!data || !Array.isArray(data.folders)) return [];
+    return [
+      ...new Set(
+        data.folders
+          .filter((item): item is string => typeof item === "string")
+          .map(cleanFolderName)
+          .filter(Boolean),
+      ),
+    ];
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRemoteAccountFolders(
+  userId: string,
+  folders: string[],
+): Promise<boolean> {
+  if (!userId) return false;
+  const clean = [...new Set(folders.map(cleanFolderName).filter(Boolean))];
+  try {
+    const { error } = await db
+      .from("ig_account_folders")
+      .upsert({ user_id: userId, folders: clean }, { onConflict: "user_id" });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveAccountFolder(
+  userId: string,
+  accountId: string,
+  folder: string,
+): Promise<boolean> {
+  if (!userId || !accountId) return false;
+  try {
+    const { error } = await db
+      .from("instagram_accounts")
+      .update({ folder: cleanFolderName(folder) })
+      .eq("id", accountId)
+      .eq("user_id", userId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveAccountsFolderBatch(
+  userId: string,
+  accountIds: string[],
+  folder: string,
+): Promise<boolean> {
+  if (!userId || !accountIds.length) return false;
+  try {
+    const { error } = await db
+      .from("instagram_accounts")
+      .update({ folder: cleanFolderName(folder) })
+      .eq("user_id", userId)
+      .in("id", accountIds);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearFolderFromAccounts(
+  userId: string,
+  folderName: string,
+): Promise<boolean> {
+  const clean = cleanFolderName(folderName);
+  if (!userId || !clean) return false;
+  try {
+    const { error } = await db
+      .from("instagram_accounts")
+      .update({ folder: "" })
+      .eq("user_id", userId)
+      .eq("folder", clean);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export async function saveAccountNotes(
   userId: string,
   accountId: string,

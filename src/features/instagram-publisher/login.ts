@@ -32,6 +32,10 @@ const messages: Record<string, string> = {
     "Esta autorização expirou ou foi aberta em outro navegador. Solicite um novo link.",
   invalid_selection:
     "Esta escolha expirou ou já foi usada. Volte à Avança e gere um novo link para conectar o perfil.",
+  invalid_folder:
+    "Escolha uma pasta válida com até 60 caracteres.",
+  account_not_found:
+    "Conta não encontrada. Atualize a aba Contas na Avança para organizar sua pasta.",
   missing_permission: "Autorize o acesso ao perfil e à publicação de conteúdo.",
   provider_conflict:
     "Este perfil já usa outra conexão. Entre em contato com o administrador para migrar o acesso.",

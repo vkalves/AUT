@@ -72,14 +72,23 @@ import {
 } from "@/features/instagram-publisher/flows-api";
 import {
   cancelPost,
+  clearFolderFromAccounts,
   connections,
   listAccounts,
   listQueuePosts,
+  loadRemoteAccountFolders,
   publisherRequest,
+  saveAccountFolder,
+  saveAccountsFolderBatch,
   savePost,
   saveAccountNotes,
+  saveRemoteAccountFolders,
   uploadMedia,
 } from "@/features/instagram-publisher/api";
+import {
+  consumeRecentInstagramConnection,
+  subscribeOAuthPopupFinished,
+} from "@/features/instagram-publisher/browser-login";
 import type { Post } from "@/features/instagram-publisher/model";
 import {
   TIMEZONES,
@@ -331,6 +340,17 @@ export default function Agonia() {
   const [selectedAccountFolder, setSelectedAccountFolder] = useState<string>("*");
   const [addingAccountFolder, setAddingAccountFolder] = useState(false);
   const [newAccountFolderName, setNewAccountFolderName] = useState("");
+  const [recentConnectedAccount, setRecentConnectedAccount] = useState<{
+    username: string;
+    accountId?: string;
+  } | null>(null);
+  const [recentFolderChoice, setRecentFolderChoice] = useState("");
+  const [pendingFolderSync, setPendingFolderSync] = useState<{
+    username: string;
+    accountId?: string;
+    folder: string;
+  } | null>(null);
+  const backfilledAccountFoldersRef = useRef<Set<string>>(new Set());
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
@@ -411,11 +431,169 @@ export default function Agonia() {
     setProfile(loadAgoniaProfile(user?.id, fallbackDisplayName));
   }, [user?.id, fallbackDisplayName]);
 
+  // Sincroniza a lista de pastas de contas com o banco de dados (cross-browser / celular)
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    void loadRemoteAccountFolders(user.id).then((remote) => {
+      if (cancelled || remote === null) return;
+      const localFolders = loadAccountFolders(user.id);
+      const localMeta = loadAccountMeta(user.id);
+      const fromMeta = Object.values(localMeta)
+        .map((entry) => entry?.folder?.trim() || "")
+        .filter(Boolean);
+      const merged = [...new Set([...remote, ...localFolders, ...fromMeta])];
+      const localChanged =
+        merged.length !== localFolders.length ||
+        merged.some((item, idx) => localFolders[idx] !== item);
+      if (localChanged) {
+        setAccountFolders(merged);
+        saveAccountFolders(user.id, merged);
+      }
+      const remoteMissing = merged.some((item) => !remote.includes(item));
+      if (remoteMissing) {
+        void saveRemoteAccountFolders(user.id, merged);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  // Hidrata pastas das contas vindas do banco e faz backfill das pastas locais antigas
+  useEffect(() => {
+    if (!user?.id || !accounts.length) return;
+    const currentMeta = loadAccountMeta(user.id);
+    const currentFolders = loadAccountFolders(user.id);
+    let metaChanged = false;
+    const nextMeta: AccountMetaMap = { ...currentMeta };
+    const discoveredFolders = new Set(currentFolders);
+
+    for (const acc of accounts) {
+      const remoteFolder =
+        typeof acc.folder === "string" ? acc.folder.trim() : "";
+      const localFolder = (currentMeta[acc.id]?.folder || "").trim();
+      if (remoteFolder) {
+        discoveredFolders.add(remoteFolder);
+        if (remoteFolder !== localFolder) {
+          nextMeta[acc.id] = {
+            ...nextMeta[acc.id],
+            folder: remoteFolder,
+          };
+          metaChanged = true;
+        }
+      } else if (
+        localFolder &&
+        !backfilledAccountFoldersRef.current.has(acc.id)
+      ) {
+        backfilledAccountFoldersRef.current.add(acc.id);
+        void saveAccountFolder(user.id, acc.id, localFolder);
+      }
+    }
+
+    if (metaChanged) {
+      setAccountMeta(nextMeta);
+      saveAccountMeta(user.id, nextMeta);
+    }
+    const mergedFolders = [...discoveredFolders];
+    if (mergedFolders.length !== currentFolders.length) {
+      setAccountFolders(mergedFolders);
+      saveAccountFolders(user.id, mergedFolders);
+    }
+  }, [user?.id, accounts]);
+
+  // Recebe conexões concluídas (popup ou mesma aba) para aplicar pasta ou oferecer organização rápida
+  useEffect(() => {
+    if (!user?.id) return;
+    const handleIncoming = (incoming: {
+      username?: string;
+      accountId?: string;
+      folder?: string;
+      folderAssigned?: boolean;
+    }) => {
+      const cleanUsername = incoming.username?.trim().replace(/^@/, "");
+      if (!cleanUsername) return;
+      if (incoming.folderAssigned) {
+        setPendingFolderSync({
+          username: cleanUsername,
+          accountId: incoming.accountId,
+          folder: (incoming.folder || "").trim(),
+        });
+        setRecentConnectedAccount((current) =>
+          current &&
+          current.username.toLowerCase() === cleanUsername.toLowerCase()
+            ? null
+            : current,
+        );
+      } else {
+        setRecentConnectedAccount({
+          username: cleanUsername,
+          accountId: incoming.accountId,
+        });
+        setRecentFolderChoice("");
+      }
+    };
+
+    const recent = consumeRecentInstagramConnection();
+    if (recent) {
+      handleIncoming(recent);
+    }
+
+    return subscribeOAuthPopupFinished((evt) => {
+      if (evt.username) {
+        handleIncoming(evt);
+      }
+    });
+  }, [user?.id]);
+
+  // Aplica pasta escolhida na tela de confirmação assim que a conta estiver disponível
+  useEffect(() => {
+    if (!user?.id || !pendingFolderSync) return;
+    const match = accounts.find(
+      (acc) =>
+        (pendingFolderSync.accountId &&
+          acc.id === pendingFolderSync.accountId) ||
+        acc.username.toLowerCase() ===
+          pendingFolderSync.username.toLowerCase(),
+    );
+    const targetId = match?.id || pendingFolderSync.accountId;
+    if (!targetId) return;
+
+    const cleanFolder = pendingFolderSync.folder.trim();
+    const currentMeta = loadAccountMeta(user.id);
+    const nextMeta: AccountMetaMap = {
+      ...currentMeta,
+      [targetId]: {
+        ...currentMeta[targetId],
+        folder: cleanFolder,
+      },
+    };
+    setAccountMeta(nextMeta);
+    saveAccountMeta(user.id, nextMeta);
+    if (cleanFolder) {
+      const currentFolders = loadAccountFolders(user.id);
+      if (!currentFolders.includes(cleanFolder)) {
+        const nextFolders = [...currentFolders, cleanFolder];
+        setAccountFolders(nextFolders);
+        saveAccountFolders(user.id, nextFolders);
+        void saveRemoteAccountFolders(user.id, nextFolders);
+      }
+    }
+    void saveAccountFolder(user.id, targetId, cleanFolder);
+    setPendingFolderSync(null);
+  }, [user?.id, accounts, pendingFolderSync]);
+
   // Garante que cada conta tenha um activeSince registrado
   useEffect(() => {
     if (!user?.id || !accounts.length) return;
     let metaChanged = false;
-    const next: AccountMetaMap = { ...accountMeta };
+    const latest = loadAccountMeta(user.id);
+    const next: AccountMetaMap = { ...accountMeta, ...latest };
+    for (const id of Object.keys(accountMeta)) {
+      if (latest[id]) {
+        next[id] = { ...accountMeta[id], ...latest[id] };
+      }
+    }
 
     for (const acc of accounts) {
       if (!next[acc.id]?.activeSince) {
@@ -673,36 +851,49 @@ export default function Agonia() {
     folderName: string,
   ) {
     if (!user) return;
+    const cleanFolder = folderName.trim();
     const next: AccountMetaMap = {
       ...accountMeta,
       [accountId]: {
         ...accountMeta[accountId],
-        folder: folderName,
+        folder: cleanFolder,
       },
     };
     setAccountMeta(next);
     saveAccountMeta(user.id, next);
+    void saveAccountFolder(user.id, accountId, cleanFolder);
+    if (
+      recentConnectedAccount &&
+      (recentConnectedAccount.accountId === accountId ||
+        recentConnectedAccount.username.toLowerCase() ===
+          username.toLowerCase())
+    ) {
+      setRecentConnectedAccount(null);
+      setRecentFolderChoice("");
+    }
     toast.success(
-      folderName
-        ? `@${username} movida para a pasta "${folderName}".`
+      cleanFolder
+        ? `@${username} movida para a pasta "${cleanFolder}".`
         : `@${username} movida para Sem pasta.`,
     );
   }
 
   function moveSelectedAccountsToFolder(folderName: string) {
     if (!user || !opsSelectedIds.length) return;
+    const cleanFolder = folderName.trim();
     const next: AccountMetaMap = { ...accountMeta };
     for (const id of opsSelectedIds) {
       next[id] = {
         ...next[id],
-        folder: folderName,
+        folder: cleanFolder,
       };
     }
     setAccountMeta(next);
     saveAccountMeta(user.id, next);
+    void saveAccountsFolderBatch(user.id, opsSelectedIds, cleanFolder);
     toast.success(
-      folderName
-        ? `${opsSelectedIds.length} conta(s) movida(s) para "${folderName}".`
+      cleanFolder
+        ? `${opsSelectedIds.length} conta(s) movida(s) para "${cleanFolder}".`
         : `${opsSelectedIds.length} conta(s) movida(s) para Sem pasta.`,
     );
   }
@@ -1569,6 +1760,87 @@ export default function Agonia() {
             </div>
           </header>
 
+          {recentConnectedAccount && allKnownFolders.length > 0 && (
+            <div
+              role="region"
+              aria-label="Organizar conta recém-conectada"
+              className="mb-3 flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="space-y-0.5 text-sm">
+                <p className="font-semibold text-foreground">
+                  @{recentConnectedAccount.username} conectada!
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Adicione esta conta a uma das suas pastas já criadas.
+                </p>
+              </div>
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!user || !recentFolderChoice) return;
+                  const target = accounts.find(
+                    (acc) =>
+                      (recentConnectedAccount.accountId &&
+                        acc.id === recentConnectedAccount.accountId) ||
+                      acc.username.toLowerCase() ===
+                        recentConnectedAccount.username.toLowerCase(),
+                  );
+                  if (target) {
+                    setFolderForAccount(
+                      target.id,
+                      target.username,
+                      recentFolderChoice,
+                    );
+                    return;
+                  }
+                  setPendingFolderSync({
+                    username: recentConnectedAccount.username,
+                    accountId: recentConnectedAccount.accountId,
+                    folder: recentFolderChoice,
+                  });
+                  setRecentConnectedAccount(null);
+                  setRecentFolderChoice("");
+                  void accountsQuery.refetch();
+                  toast.success(
+                    `@${recentConnectedAccount.username} será organizada na pasta "${recentFolderChoice}".`,
+                  );
+                }}
+              >
+                <select
+                  aria-label="Escolher pasta para a conta recém-conectada"
+                  className="ops-filter"
+                  value={recentFolderChoice}
+                  onChange={(e) => setRecentFolderChoice(e.target.value)}
+                >
+                  <option value="">Selecione uma pasta…</option>
+                  {allKnownFolders.map((folder) => (
+                    <option key={folder} value={folder}>
+                      {folder}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={!recentFolderChoice}
+                  className="button button-primary"
+                >
+                  Adicionar à pasta
+                </button>
+                <button
+                  type="button"
+                  className="ig-accounts-text-button"
+                  onClick={() => {
+                    setRecentConnectedAccount(null);
+                    setRecentFolderChoice("");
+                  }}
+                >
+                  Agora não
+                </button>
+              </form>
+            </div>
+          )}
+
           <div className="ig-accounts-filters">
             <label className="ig-accounts-search">
               <Search size={16} aria-hidden="true" />
@@ -1597,6 +1869,7 @@ export default function Agonia() {
               const next = [...new Set([...accountFolders, trimmed])];
               setAccountFolders(next);
               saveAccountFolders(user.id, next);
+              void saveRemoteAccountFolders(user.id, next);
               setSelectedAccountFolder(trimmed);
               setNewAccountFolderName("");
               setAddingAccountFolder(false);
@@ -1622,12 +1895,14 @@ export default function Agonia() {
                 const nextFolders = accountFolders.filter((item) => item !== folderToRemove);
                 setAccountFolders(nextFolders);
                 saveAccountFolders(user.id, nextFolders);
+                void saveRemoteAccountFolders(user.id, nextFolders);
                 const nextMeta: AccountMetaMap = { ...accountMeta };
                 for (const id of Object.keys(nextMeta)) {
                   if (nextMeta[id]?.folder === folderToRemove) nextMeta[id] = { ...nextMeta[id], folder: "" };
                 }
                 setAccountMeta(nextMeta);
                 saveAccountMeta(user.id, nextMeta);
+                void clearFolderFromAccounts(user.id, folderToRemove);
                 setSelectedAccountFolder("*");
                 toast.success(`Pasta "${folderToRemove}" excluída.`);
               }}><Trash2 size={13} /> Excluir pasta</button>

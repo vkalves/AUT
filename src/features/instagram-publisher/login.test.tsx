@@ -104,3 +104,56 @@ describe('Profile chooser after Meta authorization',()=>{
   expect(await screen.findByRole('alert')).toHaveTextContent('não corresponde');expect(screen.getByRole('link',{name:'Voltar e gerar um novo link'})).toBeInTheDocument();expect(screen.queryByRole('radio')).not.toBeInTheDocument();
  });
 });
+describe('Post-connection folder organization',()=>{
+ it('lists existing folders returned by backend and saves the chosen folder via assign_folder',async()=>{
+  callback('state-folder');
+  vi.mocked(loginRequest)
+   .mockResolvedValueOnce({username:'nova_conta',account_id:'acc-1',folder:'',folders:['Clientes','Fitness']})
+   .mockResolvedValueOnce({ok:true,account_id:'acc-1',username:'nova_conta',folder:'Clientes',folders:['Clientes','Fitness']});
+  render(<InstagramConnect/>);
+  expect(await screen.findByText('@nova_conta conectado!')).toBeInTheDocument();
+  const select=screen.getByLabelText('Pasta para a conta conectada') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  const saveButton=screen.getByRole('button',{name:'Salvar pasta'});
+  expect(saveButton).toBeDisabled();
+  fireEvent.change(select,{target:{value:'Clientes'}});
+  expect(saveButton).toBeEnabled();
+  fireEvent.click(saveButton);
+  expect(await screen.findByText('Conta organizada na pasta "Clientes".')).toBeInTheDocument();
+  expect(loginRequest).toHaveBeenLastCalledWith('assign_folder',{state:'state-folder',verifier,folder:'Clientes'});
+  expect(screen.getByRole('link',{name:'Voltar à Avança'})).toBeInTheDocument();
+ });
+ it('prefills the current folder on reconnection and auto-saves when clicking return in popup mode',async()=>{
+  window.location.hash='code=secret-code&state=popup-folder';
+  rememberBrowserAuthorization('popup-folder',verifier,undefined,true);
+  vi.mocked(loginRequest)
+   .mockResolvedValueOnce({username:'conta_existente',account_id:'acc-2',folder:'Clientes',folders:['Clientes','Moda']})
+   .mockResolvedValueOnce({ok:true,account_id:'acc-2',username:'conta_existente',folder:'Moda',folders:['Clientes','Moda']});
+  const closeSpy=vi.spyOn(window,'close').mockImplementation(()=>{});
+  try {
+   render(<InstagramConnect/>);
+   expect(await screen.findByText('@conta_existente conectado!')).toBeInTheDocument();
+   const select=screen.getByLabelText('Pasta para a conta conectada') as HTMLSelectElement;
+   expect(select.value).toBe('Clientes');
+   fireEvent.change(select,{target:{value:'Moda'}});
+   const returnLink=screen.getByRole('link',{name:'Salvar pasta e voltar à Avança'});
+   fireEvent.click(returnLink);
+   await waitFor(()=>expect(loginRequest).toHaveBeenLastCalledWith('assign_folder',{state:'popup-folder',verifier,folder:'Moda'}));
+   await waitFor(()=>expect(closeSpy).toHaveBeenCalledTimes(1));
+  } finally {
+   closeSpy.mockRestore();
+  }
+ });
+ it('shows an error without losing the connected state when remote assign_folder fails in another browser',async()=>{
+  callback('state-err');
+  vi.mocked(loginRequest)
+   .mockResolvedValueOnce({username:'conta_remota',account_id:'acc-3',folder:'',folders:['VIP']})
+   .mockRejectedValueOnce(new Error('Não foi possível concluir a conexão. Tente novamente.'));
+  render(<InstagramConnect/>);
+  expect(await screen.findByText('@conta_remota conectado!')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Pasta para a conta conectada'),{target:{value:'VIP'}});
+  fireEvent.click(screen.getByRole('button',{name:'Salvar pasta'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível concluir');
+  expect(screen.getByText('@conta_remota conectado!')).toBeInTheDocument();
+ });
+});
