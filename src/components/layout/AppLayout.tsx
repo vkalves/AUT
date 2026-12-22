@@ -3,8 +3,13 @@ import { PublicationFeedback } from "@/features/instagram-publisher/PublicationS
 import { InstagramAlerts, useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
 import {
   ShieldCheck,
-  Bell,
+  AlertTriangle,
+  CalendarClock,
+  CirclePlus,
+  Image as ImageIcon,
+  Link as LinkIcon,
   LayoutDashboard,
+  UserRound,
   BarChart3,
   Settings,
   Menu,
@@ -15,22 +20,22 @@ import {
   X,
   PlugZap,
   Download,
-  CalendarClock,
   Film,
-  UserRound,
   Layers,
   Code2,
   MoreHorizontal,
   ExternalLink,
   type LucideIcon,
 } from "lucide-react";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState, type SVGProps } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { AppLayoutContext } from "@/contexts/AppLayoutContext";
 import { loadAgoniaProfile } from "@/features/agonia/schedule";
 import { SilverBrand } from "./SilverBrand";
+import { Shortcuts } from "@/components/shortcuts/Shortcuts";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import "./app-shell.css";
 
 type NavIcon = LucideIcon | ((props: SVGProps<SVGSVGElement>) => JSX.Element);
@@ -54,8 +59,8 @@ const agoniaSections: NavSection[] = [
     items: [
       { title: "Dashboard", path: "/avanca", icon: LayoutDashboard, exact: true },
       { title: "Modo Fluxo", path: "/avanca/fluxos", icon: Layers },
-      { title: "Baixar mídias", path: "/avanca/baixar-midias", icon: Download },
-      { title: "Conectar", path: "/avanca/conectar", icon: PlugZap },
+      { title: "Alertas", path: "/avanca/alertas", icon: AlertTriangle },
+      { title: "Conectar", path: "/avanca/conectar", icon: LinkIcon },
       { title: "Meta Developer", path: "/avanca/meta-developer", icon: Code2 },
     ],
   },
@@ -63,22 +68,36 @@ const agoniaSections: NavSection[] = [
     label: "Publicação",
     items: [
       { title: "Instagram", path: "/avanca/instagram", icon: Instagram },
+      { title: "Novo Reel", path: "/avanca/reels-new", icon: CirclePlus },
+      { title: "Stories", path: "/avanca/stories", icon: ImageIcon },
       { title: "Agendamentos", path: "/avanca/scheduled", icon: CalendarClock },
-      { title: "Publicações", path: "/avanca/reels", icon: Film, matchPaths: ["/avanca/reels", "/avanca/reels-test", "/avanca/reels-new"] },
-    ],
-  },
-  {
-    label: "Conta",
-    items: [
-      { title: "Alertas de contas", path: "/avanca/alertas", icon: Bell },
-      { title: "Métricas", path: "/avanca/visualizacoes", icon: BarChart3, matchPaths: ["/avanca/visualizacoes", "/avanca/metricas"] },
-      { title: "Configurações", path: "/avanca/settings", icon: Settings },
-      { title: "Meu Perfil", path: "/avanca/profile", icon: UserRound },
+      { title: "Publicados", path: "/avanca/reels", icon: Film, matchPaths: ["/avanca/reels", "/avanca/reels-test"] },
     ],
   },
 ];
 
-const agoniaNavItems = agoniaSections.flatMap((s) => s.items);
+// No computador ficam no menu da conta; no celular, no fim do menu.
+const extraItems: NavItem[] = [
+  { title: "Métricas", path: "/avanca/visualizacoes", icon: BarChart3, matchPaths: ["/avanca/visualizacoes", "/avanca/metricas"] },
+  { title: "Baixar mídias", path: "/avanca/baixar-midias", icon: Download },
+  { title: "Configurações", path: "/avanca/settings", icon: Settings },
+];
+const adminItem: NavItem = { title: "Administração", path: "/avanca/admin", icon: ShieldCheck };
+
+/** Menu aberto ou recolhido: a escolha da pessoa vale mais que o tamanho da tela. */
+const MENU_KEY = "avanca:menu-fixo";
+
+function initialPinned() {
+  try {
+    const saved = localStorage.getItem(MENU_KEY);
+    if (saved !== null) return saved === "1";
+  } catch {
+    // Sem armazenamento: decide só pela largura.
+  }
+  return window.innerWidth >= 1280;
+}
+
+const agoniaNavItems = [...agoniaSections.flatMap((s) => s.items), ...extraItems];
 
 function AgoniaBrand({ compact = false }: { compact?: boolean }) {
   return <SilverBrand compact={compact} />;
@@ -95,12 +114,13 @@ function isItemActive(item: NavItem, pathname: string) {
 function SideNav({
   collapsed,
   onNavigate,
+  extras,
 }: {
   collapsed?: boolean;
   onNavigate?: () => void;
+  extras?: NavItem[];
 }) {
   const location = useLocation();
-  const access = useAdministrationAccess();
   const monitor = useInstagramMonitor();
   const activeAlerts = monitor.data?.alerts?.filter((a) => !a.resolved_at) ?? [];
   const activeAlertsCount = activeAlerts.length;
@@ -110,7 +130,7 @@ function SideNav({
   const alertBadgeTone = healthAlertsCount > 0
     ? "bg-destructive"
     : "bg-emerald-500";
-  const sections = access.data?.is_admin ? [...agoniaSections, { label: "Gestão", items: [{ title: "Administração", path: "/avanca/admin", icon: ShieldCheck }] }] : agoniaSections;
+  const sections = extras ? [...agoniaSections, { label: "Mais", items: extras }] : agoniaSections;
 
   return (
     <>
@@ -177,7 +197,9 @@ function SideNav({
 }
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
+  const [menuPinned, setMenuPinned] = useState(initialPinned);
+  const [menuHovered, setMenuHovered] = useState(false);
+  const desktopSidebarOpen = menuPinned || menuHovered;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileFocusMode, setMobileFocusMode] = useState(false);
   const [profileTick, setProfileTick] = useState(0);
@@ -185,25 +207,47 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const mobileMenuRef = useRef<HTMLElement>(null);
   const location = useLocation();
   const { signOut, user } = useAuth();
+  const access = useAdministrationAccess();
+  const extras = access.data?.is_admin ? [...extraItems, adminItem] : extraItems;
+  const [scrolled, setScrolled] = useState(false);
+
+  // No topo da página a barra é transparente, para a arte do painel passar por trás dela.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
+  const toggleMenu = () => {
+    const next = !menuPinned;
+    setMenuPinned(next);
+    setMenuHovered(false);
+    try {
+      localStorage.setItem(MENU_KEY, next ? "1" : "0");
+    } catch {
+      // Vale só até recarregar.
+    }
+  };
+
   useEffect(() => {
-    if (!desktopSidebarOpen) return;
+    if (!menuHovered) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (
         event.pointerType !== "mouse" &&
         event.target instanceof Node &&
         !desktopSidebarRef.current?.contains(event.target)
       ) {
-        setDesktopSidebarOpen(false);
+        setMenuHovered(false);
       }
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
-  }, [desktopSidebarOpen]);
+  }, [menuHovered]);
 
   useEffect(() => {
     const onProfileUpdate = () => setProfileTick((n) => n + 1);
@@ -257,17 +301,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     [user?.id, fallbackName, profileTick],
   );
   const displayName = agoniaProfile.username || fallbackName;
-  const initials = displayName
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part: string) => part[0])
-    .join("")
-    .toUpperCase();
+  const avatar = agoniaProfile.avatarDataUrl ? (
+    <img src={agoniaProfile.avatarDataUrl} alt={displayName} className="h-full w-full rounded-full object-cover" />
+  ) : (
+    <img src="/branding/avanca-simbolo.png" alt="" className="shell-avatar-mark" />
+  );
 
   const currentPage = useMemo(() => {
     if (location.pathname === "/avanca/alertas") return "Alertas de contas";
-    if (location.pathname === "/avanca/reels-new") return "Criar publicação";
-    if (location.pathname === "/avanca/stories") return "Stories";
+    if (location.pathname === "/avanca/reels-new") return "Novo Reel";
+    if (location.pathname === "/avanca/profile") return "Meu Perfil";
     if (location.pathname === "/avanca/admin") return "Administração";
     if (location.pathname === "/avanca/reels-test") return "Diagnóstico de Publicação";
     const match = agoniaNavItems.find((item) =>
@@ -290,6 +333,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         className={cn(
           "workspace-shell avanca-dark-shell min-h-[100dvh] min-w-0 shell-agonia-mode",
           desktopSidebarOpen && "shell-expanded",
+          menuPinned && "shell-pinned",
           mobileFocusMode && "shell-mobile-focus",
         )}
       >
@@ -303,8 +347,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           id="desktop-workspace-menu"
           className="app-desktop-sidebar shell-rail hidden lg:flex"
           aria-label="Menu lateral"
-          onMouseEnter={() => setDesktopSidebarOpen(true)}
-          onMouseLeave={() => setDesktopSidebarOpen(false)}
+          onMouseEnter={() => setMenuHovered(true)}
+          onMouseLeave={() => setMenuHovered(false)}
         >
           <div className="shell-rail-top">
             <NavLink
@@ -317,17 +361,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </NavLink>
             <button
               type="button"
-              aria-label={desktopSidebarOpen ? "Recolher menu lateral" : "Expandir menu lateral"}
-              aria-expanded={desktopSidebarOpen}
+              aria-label={menuPinned ? "Recolher menu lateral" : "Expandir menu lateral"}
+              aria-expanded={menuPinned}
               aria-controls="desktop-workspace-menu"
-              onClick={() => setDesktopSidebarOpen((open) => !open)}
+              onClick={toggleMenu}
               className={cn(
                 "shell-icon-button shell-collapse-btn",
                 !desktopSidebarOpen && "sr-only focus:not-sr-only",
               )}
-              title={desktopSidebarOpen ? "Recolher menu" : "Expandir menu"}
+              title={menuPinned ? "Recolher menu" : "Manter menu aberto"}
             >
-              {desktopSidebarOpen ? (
+              {menuPinned ? (
                 <PanelLeftClose className="h-4 w-4" />
               ) : (
                 <PanelLeftOpen className="h-4 w-4" />
@@ -339,31 +383,33 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             <SideNav collapsed={!desktopSidebarOpen} />
           </nav>
 
+          <img className="shell-rail-art" src="/branding/painel/brilho-menu.png" alt="" />
+
           <div className="shell-rail-footer">
-            <NavLink
-              to="/avanca/profile"
-              className={cn("shell-rail-account", !desktopSidebarOpen && "is-collapsed")}
-              title={`${displayName} · Configurações`}
-              aria-label="Perfil e configurações"
-            >
-              <span className="shell-avatar">
-                {agoniaProfile.avatarDataUrl ? (
-                  <img
-                    src={agoniaProfile.avatarDataUrl}
-                    alt={displayName}
-                    className="h-full w-full rounded-full object-cover"
-                  />
-                ) : (
-                  initials
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger
+                className={cn("shell-rail-account", !desktopSidebarOpen && "is-collapsed")}
+                title={`${displayName} · Conta`}
+                aria-label="Abrir menu da conta"
+              >
+                <span className="shell-avatar">{avatar}</span>
+                {desktopSidebarOpen && (
+                  <span className="shell-account-name">
+                    {displayName}
+                    <span>{user?.email || "Configurações"}</span>
+                  </span>
                 )}
-              </span>
-              {desktopSidebarOpen && (
-                <span className="shell-account-name">
-                  {displayName}
-                  <span>{user?.email || "Configurações"}</span>
-                </span>
-              )}
-            </NavLink>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start" className="z-[70] w-56">
+                {[{ title: "Meu Perfil", path: "/avanca/profile", icon: UserRound }, ...extras].map((item) => (
+                  <DropdownMenuItem key={item.path} asChild>
+                    <Link to={item.path} className="flex cursor-pointer items-center gap-2.5">
+                      <item.icon className="h-4 w-4" aria-hidden="true" /> {item.title}
+                    </Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <button
               type="button"
               onClick={signOut}
@@ -380,7 +426,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </aside>
 
         {/* Top Bar */}
-        <header className={cn("app-header shell-header", mobileFocusMode && "max-lg:hidden")}>
+        <header className={cn("app-header shell-header", scrolled && "is-scrolled", mobileFocusMode && "max-lg:hidden")}>
           <button
             type="button"
             aria-label={mobileMenuOpen ? "Fechar menu" : "Abrir menu"}
@@ -394,12 +440,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
           <div className="shell-header-title">
             <span className="shell-eyebrow"><SilverBrand compact /></span>
+            <Link to="/avanca" className="shell-crumb">avança</Link>
+            <span className="shell-crumb-sep" aria-hidden="true">/</span>
             <span className="shell-current-page">{currentPage}</span>
           </div>
 
           <div className="shell-header-space" />
 
           <div className="shell-header-tools">
+            <div className="shell-shortcuts hidden lg:block"><Shortcuts key={user?.id} /></div>
             <PublicationFeedback />
             <InstagramAlerts />
           </div>
@@ -440,7 +489,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               </div>
 
               <nav className="shell-mobile-nav px-3" aria-label="Menu principal">
-                <SideNav onNavigate={() => setMobileMenuOpen(false)} />
+                <SideNav extras={extras} onNavigate={() => setMobileMenuOpen(false)} />
               </nav>
 
               <div className="shell-mobile-account">
@@ -449,17 +498,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   onClick={() => setMobileMenuOpen(false)}
                   className="flex min-w-0 flex-1 items-center gap-2.5"
                 >
-                  <span className="shell-avatar">
-                    {agoniaProfile.avatarDataUrl ? (
-                      <img
-                        src={agoniaProfile.avatarDataUrl}
-                        alt={displayName}
-                        className="h-full w-full rounded-full object-cover"
-                      />
-                    ) : (
-                      initials
-                    )}
-                  </span>
+                  <span className="shell-avatar">{avatar}</span>
                   <span className="shell-account-name">
                     {displayName}
                     <span>{user?.email || "Configurações"}</span>

@@ -57,7 +57,7 @@ describe("Avança — controles dos fluxos existentes", () => {
     show("dashboard");
     await waitFor(() => expect(screen.getByLabelText("Visualizações de Reels")).toHaveTextContent("1.234"));
     expect(screen.getByLabelText("Curtidas de Reels")).toHaveTextContent("56");
-    expect(document.querySelectorAll(".stats-grid .stat-card")).toHaveLength(6);
+    expect(document.querySelectorAll(".home-metrics .home-metric")).toHaveLength(6);
     expect(mocks.analytics).toHaveBeenCalledWith("visual-qa", true, 300_000);
   });
   it("exibe a fila real e altera o resumo de publicações ao selecionar o período", async () => {
@@ -74,11 +74,10 @@ describe("Avança — controles dos fluxos existentes", () => {
     }]);
     show("dashboard");
     expect(await screen.findByText("Reel agendado para amanhã")).toBeInTheDocument();
-    expect(screen.getByText("Publicações concluídas · Hoje")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Ontem" }));
-    const summary = screen.getByRole("heading", { name: "Resumo de desempenho" }).closest("section")!;
-    expect(within(summary).getByText("Publicações concluídas · Ontem")).toBeInTheDocument();
-    expect(within(summary).getAllByText("1")).toHaveLength(2);
+    const funnel = screen.getByRole("heading", { name: /Funil de publicação/ }).closest("section")!;
+    expect(within(funnel).getByRole("heading")).toHaveTextContent("(ontem)");
+    expect(within(funnel).getByText("Publicados").closest("li")).toHaveTextContent("1");
   });
   it("envia mídia, legenda, conta e horário revisados ao contrato de agendamento", async () => {
     show("reels-new");
