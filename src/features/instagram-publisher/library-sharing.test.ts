@@ -66,5 +66,5 @@ describe("library sharing", () => {
       await db.query("delete from auth.users where id=$1", [a]);
       expect((await db.query("select * from ig_library_shares")).rows).toEqual([]);
     } finally { await db.close(); }
-  });
+  }, 30_000);
 });

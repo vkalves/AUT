@@ -319,6 +319,7 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
           "custom:user_id": USER_A,
           "custom:display_name": "Alice AWS",
           email: "alice@example.com",
+          email_verified: true,
           iss: "https://cognito-idp.us-east-2.amazonaws.com/us-east-2_TestPool",
           aud: "cognito-client-123",
           token_use: "id",
@@ -348,7 +349,8 @@ describe("AWS RDS PostgreSQL Bootstrap + Cognito Auth + API Gateway Integration"
     });
 
     expect(verified).not.toBeNull();
-    expect(verified?.id).toBe(USER_A);
+    // The identity is the Cognito subject, never the custom attribute.
+    expect(verified?.id).toBe("cognito-sub-alice");
     expect(verified?.email).toBe("alice@example.com");
     expect(verified?.cognitoSub).toBe("cognito-sub-alice");
     expect(verified?.displayName).toBe("Alice AWS");
