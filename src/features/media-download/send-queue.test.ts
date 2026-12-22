@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connectExtension, enqueue, queueTiming, resetSendQueue, retrySend, sendQueue } from "./send-queue";
 import { BUSY_MESSAGE } from "./tiktok";
 
-const { download, add, folders } = vi.hoisted(() => ({ download: vi.fn(), add: vi.fn(), folders: vi.fn() }));
+const { download, add, folders, instagram } = vi.hoisted(() => ({ download: vi.fn(), add: vi.fn(), folders: vi.fn(), instagram: vi.fn() }));
 vi.mock("./client", () => ({ getTikTokVideo: download }));
+vi.mock("./instagram-client", () => ({ getInstagramVideo: instagram }));
 vi.mock("@/features/instagram-publisher/flows-api", () => ({ addMedia: add, loadFlowFolders: folders }));
 vi.mock("@/features/x/clean-video", () => ({ prepareVideoEngine: async () => {} }));
 
@@ -14,7 +15,7 @@ const defaults = { ...queueTiming };
 let cache: QueryClient;
 
 beforeEach(() => {
-  Object.assign(queueTiming, { lookupGap: 0, retries: [0, 0, 0] });
+  Object.assign(queueTiming, { lookupGap: 0, instagramGap: 0, retries: [0, 0, 0] });
   cache = new QueryClient();
   download.mockResolvedValue(file);
   add.mockResolvedValue({ ids: ["media"], errors: [] });
@@ -133,4 +134,37 @@ it("avisa antes de fechar a aba só enquanto há vídeos a caminho", async () =>
   expect(leaving()).toBe(true);
   await vi.waitFor(() => expect(statuses()).toEqual(["done"]));
   expect(leaving()).toBe(false);
+});
+
+const reel = "https://www.instagram.com/reel/DY2PcmxiBE2/";
+
+it("leva um Reel do Instagram pelo mesmo caminho de limpeza, sem passar pelo TikWM", async () => {
+  instagram.mockResolvedValue(file);
+  const posted = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+  connectExtension("owner", cache);
+  message({ source: "avanca-extensao", type: "link", id: "a", link: reel });
+  await vi.waitFor(() => expect(statuses()).toEqual(["done"]));
+  expect(instagram).toHaveBeenCalledWith(reel, expect.any(AbortSignal));
+  expect(download).not.toHaveBeenCalled();
+  expect(add).toHaveBeenCalledWith([file], "owner", "posts", "", expect.any(Function));
+  expect(posted).toHaveBeenLastCalledWith(expect.objectContaining({ type: "resultado", ok: true, id: "a" }), window.location.origin);
+});
+
+it("não insiste sozinha quando o Instagram recusa", async () => {
+  instagram.mockRejectedValue(new Error("O Instagram não disponibilizou este Reel."));
+  enqueue("owner", cache, [{ link: reel }]);
+  await vi.waitFor(() => expect(statuses()).toEqual(["error"]));
+  expect(instagram).toHaveBeenCalledTimes(1);
+  expect(add).not.toHaveBeenCalled();
+});
+
+it("espaça mais os pedidos ao Instagram", async () => {
+  vi.useFakeTimers();
+  instagram.mockResolvedValue(file);
+  queueTiming.instagramGap = 2500;
+  enqueue("owner", cache, [{ link: reel }, { link: "https://www.instagram.com/reel/AAAAAAAAAAA/" }]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(instagram).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(instagram).toHaveBeenCalledTimes(2);
 });

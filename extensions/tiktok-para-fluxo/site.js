@@ -7,7 +7,7 @@ const ask = (message) => chrome.runtime.sendMessage(message).catch(() => undefin
 const forward = (items) => {
   if (!items?.length) return;
   clearTimeout(idle);
-  for (const { id, link } of items) window.postMessage({ source: "avanca-extensao", type: "tiktok", id, link }, origin);
+  for (const { id, link } of items) window.postMessage({ source: "avanca-extensao", type: "link", id, link }, origin);
 };
 
 ask({ type: "site" }).then((reply) => {

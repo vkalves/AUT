@@ -6,6 +6,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getTikTokVideo } from "@/features/media-download/client";
+import { getInstagramVideo } from "@/features/media-download/instagram-client";
+import { isInstagramLink } from "@/features/media-download/links";
 import { ExtensionCard } from "@/features/media-download/ExtensionCard";
 import { SendQueue } from "@/features/media-download/SendQueue";
 import { connectExtension, warmUpCleaner } from "@/features/media-download/send-queue";
@@ -65,11 +67,14 @@ function Downloader({ userId }: { userId: string }) {
     const timer = window.setTimeout(() => job.abort("timeout"), 130000);
     setStage("fetch");
     setError("");
-    setMessage("Buscando vídeo pelo TikWM…");
+    const instagram = isInstagramLink(input);
+    setMessage(instagram ? "Buscando no Instagram…" : "Buscando vídeo pelo TikWM…");
     try {
-      const file = await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
-        setMessage(total ? `Recebendo ${mb(bytes)} de ${mb(total)}` : `Recebendo ${mb(bytes)}`);
-      });
+      const file = instagram
+        ? await getInstagramVideo(input.trim(), job.signal)
+        : await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
+          setMessage(total ? `Recebendo ${mb(bytes)} de ${mb(total)}` : `Recebendo ${mb(bytes)}`);
+        });
       if (!job.signal.aborted) setVideo({ file, url: URL.createObjectURL(file) });
     } catch (e) {
       if (job.signal.reason === "timeout") setError("O download demorou demais. Tente novamente.");
@@ -110,20 +115,22 @@ function Downloader({ userId }: { userId: string }) {
     <section className="mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-10" aria-label="Baixar mídias">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Baixar mídias</h1>
-        <p className="text-sm text-muted-foreground">A busca envia o link público do TikTok ao TikWM, sem compartilhar suas credenciais da Avança.</p>
+        <p className="text-sm text-muted-foreground">TikTok e Reels do Instagram. A busca usa só o link público, sem compartilhar suas credenciais nem usar a sua conta do Instagram.</p>
       </header>
       {window.location.hash === "#extensao" && <SendQueue userId={userId} />}
       <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void prepare(); }}>
-        <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok</label>
+        <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok ou do Instagram</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input id="tiktok-link" value={input} inputMode="url" autoComplete="off" maxLength={4096}
-            placeholder="https://www.tiktok.com/@perfil/video/…" disabled={!!stage}
+            placeholder="Link de um vídeo do TikTok ou de um Reel do Instagram" disabled={!!stage}
             onChange={event => changeLink(event.target.value)} />
           {video ? <Button type="button" variant="outline" disabled={!!stage} onClick={() => changeLink("")}>
             <X className="mr-2 h-4 w-4"/>Novo vídeo
           </Button> : stage === "fetch" ?
             <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>Cancelar</Button> :
-            <Button type="submit" disabled={!!stage || !input.trim()}><Video className="mr-2 h-4 w-4"/>Buscar pelo TikWM</Button>}
+            <Button type="submit" disabled={!!stage || !input.trim()}><Video className="mr-2 h-4 w-4"/>
+              {isInstagramLink(input) ? "Buscar no Instagram" : "Buscar pelo TikWM"}
+            </Button>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>MP4 de até 100 MB · Use apenas vídeos que você tem autorização para baixar.</span>

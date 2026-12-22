@@ -27,7 +27,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const box = () => screen.getByRole("textbox", { name: "Vários links do TikTok" });
+const box = () => screen.getByRole("textbox", { name: "Vários links" });
 
 it("envia vários links colados de uma vez, na categoria e pasta escolhidas", async () => {
   await screen.findByRole("option", { name: "Loja" });
@@ -35,7 +35,7 @@ it("envia vários links colados de uma vez, na categoria e pasta escolhidas", as
   fireEvent.change(screen.getByLabelText("Categoria dos envios"), { target: { value: "stories" } });
   fireEvent.change(screen.getByLabelText("Pasta dos envios"), { target: { value: "Loja" } });
   fireEvent.change(box(), { target: { value: `olha ${video(1)}\n${video(2)}\n${video(1)}\nhttps://exemplo.test/x` } });
-  fireEvent.click(screen.getByRole("button", { name: "Enviar 2 vídeos" }));
+  fireEvent.click(screen.getByRole("button", { name: "Enviar 2 links" }));
   expect(box()).toHaveValue("");
   await screen.findByText("2 de 2 salvos");
   expect(add).toHaveBeenCalledTimes(2);
@@ -47,7 +47,7 @@ it("envia vários links colados de uma vez, na categoria e pasta escolhidas", as
 it("mostra o vídeo que falhou e permite tentar de novo", async () => {
   download.mockRejectedValueOnce(new Error("Vídeo indisponível."));
   fireEvent.change(box(), { target: { value: video(1) } });
-  fireEvent.click(screen.getByRole("button", { name: "Enviar 1 vídeo" }));
+  fireEvent.click(screen.getByRole("button", { name: "Enviar 1 link" }));
   await screen.findByText("Vídeo indisponível.");
   expect(screen.getByRole("status")).toHaveTextContent("0 de 1 salvos · 1 com erro");
   fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createReelImportHandler } from "../../../supabase/functions/instagram-reel-import/handler";
-import { downloadPublicReel, validateMediaUrl } from "../../../supabase/functions/instagram-reel-import/download";
+import { downloadPublicReel, findPublicReelVideo, validateMediaUrl } from "../../../supabase/functions/instagram-reel-import/download";
 import { MAX_REEL_BYTES, parseReelUrl } from "../../../supabase/functions/instagram-reel-import/url";
 
 const reel = "https://www.instagram.com/reel/DY2PcmxiBE2/";
@@ -39,6 +39,16 @@ describe("public Reel import boundary", () => {
     expect(response.headers.get("cache-control")).toBe("no-store"); expect((await response.arrayBuffer()).byteLength).toBe(12);
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(fetcher.mock.calls.every(([, init]) => !new Headers(init?.headers).has("authorization") && !new Headers(init?.headers).has("cookie"))).toBe(true);
+  });
+  it("can answer with the video address alone, so its size does not pass through Lambda", async () => {
+    const fetcher = upstream();
+    const handler = createReelImportHandler(async () => true, undefined, url => findPublicReelVideo(url, fetcher));
+    const response = await handler(new Request("https://example.test", { method: "POST", headers: { authorization: "Bearer fixture" }, body: JSON.stringify({ url: reel, as: "link" }) }));
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(await response.json()).toEqual({ url: "https://scontent.cdninstagram.com/video.mp4" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const gated = createReelImportHandler(async () => true, undefined, url => findPublicReelVideo(url, upstream({ gated: true })));
+    expect((await gated(new Request("https://example.test", { method: "POST", headers: { authorization: "Bearer fixture" }, body: JSON.stringify({ url: reel, as: "link" }) }))).status).toBe(502);
   });
   it("does not download private/gated content or accept arbitrary media hosts and redirects", async () => {
     for (const options of [{ private: true }, { gated: true }, { url: "https://127.0.0.1/private" }, { url: "https://scontent.cdninstagram.com.attacker.test/file" }, { redirect: "http://169.254.169.254/latest/meta-data/" }]) {

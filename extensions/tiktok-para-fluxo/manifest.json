@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Avança — TikTok para o Modo Fluxo",
-  "version": "1.1.0",
-  "description": "Salva vídeos do TikTok, um ou vários, na biblioteca do Modo Fluxo, com os metadados limpos.",
+  "name": "Avança — TikTok e Instagram para o Fluxo",
+  "version": "1.2.0",
+  "description": "Salva do TikTok e do Instagram, um ou vários, na biblioteca do Modo Fluxo, com os metadados limpos.",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
-  "action": { "default_title": "Enviar este vídeo ao Modo Fluxo" },
+  "action": { "default_title": "Enviar ao Modo Fluxo" },
   "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
   "background": { "service_worker": "background.js" },
   "content_scripts": [

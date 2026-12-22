@@ -3,17 +3,27 @@
 // Uma única aba fixa cuida da fila, sem recarregar o site a cada vídeo.
 const SITES = ["https://xn--avana-1ra.online", "https://www.xn--avana-1ra.online"];
 const PAGE = "/avanca/baixar-midias#extensao";
-const TIKTOK = /^https:\/\/(www\.)?tiktok\.com\//;
 // Perfil, busca e afins mostram uma grade: ali o clique abre a marcação de vários.
-const GRID_PAGE = /^https:\/\/(www\.)?tiktok\.com\/(@[\w.-]+\/?([?#]|$)|@[\w.-]+\/(collection|playlist)\/|search|explore|tag\/|music\/)/;
-const IDLE_MS = 180000; // a aba de envio fica pronta por este tempo depois do último vídeo
+const GRID_PAGE = /^https:\/\/(www\.)?(tiktok\.com\/(@[\w.-]+\/?([?#]|$)|@[\w.-]+\/(collection|playlist)\/|search|explore|tag\/|music\/)|instagram\.com\/(explore\/|(?!(p|reel|reels|stories|direct|accounts)\/)[\w.]+\/?((reels|tagged)\/?)?([?#]|$)))/;
+// Como reconhecer as miniaturas em cada site. Vai por argumento para o que roda dentro da página.
+const GRIDS = {
+  tiktok: { selector: 'a[href*="/video/"]', id: "/video/(\\d{15,22})", empty: "Clique nos vídeos para marcar" },
+  instagram: { selector: 'a[href*="/reel/"]', id: "/reel/([\\w-]{5,30})/?(?:[?#]|$)", empty: "Clique nos Reels para marcar" },
+};
+const IDLE_MS = 180000; // a aba de envio fica pronta por este tempo depois do último envio
+const siteOf = (url) => /^https:\/\/(?:www\.)?(tiktok|instagram)\.com\//.exec(url ?? "")?.[1];
 
-function videoLink(raw) {
+// Endereço limpo de um vídeo do TikTok ou de um Reel (ou publicação) do Instagram; null para o resto.
+function postLink(raw) {
   let url;
   try { url = new URL(raw); } catch { return null; }
   if (url.protocol !== "https:") return null;
   if (url.hostname === "vm.tiktok.com" || url.hostname === "vt.tiktok.com") {
     return /^\/[\w-]{4,64}\/?$/.test(url.pathname) ? url.origin + url.pathname : null;
+  }
+  if (["www.instagram.com", "instagram.com", "m.instagram.com"].includes(url.hostname)) {
+    const post = url.pathname.match(/^\/(?:(?!share\/|stories\/)[\w.]{1,30}\/)?(p|reel|reels|tv)\/([\w-]{5,30})\/?$/);
+    return post ? "https://www.instagram.com/" + (post[1] === "reels" ? "reel" : post[1]) + "/" + post[2] + "/" : null;
   }
   if (!["www.tiktok.com", "tiktok.com", "m.tiktok.com"].includes(url.hostname)) return null;
   if (/^\/t\/[\w-]{4,64}\/?$/.test(url.pathname)) return url.origin + url.pathname;
@@ -50,7 +60,22 @@ function findVisibleVideo() {
   return id ? "https://www.tiktok.com/" + (author || "share") + "/video/" + id : null;
 }
 
-// Aviso no canto da página de onde o vídeo foi enviado.
+// Roda dentro do Instagram. No início o endereço não muda: procura a publicação que está na tela.
+function findVisiblePost() {
+  const area = (element) => {
+    const box = element.getBoundingClientRect();
+    return Math.max(0, Math.min(box.right, innerWidth) - Math.max(box.left, 0))
+      * Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(box.top, 0));
+  };
+  const post = [...document.querySelectorAll("article")].filter((item) => area(item) > 0)
+    .sort((a, b) => area(b) - area(a))[0];
+  const links = [...(post?.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]') ?? [])];
+  // O link com a data é o da própria publicação.
+  const found = (links.find((link) => link.querySelector("time")) ?? links[0])?.href.match(/\/(p|reel)\/([\w-]{5,40})/);
+  return found ? "https://www.instagram.com/" + found[1] + "/" + found[2] + "/" : null;
+}
+
+// Aviso no canto da página de onde o envio saiu.
 function showNotice(text, tone) {
   let box = document.getElementById("avanca-aviso");
   if (!box) {
@@ -72,20 +97,22 @@ function notify(tabId, text, tone) {
   chrome.scripting.executeScript({ target: { tabId }, func: showNotice, args: [text, tone] }).catch(() => {});
 }
 
-// Quantos vídeos aparecem em miniatura na página.
-function countThumbnails() {
-  const ids = [...document.querySelectorAll('a[href*="/video/"]')]
+// Quantas miniaturas de publicações aparecem na página.
+function countThumbnails(grid) {
+  const pattern = new RegExp(grid.id);
+  const ids = [...document.querySelectorAll(grid.selector)]
     .filter((link) => { const box = link.getBoundingClientRect(); return box.width > 60 && box.height > 60; })
-    .map((link) => link.href.match(/\/video\/(\d{15,22})/)?.[1]);
+    .map((link) => link.href.match(pattern)?.[1]);
   return new Set(ids.filter(Boolean)).size;
 }
 
-// Roda na página do TikTok: põe uma marca em cada miniatura e manda os escolhidos de uma vez.
-function startSelection() {
+// Roda na página do TikTok ou do Instagram: põe uma marca em cada miniatura e manda os escolhidos de uma vez.
+function startSelection(grid) {
   if (window.avancaSelecao) return;
   const chosen = new Map();
-  const idOf = (link) => link.href.match(/\/video\/(\d{15,22})/)?.[1];
-  const cards = () => [...document.querySelectorAll('a[href*="/video/"]')].filter((link) => {
+  const pattern = new RegExp(grid.id);
+  const idOf = (link) => link.href.match(pattern)?.[1];
+  const cards = () => [...document.querySelectorAll(grid.selector)].filter((link) => {
     const box = link.getBoundingClientRect();
     return idOf(link) && box.width > 60 && box.height > 60;
   });
@@ -115,13 +142,13 @@ function startSelection() {
       if (mark.textContent !== (on ? "✓" : "")) mark.textContent = on ? "✓" : "";
       mark.style.cssText = "position:absolute;top:8px;left:8px;width:28px;height:28px;border:2px solid #fff;border-radius:50%;color:#fff;font:700 16px/28px system-ui,sans-serif;text-align:center;z-index:2147483646;pointer-events:none;background:" + (on ? "#059669" : "#000a");
     }
-    count.textContent = chosen.size ? chosen.size + " marcado(s)" : "Clique nos vídeos para marcar";
+    count.textContent = chosen.size ? chosen.size + " marcado(s)" : grid.empty;
     send.textContent = chosen.size ? "Enviar " + chosen.size : "Enviar";
     send.disabled = !chosen.size;
     send.style.opacity = chosen.size ? "1" : "0.5";
   };
   const pick = (event) => {
-    const card = event.target.closest?.('a[href*="/video/"]');
+    const card = event.target.closest?.(grid.selector);
     if (!card || !idOf(card)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -209,7 +236,7 @@ function add(links, sourceTabId) {
     queue.items.push(...fresh.map((link) => ({ id: crypto.randomUUID(), link, sourceTabId, sent: false })));
     if (!queue.items.length) return;
     await dispatch(queue); // num pedido repetido, também recupera uma aba que se perdeu
-    if (!fresh.length) return notify(sourceTabId, "Este vídeo já está na fila.", "busy");
+    if (!fresh.length) return notify(sourceTabId, "Isto já está na fila.", "busy");
     const total = queue.items.length;
     await badge(String(total));
     // O site abriu mas não chegou a Baixar mídias (normalmente falta entrar na conta).
@@ -217,28 +244,37 @@ function add(links, sourceTabId) {
       await chrome.tabs.update(queue.tabId, { active: true }).catch(() => {});
       return notify(sourceTabId, "Entre na sua conta da Avança para o envio continuar.", "error");
     }
-    notify(sourceTabId, total === 1 ? "Enviando o vídeo ao Modo Fluxo…" : total + " vídeos na fila do Modo Fluxo…", "busy");
+    notify(sourceTabId, total === 1 ? "Enviando ao Modo Fluxo…" : total + " na fila do Modo Fluxo…", "busy");
   });
 }
 
-async function inPage(tabId, func) {
-  const [found] = await chrome.scripting.executeScript({ target: { tabId }, func }).catch(() => [undefined]);
+async function inPage(tabId, func, ...args) {
+  const [found] = await chrome.scripting.executeScript({ target: { tabId }, func, args }).catch(() => [undefined]);
   return found?.result;
 }
 
 async function fromTab(tab, linkUrl) {
-  let link = videoLink(linkUrl ?? tab?.url);
+  let link = postLink(linkUrl ?? tab?.url);
   if (link) return add([link], tab?.id);
-  if (!linkUrl && TIKTOK.test(tab?.url ?? "")) {
-    const thumbnails = (await inPage(tab.id, countThumbnails)) ?? 0;
+  const site = siteOf(tab?.url);
+  if (!linkUrl && /instagram\.com\/stories\//.test(tab?.url ?? "")) {
+    await badge("?", "#b45309");
+    return notify(tab.id, "Stories só aparecem com login, e a Avança não usa a sua conta para baixar.", "error");
+  }
+  if (!linkUrl && site) {
+    const thumbnails = (await inPage(tab.id, countThumbnails, GRIDS[site])) ?? 0;
     if (!(GRID_PAGE.test(tab.url) && thumbnails > 1)) {
-      link = videoLink(await inPage(tab.id, findVisibleVideo));
+      link = postLink(await inPage(tab.id, site === "tiktok" ? findVisibleVideo : findVisiblePost));
       if (link) return add([link], tab.id);
     }
-    if (thumbnails) return inPage(tab.id, startSelection);
+    if (thumbnails) return inPage(tab.id, startSelection, GRIDS[site]);
+    if (site === "instagram" && GRID_PAGE.test(tab.url)) {
+      await badge("?", "#b45309");
+      return notify(tab.id, "Não há Reels aqui para marcar. Abra o separador Reels do perfil.", "error");
+    }
   }
   await badge("?", "#b45309");
-  notify(tab?.id, "Não encontrei o vídeo. Abra o vídeo do TikTok, ou clique nele com o botão direito, e tente de novo.", "error");
+  notify(tab?.id, "Não encontrei o que baixar. Abra o vídeo ou a publicação, ou clique com o botão direito nela, e tente de novo.", "error");
 }
 
 async function finish(queue, message) {
@@ -251,7 +287,7 @@ async function finish(queue, message) {
   if (queue.items.length) {
     await badge(String(queue.items.length));
     const left = queue.items.length === 1 ? "falta 1" : "faltam " + queue.items.length;
-    notify(item.sourceTabId, (message.ok ? "✓ " + queue.saved + " salvo(s), " : "Um vídeo falhou (" + detail + "), ") + left + "…", "busy");
+    notify(item.sourceTabId, (message.ok ? "✓ " + queue.saved + " salvo(s), " : "Um falhou (" + detail + "), ") + left + "…", "busy");
   } else if (queue.failed) {
     await badge("!", "#b91c1c");
     const alone = queue.failed === 1 && !queue.saved;
@@ -260,7 +296,7 @@ async function finish(queue, message) {
     await chrome.tabs.update(queue.tabId, { active: true }).catch(() => {});
   } else {
     await badge("✓", "#047857");
-    notify(item.sourceTabId, "✓ " + (queue.saved === 1 ? detail : queue.saved + " vídeos salvos no Modo Fluxo."), "ok");
+    notify(item.sourceTabId, "✓ " + (queue.saved === 1 ? detail : queue.saved + " salvos no Modo Fluxo."), "ok");
     // Fica pronta por um tempo: o próximo vídeo sai sem carregar o site de novo.
     if (!queue.keep) chrome.tabs.sendMessage(queue.tabId, { type: "ocioso", after: IDLE_MS }).catch(() => {});
   }
@@ -305,8 +341,8 @@ function fromSite(message, sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === "lote") {
-    // Vem da marcação de vários, dentro da página do TikTok.
-    if (TIKTOK.test(sender.url ?? "")) add((message.links ?? []).map(videoLink).filter(Boolean), sender.tab?.id);
+    // Vem da marcação de vários, dentro da página do TikTok ou do Instagram.
+    if (siteOf(sender.url)) add((message.links ?? []).map(postLink).filter(Boolean), sender.tab?.id);
     reply({});
     return false;
   }
@@ -322,27 +358,32 @@ chrome.tabs.onRemoved.addListener((tabId) => withQueue(async (queue) => {
   const source = queue.items[0]?.sourceTabId;
   Object.assign(queue, emptyQueue());
   await badge("");
-  if (left) notify(source, "A aba da Avança foi fechada: " + left + " vídeo(s) não foram enviados.", "error");
+  if (left) notify(source, "A aba da Avança foi fechada: " + left + " envio(s) não foram feitos.", "error");
 }));
 
 chrome.runtime.onInstalled.addListener(() => {
-  const title = "Enviar este vídeo ao Modo Fluxo";
+  const title = "Enviar ao Modo Fluxo";
+  const pages = ["*://*.tiktok.com/*", "*://*.instagram.com/*"];
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "link", title, contexts: ["link"],
-      targetUrlPatterns: ["*://*.tiktok.com/*/video/*", "*://*.tiktok.com/t/*", "*://vm.tiktok.com/*", "*://vt.tiktok.com/*"],
+      targetUrlPatterns: ["*://*.tiktok.com/*/video/*", "*://*.tiktok.com/t/*", "*://vm.tiktok.com/*", "*://vt.tiktok.com/*",
+        ...["p", "reel", "reels", "tv"].flatMap((kind) => [`*://*.instagram.com/${kind}/*`, `*://*.instagram.com/*/${kind}/*`])],
     });
     chrome.contextMenus.create({
-      id: "page", title, contexts: ["page", "video"], documentUrlPatterns: ["*://*.tiktok.com/*"],
+      id: "page", title, contexts: ["page", "video", "image"], documentUrlPatterns: pages,
     });
     chrome.contextMenus.create({
-      id: "many", title: "Marcar vários vídeos para o Modo Fluxo", contexts: ["page", "video", "link"],
-      documentUrlPatterns: ["*://*.tiktok.com/*"],
+      id: "many", title: "Marcar vários para o Modo Fluxo", contexts: ["page", "video", "image", "link"],
+      documentUrlPatterns: pages,
     });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === "many") return inPage(tab.id, startSelection);
+  if (info.menuItemId === "many") {
+    const site = siteOf(tab?.url);
+    return site ? inPage(tab.id, startSelection, GRIDS[site]) : undefined;
+  }
   return fromTab(tab, info.menuItemId === "link" ? info.linkUrl : undefined);
 });

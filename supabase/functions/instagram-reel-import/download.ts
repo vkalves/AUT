@@ -33,7 +33,7 @@ export function validateMediaUrl(value: unknown): URL {
 }
 
 /** Public, logged-out Instagram response only: no account cookies or credentials. */
-export async function downloadPublicReel(input: string, fetcher: Fetcher = fetch): Promise<ReadableStream<Uint8Array>> {
+export async function findPublicReelVideo(input: string, fetcher: Fetcher = fetch): Promise<URL> {
   const reel = parseReelUrl(input);
   const page = await fetcher(reel.url, { redirect: "error", signal: AbortSignal.timeout(20_000) });
   const html = await limitedText(page, 2 * 1024 * 1024);
@@ -70,6 +70,12 @@ export async function downloadPublicReel(input: string, fetcher: Fetcher = fetch
     }
   }
   if (!mediaUrl) throw unavailable();
+  return mediaUrl;
+}
+
+/** The video itself, for screens that still ask for it. Lambda can only answer a few MB of it. */
+export async function downloadPublicReel(input: string, fetcher: Fetcher = fetch): Promise<ReadableStream<Uint8Array>> {
+  let mediaUrl = await findPublicReelVideo(input, fetcher);
   for (let redirects = 0; redirects <= 2; redirects++) {
     const response = await fetcher(mediaUrl.href, { redirect: "manual", signal: AbortSignal.timeout(90_000) });
     if (response.status >= 300 && response.status < 400) {
