@@ -315,9 +315,10 @@ function cleanFolderName(folder: string): string {
   return folder.trim().slice(0, 60);
 }
 
+/** Null means the server could not be read; `exists` is false before the first save. */
 export async function loadRemoteAccountFolders(
   userId: string,
-): Promise<string[] | null> {
+): Promise<{ exists: boolean; folders: string[] } | null> {
   if (!userId) return null;
   try {
     const { data, error } = await db
@@ -326,16 +327,19 @@ export async function loadRemoteAccountFolders(
       .eq("user_id", userId)
       .maybeSingle();
     if (error) return null;
-    if (!data || !Array.isArray(data.folders)) return [];
+    if (!data || !Array.isArray(data.folders)) return { exists: false, folders: [] };
     const folders: unknown[] = data.folders;
-    return [
-      ...new Set(
-        folders
-          .filter((item): item is string => typeof item === "string")
-          .map(cleanFolderName)
-          .filter(Boolean),
-      ),
-    ];
+    return {
+      exists: true,
+      folders: [
+        ...new Set(
+          folders
+            .filter((item): item is string => typeof item === "string")
+            .map(cleanFolderName)
+            .filter(Boolean),
+        ),
+      ],
+    };
   } catch {
     return null;
   }
@@ -351,24 +355,6 @@ export async function saveRemoteAccountFolders(
     const { error } = await db
       .from("ig_account_folders")
       .upsert({ user_id: userId, folders: clean }, { onConflict: "user_id" });
-    return !error;
-  } catch {
-    return false;
-  }
-}
-
-export async function saveAccountFolder(
-  userId: string,
-  accountId: string,
-  folder: string,
-): Promise<boolean> {
-  if (!userId || !accountId) return false;
-  try {
-    const { error } = await db
-      .from("instagram_accounts")
-      .update({ folder: cleanFolderName(folder) })
-      .eq("id", accountId)
-      .eq("user_id", userId);
     return !error;
   } catch {
     return false;
@@ -393,18 +379,20 @@ export async function saveAccountsFolderBatch(
   }
 }
 
-export async function clearFolderFromAccounts(
+/** Renames a folder on every account in it; an empty target removes them from it. */
+export async function renameFolderOnAccounts(
   userId: string,
-  folderName: string,
+  from: string,
+  to: string,
 ): Promise<boolean> {
-  const clean = cleanFolderName(folderName);
-  if (!userId || !clean) return false;
+  const source = cleanFolderName(from);
+  if (!userId || !source) return false;
   try {
     const { error } = await db
       .from("instagram_accounts")
-      .update({ folder: "" })
+      .update({ folder: cleanFolderName(to) })
       .eq("user_id", userId)
-      .eq("folder", clean);
+      .eq("folder", source);
     return !error;
   } catch {
     return false;

@@ -11,8 +11,20 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { saveAccountFolders, saveAccountMeta } from "@/features/agonia/schedule";
 
 const request = vi.hoisted(() => vi.fn());
+const saved = vi.hoisted(() => {
+  const state = { list: [] as string[] };
+  return {
+    state,
+    folders: vi.fn(async (_user: string, next: string[]) => { state.list = next; return true; }),
+    accounts: vi.fn(async () => true),
+  };
+});
 vi.mock("./api", () => ({
   publisherRequest: request,
+  loadRemoteAccountFolders: async () => ({ exists: true, folders: saved.state.list }),
+  saveRemoteAccountFolders: saved.folders,
+  saveAccountsFolderBatch: saved.accounts,
+  renameFolderOnAccounts: async () => true,
   listAccounts: async () => [
     { id: "a", username: "alfa" },
     { id: "b", username: "beta" },
@@ -27,6 +39,7 @@ import { InstagramAnalytics } from "./InstagramAnalytics";
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  saved.state.list = [];
   vi.clearAllMocks();
 });
 
@@ -613,5 +626,24 @@ describe("Views, likes, followers and folder organization", () => {
     // Shared account handle appears in InsightsPermissionNotice
     const notice = screen.getByText(/Métricas parciais/).closest("details")!;
     expect(within(notice).getByText("@conta_compartilhada")).toBeInTheDocument();
+  });
+});
+
+describe("folders changed from the analytics screen", () => {
+  it("are saved on the server, not only in this browser", async () => {
+    request.mockResolvedValue({
+      checked_at: new Date().toISOString(),
+      accounts: [{ account_id: "a", complete: true, unavailable: false, profile: null, overview: null, videos: [video("v", "a", 10)] }],
+    });
+    renderAnalytics();
+    fireEvent.click(await screen.findByText("Gerenciar pastas"));
+    fireEvent.change(screen.getByLabelText("Nova pasta"), { target: { value: "VIP" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar pasta" }));
+    await waitFor(() => expect(saved.folders).toHaveBeenCalledWith("owner", ["VIP"]));
+    await within(screen.getByLabelText("Conta para mover de pasta")).findByRole("option", { name: /alfa/ });
+    fireEvent.change(screen.getByLabelText("Conta para mover de pasta"), { target: { value: "a" } });
+    fireEvent.change(screen.getByLabelText("Pasta existente"), { target: { value: "VIP" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar pasta" }));
+    await waitFor(() => expect(saved.accounts).toHaveBeenCalledWith("owner", ["a"], "VIP"));
   });
 });

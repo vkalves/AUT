@@ -5,22 +5,17 @@
 .ig-accounts-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; border: 1px solid transparent; border-radius: 8px; color: #a5afbc; }
 .ig-accounts-icon-button:hover { background: #c7cdd60b; color: #eef1f5; }
 .ig-accounts-icon-button:disabled { opacity: .5; }
-.ig-accounts-filters { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(130px, .45fr) minmax(150px, .5fr) auto; align-items: center; gap: 10px; }
 .ig-accounts-search { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 42px; padding: 0 12px; border: 1px solid #2c323b; border-radius: 8px; background: #101318; color: #8f9aa9; }
 .ig-accounts-search:focus-within { border-color: #8f9aa9; }
 .ig-accounts-search input { min-width: 0; width: 100%; border: 0; background: transparent; color: #eef1f5; outline: 0; font-size: 13px !important; }
 .ig-accounts-search input::placeholder { color: #8f9aa9; }
-.ig-accounts-filters .ops-filter, .ig-accounts-bulk .ops-filter { width: 100%; min-width: 0; min-height: 42px; border: 1px solid #2c323b; border-radius: 8px; background: #101318; color: #c7cdd6; font-size: 12px; }
+.ig-org-filters .ops-filter, .ig-accounts-bulk .ops-filter { width: 100%; min-width: 0; min-height: 42px; border: 1px solid #2c323b; border-radius: 8px; background: #101318; color: #c7cdd6; font-size: 12px; }
 .ig-accounts-text-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 8px; color: #c7cdd6; font-size: 12px !important; white-space: nowrap; border-radius: 7px; }
 .ig-accounts-text-button:hover { color: #fff; background: #c7cdd60b; }
-.ig-accounts-folder-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px; border: 1px solid #2c323b; border-radius: 8px; }
-.ig-accounts-folder-form input { flex: 1; min-width: 120px; }
-.ig-accounts-list-toolbar { display: flex; align-items: center; gap: 14px; min-height: 34px; margin-bottom: -12px; }
+.ig-accounts-list-toolbar { display: flex; align-items: center; gap: 14px; min-height: 34px; margin-bottom: -8px; }
 .ig-accounts-select-all { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; color: #a5afbc; font-size: 12px; }
 .ig-accounts-page input[type="checkbox"] { width: 16px; height: 16px; accent-color: #c7cdd6; cursor: pointer; }
 .ig-accounts-result-count { color: #798594; font-size: 11px; }
-.ig-accounts-delete-folder { margin-left: auto; }
-.ig-accounts-delete-folder:hover { color: #f5a6a6; }
 .ig-accounts-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px; border: 1px solid #606c7e66; border-radius: 9px; background: #c7cdd609; }
 .ig-accounts-bulk > span { font-size: 12px; color: #c7cdd6; margin-right: auto; }
 .ig-accounts-bulk .ops-filter { width: auto; max-width: 230px; }
@@ -60,13 +55,9 @@
 .ig-accounts-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 56px 20px; border: 1px dashed #343d49; border-radius: 10px; text-align: center; color: #a5afbc; font-size: 13px; }
 .ig-accounts-empty h2 { color: #eef1f5; font-size: 16px; font-weight: 500; }
 .ig-accounts-empty > svg { color: #8d99a8; }
-@media (max-width: 900px) {
-  .ig-accounts-filters { grid-template-columns: 1fr 1fr; }
-  .ig-accounts-search { grid-column: 1 / -1; }
-  .ig-accounts-filters > button { justify-self: start; }
-}
 @media (max-width: 620px) {
   .ig-accounts-search input, .ig-account-edit-fields input, .ig-account-edit-fields select { font-size: 16px !important; }
+  .ig-org-filters { flex-direction: column; }
   .ig-accounts-header { align-items: flex-start; flex-direction: column; gap: 16px; }
   .ig-accounts-header-actions { width: 100%; }
   .ig-accounts-header-actions > button:first-child { margin-right: auto; }
@@ -102,4 +93,65 @@
 @media (max-width: 620px) {
   .ig-account-notes textarea { font-size: 16px !important; }
   .ig-account-notes-footer { flex-wrap: wrap; }
+}
+
+/* Folder navigation beside the account list; chips above it on narrow screens. */
+.ig-org { display: grid; grid-template-columns: 244px minmax(0, 1fr); align-items: start; gap: 22px; min-width: 0; }
+.ig-org-folders { display: grid; gap: 8px; min-width: 0; position: sticky; top: 16px; }
+.ig-org-folders ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ig-org-folders li { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ig-org-folder { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; min-height: 38px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; color: #a5afbc; font-size: 12px !important; text-align: left; }
+.ig-org-folders li:not(.ig-org-folder-row) .ig-org-folder { margin-right: 30px; }
+.ig-org-folder:hover { background: #c7cdd60b; color: #eef1f5; }
+.ig-org-folder.is-active { border-color: #343d49; background: #c7cdd612; color: #eef1f5; }
+.ig-org-folder.is-drop-target { border: 1px dashed #aebdce; background: #aebdce1f; color: #fff; }
+.ig-org-folder > svg { flex-shrink: 0; }
+.ig-org-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig-org-folder-count { color: #798594; font-size: 11px; }
+.ig-org-folder-alert { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 99px; background: #efb8a521; color: #efb8a5; font-size: 10px; }
+.ig-org-folder-menu { display: grid; place-items: center; width: 28px; height: 32px; flex-shrink: 0; border-radius: 6px; color: #798594; }
+.ig-org-folder-menu:hover, .ig-org-folder-menu[data-state="open"] { background: #c7cdd60f; color: #eef1f5; }
+.ig-org-new { justify-content: flex-start; padding: 0 11px; }
+.ig-org-name-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
+.ig-org-name-form input { flex: 1 1 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid #343d49; border-radius: 7px; background: #11151a; color: #eef1f5; font-size: 12px !important; }
+.ig-org-name-form p { flex-basis: 100%; color: #f0a7a7; font-size: 11px; }
+.ig-accounts-bulk .ig-org-name-form input { flex: 1 1 200px; }
+.ig-accounts-bulk .ig-org-name-form p { order: 1; }
+.ig-org-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.ig-org-filters { display: flex; gap: 10px; }
+.ig-org-filters .ig-accounts-search { flex: 1; }
+.ig-org .ig-org-filters .ops-filter { width: auto; flex: 0 0 auto; }
+.ig-org-status { display: flex; flex-wrap: wrap; gap: 6px; }
+.ig-org-status button { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border: 1px solid #2c323b; border-radius: 99px; color: #a5afbc; font-size: 12px !important; }
+.ig-org-status button:hover { border-color: #738093; color: #eef1f5; }
+.ig-org-status button span { color: #798594; font-size: 11px; }
+.ig-org-status button.has-problem span { color: #efb8a5; }
+.ig-org-status button[aria-pressed="true"] { border-color: #c7cdd6; background: #c7cdd6; color: #0c0f13; }
+.ig-org-status button[aria-pressed="true"] span { color: #3a434f; }
+.ig-org-collapse-all { margin-left: auto; }
+.ig-org-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.ig-org-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-radius: 10px; outline: 1px dashed transparent; outline-offset: 5px; }
+.ig-org-group.is-drop-target { outline-color: #aebdce; }
+.ig-org-group > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.ig-org-group-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; color: #c7cdd6; font-size: 12px !important; font-weight: 500; }
+.ig-org-group-title:disabled { cursor: default; }
+.ig-org-group-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig-org-group-title small { color: #798594; font-weight: 400; }
+.ig-account-identity[draggable="true"] { cursor: grab; }
+.ig-account-grip { flex-shrink: 0; margin-right: -4px; color: #4d5868; }
+.ig-accounts-bulk > span small { color: #8d99a8; font-size: 11px; }
+@media (pointer: coarse) { .ig-account-grip { display: none; } }
+@media (max-width: 900px) {
+  .ig-org { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .ig-org-folders { position: static; }
+  .ig-org-folders ul { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+  .ig-org-folders li { flex: 0 0 auto; }
+  .ig-org-folders li:not(.ig-org-folder-row) .ig-org-folder { margin-right: 0; }
+  .ig-org-folder { border-color: #2c323b; border-radius: 99px; }
+  .ig-org-folder-name { max-width: 160px; }
+  .ig-org-folders .ig-org-name-form { width: min(280px, 80vw); }
+  .ig-org-new { justify-self: start; }
+}
+@media (max-width: 620px) {
+  .ig-org-name-form input { font-size: 16px !important; }
 }

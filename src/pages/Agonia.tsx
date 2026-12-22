@@ -15,7 +15,6 @@ import {
   Ban,
   BarChart3,
   CalendarClock,
-  ChevronDown,
   CheckCircle2,
   Copy,
   Download,
@@ -23,7 +22,6 @@ import {
   Eye,
   Film,
   Folder,
-  FolderPlus,
   Heart,
   Image as ImageIcon,
   Instagram,
@@ -31,7 +29,6 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
-  Search,
   Play,
   Plus,
   RefreshCw,
@@ -44,14 +41,12 @@ import {
   Trophy,
   Upload,
   Users,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import "@/features/instagram-publisher/accounts-clean.css";
 import { useAuth } from "@/contexts/AuthContext";
 import { loadAccountPhotos } from "@/features/instagram-publisher/account-api";
-import { InstagramAccountAvatar } from "@/features/instagram-publisher/InstagramAccountAvatar";
 import { AccountNotes } from "@/features/instagram-publisher/AccountNotes";
 import { useInstagramAnalytics } from "@/features/instagram-publisher/useInstagramAnalytics";
 import { accountViewsRanking } from "@/features/instagram-publisher/account-views-ranking";
@@ -72,17 +67,12 @@ import {
 } from "@/features/instagram-publisher/flows-api";
 import {
   cancelPost,
-  clearFolderFromAccounts,
   connections,
   listAccounts,
   listQueuePosts,
-  loadRemoteAccountFolders,
   publisherRequest,
-  saveAccountFolder,
-  saveAccountsFolderBatch,
   savePost,
   saveAccountNotes,
-  saveRemoteAccountFolders,
   uploadMedia,
 } from "@/features/instagram-publisher/api";
 import {
@@ -98,20 +88,20 @@ import {
   TIMEZONES,
   buildSchedule,
   clampInterval,
-  collectAllKnownAccountFolders,
   groupAccountsByFolder,
-  loadAccountFolders,
   loadAccountMeta,
   loadAgoniaProfile,
   loadSettings,
   localToUtcIso,
   parseCaptionVariants,
-  saveAccountFolders,
   saveAccountMeta,
   saveAgoniaProfile,
   saveSettings,
   type AccountMetaMap,
 } from "@/features/agonia/schedule";
+import { AccountsOrganizer } from "@/features/instagram-publisher/AccountsOrganizer";
+import { useAccountOrganization } from "@/features/instagram-publisher/useAccountOrganization";
+import type { OrganizerAccount } from "@/features/instagram-publisher/account-organization";
 import "@/features/agonia/agonia.css";
 import { DashboardOverview, DashboardSchedule, DashboardViewsChart, type DashboardPeriod } from "@/features/agonia/DashboardOverview";
 import "@/features/agonia/dashboard-concept.css";
@@ -338,12 +328,14 @@ export default function Agonia() {
   const [accountMeta, setAccountMeta] = useState<AccountMetaMap>(() =>
     loadAccountMeta(user?.id),
   );
-  const [accountFolders, setAccountFolders] = useState<string[]>(() =>
-    loadAccountFolders(user?.id),
-  );
-  const [selectedAccountFolder, setSelectedAccountFolder] = useState<string>("*");
-  const [addingAccountFolder, setAddingAccountFolder] = useState(false);
-  const [newAccountFolderName, setNewAccountFolderName] = useState("");
+  const organization = useAccountOrganization({
+    userId: user?.id,
+    accounts,
+    accountsReady: accountsQuery.isSuccess,
+    accountMeta,
+    setAccountMeta,
+  });
+  const allKnownFolders = organization.folders;
   const [recentConnectedAccount, setRecentConnectedAccount] = useState<{
     username: string;
     accountId?: string;
@@ -354,18 +346,12 @@ export default function Agonia() {
     accountId?: string;
     folder: string;
   } | null>(null);
-  const backfilledAccountFoldersRef = useRef<Set<string>>(new Set());
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
 
   // Meta App form state
 
-  // Instagram Operations Map state
-  const [opsFilter, setOpsFilter] = useState("ALL");
-  const [opsSearch, setOpsSearch] = useState("");
-  const [opsExpandedAccountId, setOpsExpandedAccountId] = useState<string | null>(null);
-  const [opsSelectedIds, setOpsSelectedIds] = useState<string[]>([]);
   const [opsBusy, setOpsBusy] = useState(false);
 
   // Reel Composer state
@@ -431,80 +417,8 @@ export default function Agonia() {
     setReelInterval(loaded.intervalMinutes || 10);
     setReelCaption((prev) => prev || loaded.defaultCaption);
     setAccountMeta(loadAccountMeta(user?.id));
-    setAccountFolders(loadAccountFolders(user?.id));
     setProfile(loadAgoniaProfile(user?.id, fallbackDisplayName));
   }, [user?.id, fallbackDisplayName]);
-
-  // Sincroniza a lista de pastas de contas com o banco de dados (cross-browser / celular)
-  useEffect(() => {
-    if (!user?.id) return;
-    let cancelled = false;
-    void loadRemoteAccountFolders(user.id).then((remote) => {
-      if (cancelled || remote === null) return;
-      const localFolders = loadAccountFolders(user.id);
-      const localMeta = loadAccountMeta(user.id);
-      const fromMeta = Object.values(localMeta)
-        .map((entry) => entry?.folder?.trim() || "")
-        .filter(Boolean);
-      const merged = [...new Set([...remote, ...localFolders, ...fromMeta])];
-      const localChanged =
-        merged.length !== localFolders.length ||
-        merged.some((item, idx) => localFolders[idx] !== item);
-      if (localChanged) {
-        setAccountFolders(merged);
-        saveAccountFolders(user.id, merged);
-      }
-      const remoteMissing = merged.some((item) => !remote.includes(item));
-      if (remoteMissing) {
-        void saveRemoteAccountFolders(user.id, merged);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id]);
-
-  // Hidrata pastas das contas vindas do banco e faz backfill das pastas locais antigas
-  useEffect(() => {
-    if (!user?.id || !accounts.length) return;
-    const currentMeta = loadAccountMeta(user.id);
-    const currentFolders = loadAccountFolders(user.id);
-    let metaChanged = false;
-    const nextMeta: AccountMetaMap = { ...currentMeta };
-    const discoveredFolders = new Set(currentFolders);
-
-    for (const acc of accounts) {
-      const remoteFolder =
-        typeof acc.folder === "string" ? acc.folder.trim() : "";
-      const localFolder = (currentMeta[acc.id]?.folder || "").trim();
-      if (remoteFolder) {
-        discoveredFolders.add(remoteFolder);
-        if (remoteFolder !== localFolder) {
-          nextMeta[acc.id] = {
-            ...nextMeta[acc.id],
-            folder: remoteFolder,
-          };
-          metaChanged = true;
-        }
-      } else if (
-        localFolder &&
-        !backfilledAccountFoldersRef.current.has(acc.id)
-      ) {
-        backfilledAccountFoldersRef.current.add(acc.id);
-        void saveAccountFolder(user.id, acc.id, localFolder);
-      }
-    }
-
-    if (metaChanged) {
-      setAccountMeta(nextMeta);
-      saveAccountMeta(user.id, nextMeta);
-    }
-    const mergedFolders = [...discoveredFolders];
-    if (mergedFolders.length !== currentFolders.length) {
-      setAccountFolders(mergedFolders);
-      saveAccountFolders(user.id, mergedFolders);
-    }
-  }, [user?.id, accounts]);
 
   // Recebe conexões concluídas (popup ou mesma aba) para aplicar pasta ou oferecer organização rápida
   useEffect(() => {
@@ -563,29 +477,9 @@ export default function Agonia() {
     const targetId = match?.id || pendingFolderSync.accountId;
     if (!targetId) return;
 
-    const cleanFolder = pendingFolderSync.folder.trim();
-    const currentMeta = loadAccountMeta(user.id);
-    const nextMeta: AccountMetaMap = {
-      ...currentMeta,
-      [targetId]: {
-        ...currentMeta[targetId],
-        folder: cleanFolder,
-      },
-    };
-    setAccountMeta(nextMeta);
-    saveAccountMeta(user.id, nextMeta);
-    if (cleanFolder) {
-      const currentFolders = loadAccountFolders(user.id);
-      if (!currentFolders.includes(cleanFolder)) {
-        const nextFolders = [...currentFolders, cleanFolder];
-        setAccountFolders(nextFolders);
-        saveAccountFolders(user.id, nextFolders);
-        void saveRemoteAccountFolders(user.id, nextFolders);
-      }
-    }
-    void saveAccountFolder(user.id, targetId, cleanFolder);
+    organization.moveAccounts([targetId], pendingFolderSync.folder.trim());
     setPendingFolderSync(null);
-  }, [user?.id, accounts, pendingFolderSync]);
+  }, [user?.id, accounts, pendingFolderSync, organization]);
 
   // Garante que cada conta tenha um activeSince registrado
   useEffect(() => {
@@ -629,11 +523,6 @@ export default function Agonia() {
     }
   }, [user?.id, accounts, posts, accountMeta]);
 
-  const allKnownFolders = useMemo(
-    () => collectAllKnownAccountFolders(user?.id, accountMeta, accountFolders),
-    [user?.id, accountMeta, accountFolders],
-  );
-
   useEffect(() => {
     if (accounts.length) {
       setReelAccountIds((prev) =>
@@ -662,27 +551,6 @@ export default function Agonia() {
   const linkMap = useMemo(
     () => new Map(links.map((l) => [l.account_id, l])),
     [links],
-  );
-
-  const filteredOpsAccounts = useMemo(() => {
-    const search = opsSearch.trim().toLocaleLowerCase("pt-BR");
-    return accounts.filter((acc) => {
-      const link = linkMap.get(acc.id);
-      if (opsFilter === "CONNECTED" && (link?.paused || link?.reconnect_required)) return false;
-      if (opsFilter === "REAUTH_REQUIRED" && !link?.reconnect_required) return false;
-      if (opsFilter === "PAUSED" && !link?.paused) return false;
-      const health = healthMap.get(acc.id);
-      const hasAccessIssue = link?.reconnect_required || (health && health.state !== "healthy" && health.state !== "unknown") || activeAlerts.some((alert) => alert.account_id === acc.id);
-      if (opsFilter === "ATTENTION" && !hasAccessIssue) return false;
-      const meta = accountMeta[acc.id];
-      if (selectedAccountFolder !== "*" && (meta?.folder || "") !== selectedAccountFolder) return false;
-      return !search || `${acc.username} ${meta?.customName || ""}`.toLocaleLowerCase("pt-BR").includes(search);
-    });
-  }, [accounts, linkMap, opsFilter, opsSearch, accountMeta, selectedAccountFolder, healthMap, activeAlerts]);
-
-  const filteredOpsFolderGroups = useMemo(
-    () => groupAccountsByFolder(filteredOpsAccounts, accountMeta, allKnownFolders),
-    [filteredOpsAccounts, accountMeta, allKnownFolders],
   );
 
   const accountFolderGroups = useMemo(
@@ -856,16 +724,7 @@ export default function Agonia() {
   ) {
     if (!user) return;
     const cleanFolder = folderName.trim();
-    const next: AccountMetaMap = {
-      ...accountMeta,
-      [accountId]: {
-        ...accountMeta[accountId],
-        folder: cleanFolder,
-      },
-    };
-    setAccountMeta(next);
-    saveAccountMeta(user.id, next);
-    void saveAccountFolder(user.id, accountId, cleanFolder);
+    organization.moveAccounts([accountId], cleanFolder);
     if (
       recentConnectedAccount &&
       (recentConnectedAccount.accountId === accountId ||
@@ -879,26 +738,6 @@ export default function Agonia() {
       cleanFolder
         ? `@${username} movida para a pasta "${cleanFolder}".`
         : `@${username} movida para Sem pasta.`,
-    );
-  }
-
-  function moveSelectedAccountsToFolder(folderName: string) {
-    if (!user || !opsSelectedIds.length) return;
-    const cleanFolder = folderName.trim();
-    const next: AccountMetaMap = { ...accountMeta };
-    for (const id of opsSelectedIds) {
-      next[id] = {
-        ...next[id],
-        folder: cleanFolder,
-      };
-    }
-    setAccountMeta(next);
-    saveAccountMeta(user.id, next);
-    void saveAccountsFolderBatch(user.id, opsSelectedIds, cleanFolder);
-    toast.success(
-      cleanFolder
-        ? `${opsSelectedIds.length} conta(s) movida(s) para "${cleanFolder}".`
-        : `${opsSelectedIds.length} conta(s) movida(s) para Sem pasta.`,
     );
   }
 
@@ -979,6 +818,112 @@ export default function Agonia() {
     } finally {
       setOpsBusy(false);
     }
+  }
+
+  const organizerAccounts = useMemo<OrganizerAccount[]>(() => {
+    const queued = new Map<string, number>();
+    for (const post of posts) {
+      if (post.status === "scheduled" || post.status === "processing") queued.set(post.account_id, (queued.get(post.account_id) ?? 0) + 1);
+    }
+    const alerted = new Set(activeAlerts.map((alert) => alert.account_id));
+    return accounts.map((acc) => {
+      const link = linkMap.get(acc.id);
+      const state = accountHealthState(healthMap.get(acc.id), link?.reconnect_required);
+      const unhealthy = !["healthy", "unknown"].includes(state);
+      return {
+        id: acc.id,
+        username: acc.username,
+        name: accountMeta[acc.id]?.customName?.trim() || "",
+        folder: accountMeta[acc.id]?.folder?.trim() || "",
+        reconnect: !!link?.reconnect_required,
+        problem: unhealthy || alerted.has(acc.id),
+        paused: !!link?.paused,
+        statusLabel: link?.reconnect_required || state === "reconnect" || state === "permissions"
+          ? "Reconectar" : unhealthy ? healthLabels[state] : link?.paused ? "Pausada" : "Conectada",
+        queue: queued.get(acc.id) ?? 0,
+        connectedAt: Date.parse(acc.created_at || "") || 0,
+        avatarUrl: photoMap.get(acc.id) || acc.avatar_url,
+      };
+    });
+  }, [accounts, posts, linkMap, healthMap, activeAlerts, accountMeta, photoMap]);
+
+  async function setAccountsPaused(ids: string[], paused: boolean) {
+    if (!ids.length) return;
+    let done = 0;
+    await runRateLimited(
+      ids,
+      async (id) => {
+        try {
+          await publisherRequest("pause", { account_id: id, paused });
+          done += 1;
+        } catch {
+          /* keep going; the count below reports what failed */
+        }
+      },
+      META_API_QUEUE_OPTIONS,
+    );
+    await refreshAll();
+    if (done < ids.length) toast.error(`${ids.length - done} conta(s) não puderam ser ${paused ? "pausadas" : "retomadas"}.`);
+    else toast.success(`${done} conta(s) ${paused ? "pausada(s)" : "retomada(s)"}.`);
+  }
+
+  function renderAccountDetails(id: string) {
+    const acc = accounts.find((item) => item.id === id);
+    if (!acc) return null;
+    const link = linkMap.get(acc.id);
+    const accPosts = posts.filter((p) => p.account_id === acc.id);
+    const todayCount = accPosts.filter((p) => p.status === "published" && isToday(p.published_at || p.created_at)).length;
+    const days30Count = accPosts.filter((p) => p.status === "published" && isWithinDays(p.published_at || p.created_at, 30)).length;
+    const failedCount = accPosts.filter((p) => p.status === "failed" || p.status === "uncertain").length;
+    const lastPublished = accPosts.find((p) => p.status === "published");
+    const customName = nameDrafts[acc.id] ?? accountMeta[acc.id]?.customName ?? "";
+    const currentFolder = accountMeta[acc.id]?.folder || "";
+    const activeDays = getAccountActiveDays(acc);
+    const checkedAt = healthMap.get(acc.id)?.checked_at || accountMeta[acc.id]?.lastCheckedAt;
+    return (
+      <>
+        <div className="ig-account-edit-fields">
+          <div className="ig-account-edit-field"><label htmlFor={`ig-account-name-${acc.id}`}>Nome da conta</label><div><input id={`ig-account-name-${acc.id}`} aria-label={`Nome personalizado da conta @${acc.username}`} placeholder="Adicionar nome" value={customName} onChange={(e) => setNameDrafts((current) => ({ ...current, [acc.id]: e.target.value }))} /><button type="button" className="button button-secondary" onClick={() => saveNameForAccount(acc.id, acc.username)}>Salvar</button></div></div>
+          <div className="ig-account-edit-field"><label htmlFor={`ig-account-folder-${acc.id}`}>Pasta</label><select id={`ig-account-folder-${acc.id}`} aria-label={`Pasta da conta @${acc.username}`} value={currentFolder} onChange={(e) => setFolderForAccount(acc.id, acc.username, e.target.value)} className="ops-filter"><option value="">Sem pasta</option>{allKnownFolders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}</select></div>
+        </div>
+        <AccountNotes
+          username={acc.username}
+          value={noteDrafts[acc.id] ?? acc.notes ?? ""}
+          savedValue={acc.notes ?? ""}
+          onChange={(value) => setNoteDrafts((current) => ({ ...current, [acc.id]: value }))}
+          onSave={async (value) => {
+            if (!user) throw new Error("Sessão expirada.");
+            const notes = await saveAccountNotes(user.id, acc.id, value);
+            queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", user.id], (current) => current?.map((account) => account.id === acc.id ? { ...account, notes } : account));
+          }}
+        />
+        <div className="ig-account-detail-stats">
+          <span><strong>{todayCount}</strong> publicados hoje</span>
+          <span><strong>{days30Count}</strong> nos últimos 30 dias</span>
+          <span><strong>{failedCount}</strong> falhas</span>
+          <span title="Dias de operação da conta na ferramenta"><strong>{activeDays}</strong> {activeDays === 1 ? "dia de operação" : "dias de operação"}</span>
+        </div>
+        <div className="ig-account-details-footer">
+          <span>Última publicação: {lastPublished?.published_at ? new Date(lastPublished.published_at).toLocaleDateString("pt-BR") : "nenhuma"}{checkedAt ? ` · Verificação: ${new Date(checkedAt).toLocaleString("pt-BR")}` : ""}</span>
+          <button type="button" className="ig-accounts-text-button" onClick={async () => {
+            try {
+              await publisherRequest("pause", { account_id: acc.id, paused: !link?.paused });
+              await refreshAll();
+              toast.success(link?.paused ? `Conta @${acc.username} retomada.` : `Conta @${acc.username} pausada.`);
+            } catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao alterar pausa."); }
+          }}>{link?.paused ? "Retomar publicações" : "Pausar publicações"}</button>
+          <RemoveInstagramAccount account={acc} onRemoved={async (id) => {
+            setReelAccountIds((current) => current.filter((value) => value !== id));
+            setStoryAccountIds((current) => current.filter((value) => value !== id));
+            setDiagAccountId((current) => current === id ? "" : current);
+            queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", user?.id], (current) => current?.filter((item) => item.id !== id));
+            await refreshAll();
+            toast.success("Conta removida da Avança.");
+          }} />
+        </div>
+        {link?.reconnect_required && <Link className="ig-accounts-text-button" to="/avanca/conectar">Reconectar esta conta <ArrowRight size={14} /></Link>}
+      </>
+    );
   }
 
   async function handlePublishReels(e: React.FormEvent) {
@@ -1853,215 +1798,25 @@ export default function Agonia() {
             </div>
           )}
 
-          <div className="ig-accounts-filters">
-            <label className="ig-accounts-search">
-              <Search size={16} aria-hidden="true" />
-              <input aria-label="Buscar conta" placeholder="Buscar conta" value={opsSearch} onChange={(e) => setOpsSearch(e.target.value)} />
-            </label>
-            <select aria-label="Filtrar por pasta" className="ops-filter" value={selectedAccountFolder} onChange={(e) => setSelectedAccountFolder(e.target.value)}>
-              <option value="*">Pastas: todas</option>
-              <option value="">Sem pasta</option>
-              {allKnownFolders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
-            </select>
-            <select aria-label="Filtrar por status" className="ops-filter" value={opsFilter} onChange={(e) => setOpsFilter(e.target.value)}>
-              <option value="ALL">Status: todos</option>
-              <option value="CONNECTED">Conectadas</option>
-              <option value="REAUTH_REQUIRED">Reconexão necessária</option>
-              <option value="ATTENTION">Com problemas de acesso</option>
-              <option value="PAUSED">Pausadas</option>
-            </select>
-            <button type="button" className="ig-accounts-text-button" onClick={() => setAddingAccountFolder((value) => !value)}><FolderPlus size={15} /> Nova pasta</button>
-          </div>
-
-          {addingAccountFolder && (
-            <form className="ig-accounts-folder-form" onSubmit={(e) => {
-              e.preventDefault();
-              const trimmed = newAccountFolderName.trim();
-              if (!user || !trimmed) return;
-              const next = [...new Set([...accountFolders, trimmed])];
-              setAccountFolders(next);
-              saveAccountFolders(user.id, next);
-              void saveRemoteAccountFolders(user.id, next);
-              setSelectedAccountFolder(trimmed);
-              setNewAccountFolderName("");
-              setAddingAccountFolder(false);
-              toast.success(`Pasta "${trimmed}" criada!`);
-            }}>
-              <input autoFocus aria-label="Nome da nova pasta de contas" placeholder="Nome da pasta" value={newAccountFolderName} maxLength={60} onChange={(e) => setNewAccountFolderName(e.target.value)} onKeyDown={(e) => {
-                if (e.key === "Escape") { setAddingAccountFolder(false); setNewAccountFolderName(""); }
-              }} className="ops-filter" />
-              <button type="submit" disabled={!newAccountFolderName.trim()} className="button button-secondary">Criar pasta</button>
-              <button type="button" className="ig-accounts-icon-button" aria-label="Cancelar nova pasta" onClick={() => { setAddingAccountFolder(false); setNewAccountFolderName(""); }}><X size={16} /></button>
-            </form>
-          )}
-
-          <div className="ig-accounts-list-toolbar">
-            <label className="ig-accounts-select-all">
-              <input type="checkbox" aria-label="Selecionar contas visíveis" disabled={!filteredOpsAccounts.length} checked={filteredOpsAccounts.length > 0 && filteredOpsAccounts.every((a) => opsSelectedIds.includes(a.id))} onChange={(e) => setOpsSelectedIds((current) => e.target.checked ? [...new Set([...current, ...filteredOpsAccounts.map((a) => a.id)])] : current.filter((id) => !filteredOpsAccounts.some((a) => a.id === id)))} />
-              Selecionar todas
-            </label>
-            <span className="ig-accounts-result-count">{filteredOpsAccounts.length} {filteredOpsAccounts.length === 1 ? "conta" : "contas"}</span>
-            {selectedAccountFolder !== "*" && selectedAccountFolder !== "" && user && (
-              <button type="button" className="ig-accounts-text-button ig-accounts-delete-folder" onClick={() => {
-                const folderToRemove = selectedAccountFolder;
-                const nextFolders = accountFolders.filter((item) => item !== folderToRemove);
-                setAccountFolders(nextFolders);
-                saveAccountFolders(user.id, nextFolders);
-                void saveRemoteAccountFolders(user.id, nextFolders);
-                const nextMeta: AccountMetaMap = { ...accountMeta };
-                for (const id of Object.keys(nextMeta)) {
-                  if (nextMeta[id]?.folder === folderToRemove) nextMeta[id] = { ...nextMeta[id], folder: "" };
-                }
-                setAccountMeta(nextMeta);
-                saveAccountMeta(user.id, nextMeta);
-                void clearFolderFromAccounts(user.id, folderToRemove);
-                setSelectedAccountFolder("*");
-                toast.success(`Pasta "${folderToRemove}" excluída.`);
-              }}><Trash2 size={13} /> Excluir pasta</button>
-            )}
-          </div>
-
-          {opsSelectedIds.length > 0 && (
-            <div className="ig-accounts-bulk" aria-label="Ações das contas selecionadas">
-              <span>{opsSelectedIds.length} {opsSelectedIds.length === 1 ? "selecionada" : "selecionadas"}</span>
-              <select aria-label="Mover contas selecionadas para pasta" className="ops-filter" value="__placeholder__" onChange={(e) => { if (e.target.value !== "__placeholder__") moveSelectedAccountsToFolder(e.target.value); }}>
-                <option value="__placeholder__" disabled>Mover para pasta…</option>
-                <option value="">Sem pasta</option>
-                {allKnownFolders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
-              </select>
-              <button type="button" className="button button-primary" onClick={() => { setReelAccountIds(opsSelectedIds); navigate("/avanca/reels-new"); }}><Film size={14} /> Publicar nas selecionadas</button>
-              <button type="button" className="ig-accounts-text-button" onClick={() => setOpsSelectedIds([])}>Limpar seleção</button>
-            </div>
-          )}
-
-          {accountsQuery.isPending ? (
-            <p role="status" className="ig-accounts-empty">Carregando contas…</p>
-          ) : accountsQuery.isError ? (
-            <div role="alert" className="ig-accounts-empty">Não foi possível carregar suas contas. <button type="button" className="ig-accounts-text-button" onClick={() => void accountsQuery.refetch()}>Tentar novamente</button></div>
-          ) : accounts.length === 0 ? (
-            <div className="ig-accounts-empty"><Instagram size={24} aria-hidden="true" /><h2>Sua primeira conta começa aqui</h2><p>Use “Conectar conta” para adicionar seu perfil do Instagram.</p></div>
-          ) : filteredOpsAccounts.length === 0 ? (
-            <div className="ig-accounts-empty"><p>Nenhuma conta encontrada com esses filtros.</p><button type="button" className="ig-accounts-text-button" onClick={() => { setOpsSearch(""); setOpsFilter("ALL"); setSelectedAccountFolder("*"); }}>Limpar filtros</button></div>
-          ) : (
-            <div className="ig-account-list space-y-4">
-              {filteredOpsFolderGroups.map((group) => {
-                const groupIds = group.accounts.map((a) => a.id);
-                const selectedInGroup = groupIds.filter((id) => opsSelectedIds.includes(id)).length;
-                const allSelectedInGroup = groupIds.length > 0 && selectedInGroup === groupIds.length;
-                return (
-                  <div key={group.folder || "__no_folder__"} className="rounded-xl border border-white/10 bg-white/[0.015] p-3 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1 border-b border-white/10">
-                      <div className="flex items-center gap-2 text-xs font-medium text-white/90">
-                        <Folder size={14} className="text-emerald-400" />
-                        <span>{group.label}</span>
-                        <span className="text-muted-foreground">({selectedInGroup}/{group.accounts.length})</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="ig-accounts-text-button text-xs"
-                        aria-label={`${allSelectedInGroup ? "Desmarcar pasta" : "Selecionar pasta"} ${group.label}`}
-                        onClick={() =>
-                          setOpsSelectedIds((current) =>
-                            allSelectedInGroup
-                              ? current.filter((id) => !groupIds.includes(id))
-                              : [...new Set([...current, ...groupIds])],
-                          )
-                        }
-                      >
-                        {allSelectedInGroup ? "Desmarcar pasta" : "Selecionar pasta"}
-                      </button>
-                    </div>
-                    <div className="space-y-2">
-                      {group.accounts.map((acc) => {
-                        const link = linkMap.get(acc.id);
-                        const isSelected = opsSelectedIds.includes(acc.id);
-                        const expanded = opsExpandedAccountId === acc.id;
-                        const accPosts = posts.filter((p) => p.account_id === acc.id);
-                        const todayCount = accPosts.filter((p) => p.status === "published" && isToday(p.published_at || p.created_at)).length;
-                        const queueCount = accPosts.filter((p) => p.status === "scheduled" || p.status === "processing").length;
-                        const days30Count = accPosts.filter((p) => p.status === "published" && isWithinDays(p.published_at || p.created_at, 30)).length;
-                        const failedCount = accPosts.filter((p) => p.status === "failed" || p.status === "uncertain").length;
-                        const lastPublished = accPosts.find((p) => p.status === "published");
-                        const customName = nameDrafts[acc.id] ?? accountMeta[acc.id]?.customName ?? "";
-                        const savedCustomName = accountMeta[acc.id]?.customName?.trim();
-                        const currentFolder = accountMeta[acc.id]?.folder || "";
-                        const activeDays = getAccountActiveDays(acc);
-                        const health = healthMap.get(acc.id);
-                        const healthState = accountHealthState(health, link?.reconnect_required);
-                        const needsAttention = !["healthy", "unknown"].includes(healthState);
-                        const checkedAt = health?.checked_at || accountMeta[acc.id]?.lastCheckedAt;
-                        return (
-                          <article key={acc.id} className={`ig-account-item ${isSelected ? "is-selected" : ""}`}>
-                            <div className="ig-account-main">
-                              <input type="checkbox" aria-label={`Selecionar @${acc.username}`} checked={isSelected} onChange={(e) => setOpsSelectedIds((current) => e.target.checked ? [...new Set([...current, acc.id])] : current.filter((id) => id !== acc.id))} />
-                              <div className="ig-account-identity">
-                                <InstagramAccountAvatar username={acc.username} name={savedCustomName} url={photoMap.get(acc.id) || acc.avatar_url} />
-                                <div><strong>{savedCustomName || `@${acc.username}`}</strong><small>{savedCustomName ? `@${acc.username}` : currentFolder || "Sem pasta"}</small></div>
-                              </div>
-                              <div className="ig-account-state">
-                                <span className={`ig-account-status ${needsAttention ? "needs-attention" : ""}`}>{link?.reconnect_required || healthState === "reconnect" || healthState === "permissions" ? "Reconectar" : needsAttention ? healthLabels[healthState] : link?.paused ? "Pausada" : "Conectada"}</span>
-                                <span className="ig-account-queue">{queueCount} na fila</span>
-                              </div>
-                              <div className="ig-account-actions">
-                                <button type="button" className="ig-accounts-text-button" onClick={() => { setReelAccountIds([acc.id]); navigate("/avanca/reels-new"); }}>Publicar</button>
-                                <button type="button" className="ig-accounts-manage" aria-label={`Gerenciar @${acc.username}`} aria-expanded={expanded} aria-controls={`ig-account-${acc.id}`} onClick={() => setOpsExpandedAccountId(expanded ? null : acc.id)}>Gerenciar <ChevronDown size={14} className={expanded ? "is-expanded" : ""} /></button>
-                              </div>
-                            </div>
-                            {expanded && (
-                              <div id={`ig-account-${acc.id}`} role="region" aria-label={`Gerenciar @${acc.username}`} className="ig-account-details">
-                                <div className="ig-account-edit-fields">
-                                  <div className="ig-account-edit-field"><label htmlFor={`ig-account-name-${acc.id}`}>Nome da conta</label><div><input id={`ig-account-name-${acc.id}`} aria-label={`Nome personalizado da conta @${acc.username}`} placeholder="Adicionar nome" value={customName} onChange={(e) => setNameDrafts((current) => ({ ...current, [acc.id]: e.target.value }))} /><button type="button" className="button button-secondary" onClick={() => saveNameForAccount(acc.id, acc.username)}>Salvar</button></div></div>
-                                  <div className="ig-account-edit-field"><label htmlFor={`ig-account-folder-${acc.id}`}>Pasta</label><select id={`ig-account-folder-${acc.id}`} aria-label={`Pasta da conta @${acc.username}`} value={currentFolder} onChange={(e) => setFolderForAccount(acc.id, acc.username, e.target.value)} className="ops-filter"><option value="">Sem pasta</option>{allKnownFolders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}</select></div>
-                                </div>
-                                <AccountNotes
-                                  username={acc.username}
-                                  value={noteDrafts[acc.id] ?? acc.notes ?? ""}
-                                  savedValue={acc.notes ?? ""}
-                                  onChange={(value) => setNoteDrafts((current) => ({ ...current, [acc.id]: value }))}
-                                  onSave={async (value) => {
-                                    if (!user) throw new Error("Sessão expirada.");
-                                    const notes = await saveAccountNotes(user.id, acc.id, value);
-                                    queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", user.id], (current) => current?.map((account) => account.id === acc.id ? { ...account, notes } : account));
-                                  }}
-                                />
-                                <div className="ig-account-detail-stats">
-                                  <span><strong>{todayCount}</strong> publicados hoje</span>
-                                  <span><strong>{days30Count}</strong> nos últimos 30 dias</span>
-                                  <span><strong>{failedCount}</strong> falhas</span>
-                                  <span title="Dias de operação da conta na ferramenta"><strong>{activeDays}</strong> {activeDays === 1 ? "dia de operação" : "dias de operação"}</span>
-                                </div>
-                                <div className="ig-account-details-footer">
-                                  <span>Última publicação: {lastPublished?.published_at ? new Date(lastPublished.published_at).toLocaleDateString("pt-BR") : "nenhuma"}{checkedAt ? ` · Verificação: ${new Date(checkedAt).toLocaleString("pt-BR")}` : ""}</span>
-                                  <button type="button" className="ig-accounts-text-button" onClick={async () => {
-                                    try {
-                                      await publisherRequest("pause", { account_id: acc.id, paused: !link?.paused });
-                                      await refreshAll();
-                                      toast.success(link?.paused ? `Conta @${acc.username} retomada.` : `Conta @${acc.username} pausada.`);
-                                    } catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao alterar pausa."); }
-                                  }}>{link?.paused ? "Retomar publicações" : "Pausar publicações"}</button>
-                                  <RemoveInstagramAccount account={acc} onRemoved={async (id) => {
-                                    setOpsSelectedIds((current) => current.filter((value) => value !== id));
-                                    setReelAccountIds((current) => current.filter((value) => value !== id));
-                                    setStoryAccountIds((current) => current.filter((value) => value !== id));
-                                    setDiagAccountId((current) => current === id ? "" : current);
-                                    setOpsExpandedAccountId(null);
-                                    queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", user?.id], (current) => current?.filter((item) => item.id !== id));
-                                    await refreshAll();
-                                    toast.success("Conta removida da Avança.");
-                                  }} />
-                                </div>
-                                {link?.reconnect_required && <Link className="ig-accounts-text-button" to="/avanca/conectar">Reconectar esta conta <ArrowRight size={14} /></Link>}
-                              </div>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <AccountsOrganizer
+            userId={user?.id}
+            accounts={organizerAccounts}
+            folders={allKnownFolders}
+            loading={accountsQuery.isPending}
+            failed={accountsQuery.isError}
+            onRetry={() => void accountsQuery.refetch()}
+            onCreateFolder={organization.createFolder}
+            onRenameFolder={organization.renameFolder}
+            onDeleteFolder={organization.deleteFolder}
+            onReorderFolder={organization.reorderFolder}
+            onMove={(ids, folder) => {
+              organization.moveAccounts(ids, folder);
+              toast.success(`${ids.length} conta(s) movida(s) para ${folder ? `"${folder}"` : "Sem pasta"}.`);
+            }}
+            onPublish={(ids) => { setReelAccountIds(ids); navigate("/avanca/reels-new"); }}
+            onSetPaused={setAccountsPaused}
+            renderDetails={renderAccountDetails}
+          />
         </section>
       )}
 
