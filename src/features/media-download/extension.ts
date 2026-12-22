@@ -1,5 +1,5 @@
-/** Conversa com a extensão "TikTok para o Modo Fluxo" (extensions/tiktok-para-fluxo). */
-export const EXTENSION_VERSION = "1.0.0";
+/** O que a página e a extensão "TikTok para o Modo Fluxo" (extensions/tiktok-para-fluxo) combinam entre si. */
+export const EXTENSION_VERSION = "1.1.0";
 
 export type Destination = { kind: "posts" | "stories"; folder: string };
 
@@ -21,21 +21,7 @@ export function writeDestination(userId: string, destination: Destination) {
   try { localStorage.setItem(storageKey(userId), JSON.stringify(destination)); } catch { /* sem armazenamento */ }
 }
 
-/**
- * Recebe os links enviados pela extensão. Só aceita mensagens desta janela e desta origem,
- * por isso um endereço montado por terceiros não consegue mandar salvar nada.
- */
-export function listenToExtension(onLink: (link: string) => void) {
-  const listener = (event: MessageEvent) => {
-    if (event.source !== window || event.origin !== window.location.origin) return;
-    const data = event.data;
-    if (data?.source === "avanca-extensao" && data.type === "tiktok" && typeof data.link === "string") onLink(data.link);
-  };
-  window.addEventListener("message", listener);
-  window.postMessage({ source: "avanca-site", type: "pronto" }, window.location.origin);
-  return () => window.removeEventListener("message", listener);
-}
-
-export function reportToExtension(ok: boolean, message: string) {
-  window.postMessage({ source: "avanca-site", type: "resultado", ok, message }, window.location.origin);
+/** A versão 1.0 não mandava identificador: a resposta então vai sem ele. */
+export function reportToExtension(ok: boolean, message: string, id?: string) {
+  window.postMessage({ source: "avanca-site", type: "resultado", ok, message, ...(id ? { id } : {}) }, window.location.origin);
 }

@@ -230,3 +230,13 @@ it("processes a large queue of 30 videos (3 at a time) and recycles WASM workers
   expect(terminatedCount).toBeGreaterThanOrEqual(2);
 });
 
+
+it("começa a carregar um motor antes do primeiro vídeo e usa o mesmo", async () => {
+  const { prepareVideoEngine, cleanVideo } = await import("./clean-video");
+  const warm = prepareVideoEngine();
+  void prepareVideoEngine();
+  const cleaned = cleanVideo(file);
+  await Promise.all([warm, cleaned]);
+  expect(mocks.instances).toHaveLength(1);
+  expect((mocks.instances[0] as { load: ReturnType<typeof vi.fn> }).load).toHaveBeenCalledTimes(1);
+});

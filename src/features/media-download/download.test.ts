@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import site from "../../../worker.mjs";
 import { getTikTokVideo, validateMP4 } from "./client";
-import { MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
+import { BUSY_MESSAGE, extractTikTokLinks, MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
+import { providerVideo } from "./tikwm";
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: "mock", user: { id: "owner" } } } }) } },
@@ -130,5 +131,24 @@ describe("TikWM", () => {
     const denied = fakeNetwork(Response.json({account_status:"pending"}));
     expect((await request()).status).toBe(403);
     expect(denied).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("vários de uma vez", () => {
+  it("junta os links de vídeo de um texto colado, sem repetir", () => {
+    const text = `veja ${videoUrl}?is_copy=1, ${videoUrl} e https://vm.tiktok.com/a1234/ https://www.tiktok.com/@user https://example.test`;
+    expect(extractTikTokLinks(text)).toEqual([videoUrl, "https://vm.tiktok.com/a1234/"]);
+  });
+  it("reconhece o aviso de limite do TikWM, que vem numa resposta 200", () => {
+    expect(() => providerVideo({ code: -1, msg: "Free Api Limit: 1 request/second." }, parseTikTokLink(videoUrl))).toThrow("busy");
+    expect(() => providerVideo({ code: -1, msg: "Url parsing is failed!" }, parseTikTokLink(videoUrl))).toThrow("provider_unavailable");
+  });
+});
+
+describe("limite avisado dentro da resposta", () => {
+  it("não gasta uma segunda consulta pelo Worker", async () => {
+    const net = fakeNetwork(Response.json({ code: -1, msg: "Free Api Limit: 1 request/second." }));
+    await expect(getTikTokVideo(videoUrl, "owner", new AbortController().signal, () => {})).rejects.toThrow(BUSY_MESSAGE);
+    expect(net).toHaveBeenCalledTimes(1);
   });
 });

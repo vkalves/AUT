@@ -5,7 +5,9 @@ import "./welcome-animation.css";
 
 /** The 3D piece and wordmark appear over the app, with no loading screen. */
 export function WelcomeAnimation() {
-  const [visible, setVisible] = useState(() => window.location.pathname.replace(/\/+$/, "") !== "/instagram/conectar");
+  // A aba de envio da extensão abre ao fundo: a apresentação só atrasaria o envio.
+  const [visible, setVisible] = useState(() => window.location.pathname.replace(/\/+$/, "") !== "/instagram/conectar"
+    && window.location.hash !== "#extensao");
   const [ready, setReady] = useState(false);
   const onReady = useCallback(() => setReady(true), []);
   useEffect(() => {

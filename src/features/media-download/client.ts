@@ -57,6 +57,8 @@ export async function getTikTokVideo(
     await media.body?.cancel();
     if (media.status === 429) throw new Error(errors.busy);
   } catch (error) {
+    // Limite do TikWM: repetir a consulta agora, pelo Worker, só o pioraria.
+    if (error instanceof Error && error.message === "busy") throw new Error(errors.busy);
     if (signal.aborted || (error instanceof Error && [errors.too_large, errors.busy].includes(error.message))) throw error;
   }
   const response = await fetch("/api/download-tiktok", {

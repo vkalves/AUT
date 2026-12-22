@@ -14,9 +14,11 @@ export function providerMediaURL(raw: string) {
 }
 
 export function providerVideo(payload: unknown, link: Link) {
-  const response = payload as {code?:number; data?:{
+  const response = payload as {code?:number; msg?:unknown; data?:{
     id?:string; play?:string; hdplay?:string; wmplay?:string; images?:unknown[];
   }};
+  // Acima do limite gratuito, o TikWM responde 200 com um aviso em vez do vídeo.
+  if (response?.code !== 0 && /limit/i.test(String(response?.msg ?? ""))) throw new Error("busy");
   const data = response?.data;
   if (response?.code !== 0 || !data || typeof data.id !== "string" ||
       !VIDEO_ID.test(data.id) || (link.id && data.id !== link.id) || data.images?.length) {
