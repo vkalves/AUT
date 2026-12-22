@@ -1,7 +1,7 @@
 import { downloadPublicReel } from "./download.ts";
 import { parseReelUrl } from "./url.ts";
 
-const origins = new Set(["https://www.organizafy.site", "https://organizafy.site", "https://xn--avana-1ra.online", "https://www.xn--avana-1ra.online", "https://organizafyd.vercel.app"]);
+const origins = new Set(["https://www.organizafy.site", "https://organizafy.site", "https://xn--avana-1ra.online", "https://www.xn--avana-1ra.online"]);
 export function createReelImportHandler(authenticate: (token: string) => Promise<boolean>, download = downloadPublicReel) {
   return async (request: Request): Promise<Response> => {
     const origin = request.headers.get("origin") || "";

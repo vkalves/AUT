@@ -1,3 +1,4 @@
+import { AVANCA_SITE_ORIGIN } from "../_shared/integration-origins.ts";
 export type MonitorRepository = {
   authenticate: (jwt: string) => Promise<string | null>;
   workerKey: () => Promise<string | null>;
@@ -23,7 +24,7 @@ export function monitorHandler(
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": origins.has(origin)
         ? origin
-        : "https://organizafyd.vercel.app",
+        : AVANCA_SITE_ORIGIN,
       "Access-Control-Allow-Headers":
         "authorization,apikey,content-type,x-client-info",
       "Access-Control-Allow-Methods": "POST,OPTIONS",

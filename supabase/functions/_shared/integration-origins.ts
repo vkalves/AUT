@@ -5,7 +5,6 @@ const KNOWN_ORIGINS = [
   DEFAULT_SITE,
   "https://www.organizafy.site",
   "https://organizafy.site",
-  "https://organizafyd.vercel.app",
   "https://www.xn--avana-1ra.online",
   "https://avanca.online",
   "https://www.avanca.online",

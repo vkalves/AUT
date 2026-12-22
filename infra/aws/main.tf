@@ -53,8 +53,7 @@ variable "allowed_origins" {
     "https://xn--avana-1ra.online",
     "https://www.xn--avana-1ra.online",
     "https://organizafy.site",
-    "https://www.organizafy.site",
-    "https://organizafyd.vercel.app"
+    "https://www.organizafy.site"
   ]
 }
 
