@@ -113,11 +113,14 @@ export async function verifyCognitoJwt(
 
   const cognitoSub = String(payload.sub || "");
   if (!cognitoSub) return null;
-  const userId = String(payload["custom:user_id"] || cognitoSub);
+  // Only what Cognito itself guarantees may decide which account a login opens.
+  // An address can be typed into an account before it is confirmed, so it counts
+  // only when verified, and custom attributes are never proof of identity.
+  const verified = payload.email_verified === true || payload.email_verified === "true";
 
   return {
-    id: userId,
-    email: typeof payload.email === "string" ? payload.email : undefined,
+    id: cognitoSub,
+    email: verified && typeof payload.email === "string" ? payload.email : undefined,
     cognitoSub,
     displayName:
       typeof payload["custom:display_name"] === "string"

@@ -37,9 +37,10 @@ export function createCognitoAuthHandler(db: SqlExecutor, config: CognitoAuthCon
     return { ok: response.ok, status: response.status, data };
   }
 
+  // `email` links a login to an existing account: pass only a verified address.
   async function syncUserInRds(params: {
     id: string;
-    email: string;
+    email?: string;
     displayName?: string;
     cognitoSub: string;
   }): Promise<string> {
@@ -49,7 +50,7 @@ export function createCognitoAuthHandler(db: SqlExecutor, config: CognitoAuthCon
       async () => {
         const res = await db.query<{ user_id: string }>(
           "SELECT auth.sync_cognito_user($1::uuid, $2, $3, $4) AS user_id",
-          [params.id, params.email, params.displayName || null, params.cognitoSub],
+          [params.id, params.email || null, params.displayName || null, params.cognitoSub],
         );
         return res.rows[0]?.user_id || params.id;
       },
@@ -108,7 +109,7 @@ export function createCognitoAuthHandler(db: SqlExecutor, config: CognitoAuthCon
 
         const rdsUserId = await syncUserInRds({
           id: verified.id,
-          email: verified.email || email,
+          email: verified.email,
           displayName: verified.displayName,
           cognitoSub: verified.cognitoSub,
         });
@@ -149,13 +150,19 @@ export function createCognitoAuthHandler(db: SqlExecutor, config: CognitoAuthCon
         if (!verified) {
           return reply({ error: "invalid_token" }, 401);
         }
+        const rdsUserId = await syncUserInRds({
+          id: verified.id,
+          email: verified.email,
+          displayName: verified.displayName,
+          cognitoSub: verified.cognitoSub,
+        });
         return reply({
           access_token: token,
           refresh_token: authResult.RefreshToken || refreshToken,
           token_type: "bearer",
           expires_in: Number(authResult.ExpiresIn || 3600),
           user: {
-            id: verified.id,
+            id: rdsUserId,
             email: verified.email || "",
             aud: "authenticated",
             role: "authenticated",
@@ -189,17 +196,13 @@ export function createCognitoAuthHandler(db: SqlExecutor, config: CognitoAuthCon
         return reply({ error: res.data.message || "signup_failed" }, 400);
       }
 
+      // The account row is made at the first signed-in request: an address that
+      // has not been confirmed yet must not open or claim an account.
       const sub = String(res.data.UserSub || crypto.randomUUID());
-      const userId = await syncUserInRds({
-        id: sub,
-        email,
-        displayName,
-        cognitoSub: sub,
-      });
 
       return reply({
         user: {
-          id: userId,
+          id: sub,
           email,
           aud: "authenticated",
           role: "authenticated",
@@ -216,7 +219,7 @@ export function createCognitoAuthHandler(db: SqlExecutor, config: CognitoAuthCon
       }
       const userId = await syncUserInRds({
         id: verified.id,
-        email: verified.email || "",
+        email: verified.email,
         displayName: verified.displayName,
         cognitoSub: verified.cognitoSub,
       });
