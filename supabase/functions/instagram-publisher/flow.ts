@@ -285,7 +285,8 @@ export function* buildFlowJobs(
       // Independent draws can invert adjacent slots. Keep nominal anchors
       // for future cycles and leave actual confirmation spacing to Postgres.
       const batchRest = offset + index > 0 && (offset + index) % batch === 0 ? rest : 0;
-      const variationIndex = context.previousTargets ? offset + index : index;
+      // Variations continue where this account stopped, also in the next loop cycle.
+      const variationIndex = offset + index;
       const target = Math.max(baseAt + delayMs, previousTarget + 180_000 + batchRest);
       previousTarget = target;
       const job = {

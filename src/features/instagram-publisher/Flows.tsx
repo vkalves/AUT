@@ -44,6 +44,10 @@ import {
   Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -212,6 +216,13 @@ export default function Flows({
   const [editFolderError, setEditFolderError] = useState("");
   const [appendId, setAppendId] = useState<string | null>(null);
   const [syncFlowId, setSyncFlowId] = useState<string | null>(null);
+  /** Cancelling or deleting flows cannot be undone, so it waits for this answer. */
+  const [confirmation, setConfirmation] = useState<{
+    title: string;
+    description: string;
+    label: string;
+    run: () => void;
+  } | null>(null);
   const [syncAccountIds, setSyncAccountIds] = useState<string[]>([]);
 
   // Estado do configurador de fluxo
@@ -888,7 +899,30 @@ export default function Flows({
     }
   }
 
+  const flowLabel = (id: string) => {
+    const name = flows.find((flow) => flow.id === id)?.name;
+    return name ? `o fluxo “${name}”` : "este fluxo";
+  };
+
   function handleCancelFlow(flowIdToCancel: string) {
+    setConfirmation({
+      title: `Cancelar ${flowLabel(flowIdToCancel)}?`,
+      description: "Os envios pendentes serão interrompidos e um fluxo cancelado não pode ser retomado. O que já foi publicado continua no Instagram.",
+      label: "Cancelar fluxo",
+      run: () => cancelNow(flowIdToCancel),
+    });
+  }
+
+  function handleDeleteFlow(flowIdToDelete: string) {
+    setConfirmation({
+      title: `Apagar ${flowLabel(flowIdToDelete)}?`,
+      description: "O fluxo sai da lista e os envios pendentes são cancelados. O que já foi publicado continua no Instagram. Não é possível desfazer.",
+      label: "Apagar fluxo",
+      run: () => deleteNow(flowIdToDelete),
+    });
+  }
+
+  function cancelNow(flowIdToCancel: string) {
     void perform(async () => {
       await cancelFlow(flowIdToCancel);
       cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
@@ -916,7 +950,7 @@ export default function Flows({
     });
   }
 
-  function handleDeleteFlow(flowIdToDelete: string) {
+  function deleteNow(flowIdToDelete: string) {
     void perform(async () => {
       await deleteFlow(flowIdToDelete);
       cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
@@ -977,6 +1011,23 @@ export default function Flows({
 
   return (
     <div className="ig-flows">
+      <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
+        <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmation?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{confirmation?.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => confirmation?.run()}
+            >
+              {confirmation?.label}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {appendFlow && user && <AppendFlowMediaDialog key={appendFlow.id} flow={appendFlow} userId={user.id}
         library={media} onClose={() => setAppendId(null)}
         onUploaded={items => {
@@ -1011,7 +1062,9 @@ export default function Flows({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Conectar conta ao fluxo</DialogTitle>
-            <DialogDescription>As contas selecionadas entram na campanha, pulam sempre a próxima postagem e começam na seguinte, nos horários do fluxo. As contas já conectadas continuam normalmente. As postagens já concluídas não serão repetidas.</DialogDescription>
+            <DialogDescription>{syncFlow?.settings.distribution === "split"
+              ? "Neste fluxo os vídeos são divididos entre as contas. As selecionadas assumem parte dos vídeos que ainda não começaram, sem repetir nenhum, a partir do segundo horário previsto. As postagens já concluídas não serão repetidas."
+              : "As contas selecionadas entram na campanha, pulam sempre a próxima postagem e começam na seguinte, nos horários do fluxo. As contas já conectadas continuam normalmente. As postagens já concluídas não serão repetidas."}</DialogDescription>
           </DialogHeader>
           {syncCandidates.length > 0 && (
             <div className="flex items-center justify-between gap-2 text-xs">
@@ -1110,6 +1163,8 @@ export default function Flows({
               if (!result.added) toast.info("Essas contas já estavam no fluxo.");
               else if (!result.queued && syncFlow?.settings.repeat !== "loop")
                 toast.info("Contas conectadas. Não restam postagens após o horário de entrada.");
+              else if (!result.queued)
+                toast.info("Contas conectadas. Elas recebem vídeos a partir do próximo ciclo.");
               else toast.success("Contas conectadas. Elas começam após a próxima postagem.");
             });
           }}>Sincronizar contas</Button>
@@ -3353,17 +3408,20 @@ export default function Flows({
                   variant="outline"
                   disabled={busy}
                   className="h-8 text-xs text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                  onClick={() =>
-                    void perform(async () => {
-                      const activeTargets = typedFlows.filter(
-                        (f) =>
-                          !f.state ||
-                          f.state === "active" ||
-                          f.state === "paused",
-                      );
-                      await updateCampaigns(activeTargets, "cancel");
-                    })
-                  }
+                  onClick={() => {
+                    const activeTargets = typedFlows.filter(
+                      (f) =>
+                        !f.state ||
+                        f.state === "active" ||
+                        f.state === "paused",
+                    );
+                    setConfirmation({
+                      title: `Cancelar ${activeTargets.length} fluxo(s) ativo(s)?`,
+                      description: "Os envios pendentes de todos eles serão interrompidos e fluxos cancelados não podem ser retomados.",
+                      label: "Cancelar fluxos",
+                      run: () => void perform(() => updateCampaigns(activeTargets, "cancel")),
+                    });
+                  }}
                 >
                   <Ban size={13} className="mr-1.5" />
                   Cancelar todos ativos
@@ -3375,15 +3433,18 @@ export default function Flows({
                   variant="ghost"
                   disabled={busy}
                   className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() =>
-                    void perform(async () => {
-                      const doneTargets = typedFlows.filter(
-                        (f) =>
-                          f.state === "stopped" || f.state === "completed",
-                      );
-                      await updateCampaigns(doneTargets, "delete");
-                    })
-                  }
+                  onClick={() => {
+                    const doneTargets = typedFlows.filter(
+                      (f) =>
+                        f.state === "stopped" || f.state === "completed",
+                    );
+                    setConfirmation({
+                      title: `Apagar ${doneTargets.length} fluxo(s) encerrado(s)?`,
+                      description: "Eles saem da lista, junto com o histórico mostrado aqui. Não é possível desfazer.",
+                      label: "Apagar fluxos",
+                      run: () => void perform(() => updateCampaigns(doneTargets, "delete")),
+                    });
+                  }}
                 >
                   <Trash2 size={13} className="mr-1.5" />
                   Apagar encerrados

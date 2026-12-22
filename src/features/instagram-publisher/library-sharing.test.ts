@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from "vitest";
 import { normalizeHandle, librarySharing } from "../../../supabase/functions/instagram-publisher/library-sharing";
 
 function client(results: unknown[]) {
-  const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(), upsert: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis(), then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: results.shift(), error: null }).then(resolve) };
+  const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(), upsert: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis(), then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: results.shift(), error: null }).then(resolve) };
   const from = vi.fn(() => query);
   return { db: { from } as unknown as Parameters<typeof librarySharing>[0], from, query };
 }
@@ -27,6 +27,21 @@ describe("library sharing", () => {
     expect(await librarySharing(db, "recipient", { action: "library_download", owner_id: "owner", media_id: "media" }, sign)).toMatchObject({ url: "https://signed.test/image", caption: "caption" });
     expect(query.eq).toHaveBeenCalledWith("user_id", "owner"); expect(query.eq).toHaveBeenCalledWith("retired", false);
     expect(sign).toHaveBeenCalledWith("storage://owner/image.jpg");
+  });
+  it("lists grants with their handles without embedded joins", async () => {
+    const { db, query } = client([
+      [{ recipient_id: "joao-id" }],
+      [{ owner_id: "ana-id" }],
+      [{ user_id: "ana-id", handle: "ana" }, { user_id: "joao-id", handle: "joao" }],
+    ]);
+    expect(await librarySharing(db, "maria-id", { action: "library_shares" }, vi.fn())).toEqual({
+      outgoing: [{ recipient_id: "joao-id", recipient: { handle: "joao" } }],
+      incoming: [{ owner_id: "ana-id", owner: { handle: "ana" } }],
+    });
+    for (const [columns] of query.select.mock.calls) expect(columns).toMatch(/^[a-z_,]+$/);
+    expect(query.eq).toHaveBeenCalledWith("owner_id", "maria-id");
+    expect(query.eq).toHaveBeenCalledWith("recipient_id", "maria-id");
+    expect(query.in).toHaveBeenCalledWith("user_id", ["joao-id", "ana-id"]);
   });
   it("limits revocation to the authenticated owner's grant", async () => {
     const { db, query } = client([null]);

@@ -6,6 +6,7 @@ import {
   type SqlExecutor,
 } from "./api-gateway";
 import { verifyCognitoJwt } from "../../../supabase/functions/_shared/cognito-jwt";
+import { resolveServiceKey } from "./service-key";
 import { createAwsClient } from "../../../src/integrations/aws/client";
 
 const { Pool } = pg;
@@ -23,7 +24,7 @@ export const USER_POOL_ID = process.env.AWS_COGNITO_USER_POOL_ID || "us-east-2_8
 export const CLIENT_ID = process.env.AWS_COGNITO_CLIENT_ID || "5vv5jjam04u8kqbfn9c4guhjv6";
 export const S3_BUCKET = process.env.AWS_S3_BUCKET || "avanca-files-172021821070-us-east-2";
 export const API_URL = process.env.AWS_API_URL || "https://u1qlecg8vl.execute-api.us-east-2.amazonaws.com";
-export const SERVICE_KEY = process.env.AWS_SERVICE_ROLE_KEY || "aws-service-role";
+export const SERVICE_KEY = resolveServiceKey(process.env);
 
 let pool: pg.Pool | null = null;
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ scan: vi.fn(), remove: vi.fn() }));
 vi.mock("./duplicate-media", () => ({ scanDuplicateMedia: mocks.scan }));
 vi.mock("./flows-api", () => ({ deleteMedia: mocks.remove }));
+vi.mock("./MediaPreview", () => ({ MediaPreview: ({ url, label }: { url: string; label: string }) => <img src={url} alt={label} /> }));
 import { DuplicateMediaDialog } from "./DuplicateMediaDialog";
 beforeEach(() => {
   vi.clearAllMocks(); mocks.remove.mockReset().mockResolvedValue(undefined);
@@ -29,5 +30,34 @@ describe("duplicate cleanup dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Analisar biblioteca" }));
     await waitFor(() => expect(screen.getByText(/0 cópia\(s\) repetida\(s\) podem/)).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Excluir/ })).not.toBeInTheDocument();
+  });
+  it("leaves visual matches unselected and shows the copy that stays", async () => {
+    const item = (id: string, caption: string) => ({ id, url: `storage://user/${id}.mp4`, kind: "posts", folder: "Viagens", caption });
+    mocks.scan.mockResolvedValue({
+      total: 4, groups: 2, protected: 0, failures: [],
+      duplicates: [item("b", "Cópia exata"), item("d", "Parecido")], visualDuplicateIds: ["d"],
+      keepers: { b: item("a", "Original"), d: item("c", "Outro") },
+    });
+    render(<DuplicateMediaDialog userId="user" onClose={vi.fn()} onDeleted={vi.fn()} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: /visualmente iguais/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Analisar biblioteca" }));
+    await screen.findByRole("button", { name: "Excluir 1 cópia(s) repetida(s)" });
+    expect(screen.getByRole("checkbox", { name: /Excluir .*Cópia exata/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Excluir .*Parecido/ })).not.toBeChecked();
+    expect(screen.getByRole("img", { name: "Apagar: Parecido" })).toHaveAttribute("src", "storage://user/d.mp4");
+    expect(screen.getByRole("img", { name: "Manter: Outro" })).toHaveAttribute("src", "storage://user/c.mp4");
+    fireEvent.click(screen.getByRole("button", { name: "Excluir 1 cópia(s) repetida(s)" }));
+    await screen.findByText("1 arquivo(s) repetido(s) removido(s).");
+    expect(mocks.remove.mock.calls.map((call) => call[0])).toEqual(["b"]);
+  });
+  it("deletes a visual match only after it is ticked", async () => {
+    mocks.scan.mockResolvedValue({ total: 2, groups: 1, protected: 0, failures: [], visualDuplicateIds: ["d"], duplicates: [{ id: "d", url: "storage://user/d.mp4", kind: "posts", folder: "", caption: "Parecido" }] });
+    render(<DuplicateMediaDialog userId="user" onClose={vi.fn()} onDeleted={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Analisar biblioteca" }));
+    expect(await screen.findByRole("button", { name: "Excluir 0 cópia(s) repetida(s)" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Marcar todas as visualmente iguais (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Excluir 1 cópia(s) repetida(s)" }));
+    await screen.findByText("1 arquivo(s) repetido(s) removido(s).");
+    expect(mocks.remove).toHaveBeenCalledWith("d", "storage://user/d.mp4", "user");
   });
 });

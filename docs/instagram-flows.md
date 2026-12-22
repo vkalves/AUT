@@ -8,7 +8,7 @@ A dashboard principal (`/`) contém os indicadores, ranking e próxima publicaç
 
 - Biblioteca privada por usuário: pastas, Reels/posts e Stories, seleção em lote, prévia e legendas individuais.
 - Legenda padrão, coleção de legendas salvas e variações editáveis (reorganização do texto, sem serviço de IA externo).
-- Todas as contas recebem tudo, ou as mídias são divididas sem repetição. Embaralhamento independente por conta no primeiro modo.
+- Todas as contas recebem tudo, ou as mídias são divididas sem repetição (inclusive quando uma conta entra depois). Embaralhamento independente por conta no primeiro modo.
 - Espaçamento por conta: no modo GAP, o intervalo configurado continua valendo; no modo de horários fixos, cada publicação usa o próximo horário diário da lista no fuso IANA gravado no fluxo. Os horários precisam ter pelo menos três minutos entre si, inclusive na virada do dia. A fila também mantém um piso de três minutos entre confirmações reais. Atrasos do worker ou da Meta podem fazer uma publicação sair depois do horário previsto. O piso de três minutos também vale entre fluxos diferentes na mesma conta. Consulte [os critérios de agendamento e retomada](gap-account-delay.md).
 - Formato automático: foto vira Feed, vídeo vira Reel. Capa opcional somente em Reels; Stories não recebem legenda/capa.
 - Publicar agora entra na fila para o próximo ciclo; o início usa o fuso escolhido para horários fixos e o fuso do navegador para GAP. A cron existente verifica a fila a cada minuto. Sem teto de 500 publicações por fluxo; a preparação usa lotes e a fila preserva o intervalo de cada conta.

@@ -593,7 +593,7 @@ async function advanceCampaigns(deadline: number) {
 }
 async function reconcilePublications(deadline: number) {
   const jobs = checked(await db.from("ig_publication_jobs")
-    .select("id,account_id,container_id,lock_token")
+    .select("id,account_id,container_id,lock_token,flow_dispatch_at")
     .eq("status", "uncertain").eq("publish_started", true)
     .not("container_id", "is", null)
     .lte("next_attempt_at", new Date().toISOString())
@@ -603,9 +603,15 @@ async function reconcilePublications(deadline: number) {
       const { c, token } = await credential(job.account_id);
       const state = await graph(job.container_id, token, { fields: "status_code" }, false, c.provider, deadline);
       const confirmed = state.status_code === "PUBLISHED";
+      // Meta drops containers after a day. Once one has expired or failed, or a
+      // week has passed, asking again cannot change the answer: the job stays
+      // uncertain for review and stops taking a place in this check.
+      const hopeless = !confirmed && (["EXPIRED", "ERROR"].includes(state.status_code ?? "") ||
+        Date.now() - Date.parse(job.flow_dispatch_at ?? "") > 7 * 86_400_000);
       checked(await db.from("ig_publication_jobs").update({
-        ...(confirmed ? { status: "published", published_at: new Date().toISOString(), error_code: null, last_error_details: null } : {}),
-        next_attempt_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+        // The post went out when it was sent, not when we managed to confirm it.
+        ...(confirmed ? { status: "published", published_at: job.flow_dispatch_at ?? new Date().toISOString(), error_code: null, last_error_details: null } : {}),
+        next_attempt_at: hopeless ? "2999-01-01T00:00:00Z" : new Date(Date.now() + 15 * 60_000).toISOString(),
       }).eq("id", job.id).eq("status", "uncertain").eq("lock_token", job.lock_token));
     } catch {
       // A failed confirmation never causes a second publication.

@@ -81,6 +81,8 @@ describe("Fluxos interface", () => {
     show();
     fireEvent.click(await screen.findByRole("button",{name:/Campanhas \(2\)/}));
     fireEvent.click(screen.getByRole("button",{name:"Cancelar todos ativos"}));
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button",{name:"Cancelar fluxos"}));
     await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("1 de 2")));
     expect(mocks.cancel).toHaveBeenCalledWith("f2");
     expect(toast.success).not.toHaveBeenCalled();
@@ -623,12 +625,24 @@ describe("Fluxos interface", () => {
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Mais ações de Reels Diários" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Cancelar fluxo" }));
+    // Nothing happens until the person confirms, and they can back out.
+    const cancellation = await screen.findByRole("alertdialog", { name: "Cancelar o fluxo “Reels Diários”?" });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    fireEvent.click(within(cancellation).getByRole("button", { name: "Voltar" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(mocks.cancel).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "Mais ações de Reels Diários" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Cancelar fluxo" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancelar fluxo" }));
     await waitFor(() => {
       expect(mocks.cancel).toHaveBeenCalledWith("f1");
     });
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Mais ações de Reels Diários" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Apagar fluxo" }));
+    expect(mocks.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Apagar fluxo" }));
     await waitFor(() => {
       expect(mocks.remove).toHaveBeenCalledWith("f1");
     });

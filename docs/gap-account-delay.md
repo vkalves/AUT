@@ -7,8 +7,13 @@ a cota e a verificação a cada minuto podem adiar a confirmação.
 
 - Em **Horários fixos**, a data de início, a prévia e os horários diários usam
   o fuso escolhido no fluxo. O intervalo mínimo é de três minutos.
-- Em **GAP**, cada publicação aguarda o intervalo configurado desde a última
-  confirmação no mesmo fluxo e conta. O descanso entre lotes é adicional.
+- Em **GAP**, o intervalo vale entre os horários planejados. O sorteio de cada
+  vídeo não se soma ao do anterior, e o tempo de processamento da Meta não
+  empurra a fila. Entre duas publicações reais do mesmo fluxo e conta ficam pelo
+  menos dois terços do intervalo, e nunca mais de 15 minutos abaixo dele. Se a
+  anterior atrasou de verdade (mais de 25 minutos após o horário planejado), a
+  seguinte aguarda o intervalo inteiro. O descanso entre lotes é adicional e não
+  é encurtado.
 - Entre fluxos da mesma conta, inclusive compartilhada, o mínimo é de três
   minutos. Uma publicação com resposta incerta também ocupa esse intervalo.
   A fila usa o instante do envio enquanto não há confirmação.
@@ -35,6 +40,18 @@ Ao adicionar uma conta a um fluxo ativo, a sincronização considera o horário
 com o atraso sorteado. Se a conta entrar entre a hora base e o alvo, a regra
 de entrada pula apenas o primeiro item elegível. Os demais mantêm a ordem.
 
+Em fluxos com mídias **divididas**, a conta nova não copia a fila de outra: ela
+assume parte dos vídeos que ainda não começaram, tirados do fim das filas, e
+entra no segundo horário previsto. Se não houver vídeo a dividir, ela participa
+a partir do ciclo seguinte (modo contínuo).
+
+Vídeos adicionados a um fluxo ativo entram também na fila de contas que estejam
+pausadas ou pedindo reconexão. Eles aguardam a conta voltar.
+
+Um envio com resultado incerto é conferido a cada 15 minutos. A conferência para
+quando o contêiner expira ou falha na Meta, ou após sete dias; o item continua
+como incerto para revisão.
+
 ## Ciclos independentes
 
 No modo contínuo, cada conta inicia seu próximo ciclo ao concluir a própria
@@ -53,8 +70,8 @@ mesmo contêiner sem repetir a solicitação de publicação.
 ## Implantação e verificação
 
 1. Aplicar as migrações em ordem, incluindo `20261214000001_flow_delivery_windows.sql`,
-   `20261214000002_flow_account_cycles.sql`, `20261215000001_flow_worker_reliability.sql`
-   e `20261215000002_flow_connection_recovery.sql`.
+   `20261214000002_flow_account_cycles.sql`, `20261215000001_flow_worker_reliability.sql`,
+   `20261215000002_flow_connection_recovery.sql` e `20261222000001_flow_review_fixes.sql`.
 2. Publicar o backend com `instagram-publisher` atualizado e depois o frontend.
 3. Verificar a manutenção e as execuções do publicador a cada minuto. Comparar
    `flow_base_at`, `scheduled_at`, `flow_dispatch_at`, `published_at` e `error_code`

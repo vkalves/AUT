@@ -327,9 +327,10 @@ export async function loadRemoteAccountFolders(
       .maybeSingle();
     if (error) return null;
     if (!data || !Array.isArray(data.folders)) return [];
+    const folders: unknown[] = data.folders;
     return [
       ...new Set(
-        data.folders
+        folders
           .filter((item): item is string => typeof item === "string")
           .map(cleanFolderName)
           .filter(Boolean),
