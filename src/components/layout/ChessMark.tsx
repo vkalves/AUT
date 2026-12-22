@@ -26,7 +26,7 @@ export function ChessMark({ animated = false, onReady }: { animated?: boolean; o
     return () => { active = false; startup.disconnect(); observer.disconnect(); dispose?.(); };
   }, [animated, onReady]);
   return <span className={`chess-perspective${animated ? " is-animated" : ""}`} aria-hidden="true">
-    <img src="/branding/avanca-simbolo-claro.svg" alt="" width="106" height="154" className="chess-fallback" />
+    <img src="/branding/avanca-simbolo.png" alt="" width="338" height="458" className="chess-fallback" />
     <canvas ref={ref} className="chess-canvas" />
   </span>;
 }
