@@ -74,10 +74,11 @@ describe("Avança — controles dos fluxos existentes", () => {
     }]);
     show("dashboard");
     expect(await screen.findByText("Reel agendado para amanhã")).toBeInTheDocument();
+    expect(screen.getByText("Publicações concluídas · Hoje")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Ontem" }));
-    const funnel = screen.getByRole("heading", { name: /Funil de publicação/ }).closest("section")!;
-    expect(within(funnel).getByRole("heading")).toHaveTextContent("(ontem)");
-    expect(within(funnel).getByText("Publicados").closest("li")).toHaveTextContent("1");
+    const summary = screen.getByRole("heading", { name: "Resumo de desempenho" }).closest("section")!;
+    expect(within(summary).getByText("Publicações concluídas · Ontem")).toBeInTheDocument();
+    expect(within(summary).getAllByText("1")).toHaveLength(2);
   });
   it("envia mídia, legenda, conta e horário revisados ao contrato de agendamento", async () => {
     show("reels-new");
