@@ -185,8 +185,8 @@ describe("Views, likes, followers and folder organization", () => {
   it("displays views, likes, followers, growth and separates accounts by folders", async () => {
     saveAccountFolders("owner", ["Fitness", "Moda"]);
     saveAccountMeta("owner", {
-      a: { model: "M1", folder: "Fitness", dailyTarget: 5, notes: "" },
-      b: { model: "M2", folder: "Moda", dailyTarget: 5, notes: "" },
+      a: { folder: "Fitness" },
+      b: { folder: "Moda" },
     });
     request.mockResolvedValueOnce({
       checked_at: new Date().toISOString(),
@@ -338,9 +338,9 @@ describe("Views, likes, followers and folder organization", () => {
   it("shows general followers ranking when no folder is selected and scopes ranking to the selected folder", async () => {
     saveAccountFolders("owner", ["Fitness", "Moda"]);
     saveAccountMeta("owner", {
-      a: { model: "M1", folder: "Fitness", dailyTarget: 5, notes: "" },
-      b: { model: "M2", folder: "Moda", dailyTarget: 5, notes: "" },
-      c: { model: "M3", folder: "Fitness", dailyTarget: 5, notes: "" },
+      a: { folder: "Fitness" },
+      b: { folder: "Moda" },
+      c: { folder: "Fitness" },
     });
     request.mockResolvedValueOnce({
       checked_at: new Date().toISOString(),
@@ -435,8 +435,8 @@ describe("Views, likes, followers and folder organization", () => {
     const older = new Date(Date.now() - 45 * 86400000).toISOString();
     saveAccountFolders("owner", ["Fitness"]);
     saveAccountMeta("owner", {
-      a: { model: "M1", folder: "Fitness", dailyTarget: 5, notes: "" },
-      b: { model: "M2", folder: "", dailyTarget: 5, notes: "" },
+      a: { folder: "Fitness" },
+      b: { folder: "" },
     });
     request.mockResolvedValueOnce({
       checked_at: new Date().toISOString(),
@@ -523,8 +523,8 @@ describe("Views, likes, followers and folder organization", () => {
   it("keeps other folder summaries intact when filtering by a folder and lets inactive chips be toggled on", async () => {
     saveAccountFolders("owner", ["Fitness", "Moda"]);
     saveAccountMeta("owner", {
-      a: { model: "M1", folder: "Fitness", dailyTarget: 5, notes: "" },
-      b: { model: "M2", folder: "Moda", dailyTarget: 5, notes: "" },
+      a: { folder: "Fitness" },
+      b: { folder: "Moda" },
     });
     request.mockResolvedValueOnce({
       checked_at: new Date().toISOString(),

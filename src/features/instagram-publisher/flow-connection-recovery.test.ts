@@ -9,7 +9,7 @@ const sql = (path: string) => readFileSync(new URL(`../../../${path}`, import.me
 const migration = (name: string) => sql(`supabase/migrations/${name}.sql`);
 const db = new PGlite();
 const query = async (statement: string, values: unknown[] = []) =>
-  (await db.query(statement, values)).rows;
+  (await db.query<Record<string, unknown>>(statement, values)).rows;
 let account: string;
 
 beforeAll(async () => {

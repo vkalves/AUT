@@ -71,7 +71,7 @@ jobs:
             }).catch((err) => { console.error(err); process.exit(1); });
           '
           python - <<'PY'
-          import json, os, pathlib, time, zipfile, boto3, psycopg
+          import json, os, pathlib, re, time, zipfile, boto3, psycopg
           from botocore.config import Config
 
           region = os.environ.get("AWS_REGION", "us-east-2")
@@ -86,11 +86,30 @@ jobs:
               p for p in pathlib.Path("supabase/migrations").glob("2026*.sql")
               if p.name >= "20261124"
           )
+          # Each file opens and closes its own transaction. Drop those two lines so
+          # the whole replay commits at once: otherwise the minute worker runs older
+          # function versions between one file and the next.
+          scripts = [
+              (mig.name, re.sub(r"(?im)^[ \t]*(begin|commit);[ \t]*$", "", mig.read_text(encoding="utf-8")))
+              for mig in migrations
+          ]
           with psycopg.connect(db_url, connect_timeout=15, sslmode="require") as conn:
+              for attempt in range(1, 4):
+                  try:
+                      with conn.cursor() as cur:
+                          cur.execute("SET LOCAL lock_timeout = '30s'")
+                          for name, script in scripts:
+                              print(f"Applying RDS migration: {name}")
+                              cur.execute(script)
+                      conn.commit()
+                      break
+                  except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable):
+                      conn.rollback()
+                      if attempt == 3:
+                          raise
+                      print("Queue was busy; retrying the migrations")
+                      time.sleep(5)
               with conn.cursor() as cur:
-                  for mig in migrations:
-                      print(f"Applying RDS migration: {mig.name}")
-                      cur.execute(mig.read_text(encoding="utf-8"))
                   cur.execute("""
                       DO $$
                       BEGIN
@@ -145,7 +164,6 @@ jobs:
                           "https://www.xn--avana-1ra.online",
                           "https://organizafy.site",
                           "https://www.organizafy.site",
-                          "https://organizafyd.vercel.app",
                           "http://localhost:5173",
                           "http://localhost:8080",
                       ],
@@ -193,6 +211,8 @@ jobs:
               conf = wait_lambda_ready(fn_name)
               env_vars = conf.get("Environment", {}).get("Variables", {})
               print(f"Lambda {fn_name} AWS_S3_BUCKET env:", env_vars.get("AWS_S3_BUCKET"))
+              if not env_vars.get("AWS_SERVICE_ROLE_KEY"):
+                  print(f"::warning title=Segurança::{fn_name} sem AWS_SERVICE_ROLE_KEY; a chave está sendo derivada do segredo do banco")
 
               if conf.get("Timeout", 0) < 120 or conf.get("MemorySize", 0) < 1024:
                   print(f"Updating Lambda {fn_name} Timeout=120s MemorySize=1024MB...")

@@ -7,6 +7,7 @@ describe('integration origin policy', () => {
     expect(origins.has('https://avanca.online.attacker.example')).toBe(false);
     expect(origins.has('https://avanca.online/path')).toBe(false);
     expect(origins.has('null')).toBe(false);
+    expect(origins.has('https://organizafyd.vercel.app')).toBe(false);
   });
   it('uses the internationalized Avança domain by default and supports explicit server configuration', () => {
     expect(connectionSiteOrigin()).toBe(new URL('https://avança.online').origin);

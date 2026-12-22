@@ -311,6 +311,15 @@ describe("Campanhas recorrentes", () => {
       Date.parse(own[2].flow_base_at!) - Date.parse(own[1].flow_base_at!),
     ).toBe(3 * 60000);
   });
+  it("continua a sequência de variações no ciclo seguinte", () => {
+    const captions = (offset: number) => buildFlow(
+      { ...input, repeat: "loop" }, library.map((m) => ({ ...m, caption: "" })), user, 0, () => 0,
+      { offsets: { [accounts[0]]: offset } },
+    ).filter((j) => j.account_id === accounts[0]).map((j) => j.caption);
+    const first = captions(0);
+    expect(captions(1)[0]).toBe(first[1]);
+    expect(captions(1)[0]).not.toBe(first[0]);
+  });
   it("sorteia legendas da pasta sem substituir a legenda individual", () => {
     const jobs = buildFlow(
       { ...input, folderCaptions: { cortes: ["Primeira", "Segunda"] } },

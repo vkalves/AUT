@@ -29,7 +29,6 @@ const origins = new Set([
   "https://www.xn--avana-1ra.online",
   "https://organizafy.site",
   "https://www.organizafy.site",
-  "https://organizafyd.vercel.app",
 ]);
 let cached: { at: number; value: any } | undefined;
 async function config() {

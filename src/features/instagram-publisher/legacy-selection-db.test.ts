@@ -23,39 +23,39 @@ beforeAll(async()=>{
 beforeEach(async()=>{await db.exec('truncate ig_login_states');await insert();});afterAll(async()=>{await db.close();});
 describe('legacy selection upgrade SQL compare-and-swap',()=>{
  it('atomically replaces only encrypted format and preserves owner, expiry and expected identity',async()=>{
-  const before=(await db.query('select * from ig_login_states')).rows[0];
-  const upgraded=(await db.query(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rows[0];
+  const before=(await db.query<Record<string, unknown>>('select * from ig_login_states')).rows[0];
+  const upgraded=(await db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rows[0];
   expect(upgraded.operation_status).toBe('selection_required');expect(upgraded.selection_hash).toBe(hash);
   expect(upgraded.meta_app_id).toBe(app);expect(upgraded.user_id).toBe(owner);expect(upgraded.expected_username).toBe('expected.user');expect(upgraded.expected_graph_id).toBe('12345');expect(upgraded.expires_at).toEqual(before.expires_at);
   expect(upgraded.pending_grant).toBe(cipher);expect(upgraded.operation_result).toEqual(result);
  });
  it('returns no row for changed ciphertext, wrong proof, expiry or changed app metadata',async()=>{
-  expect((await db.query(query,[hash,'a'.repeat(64),'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rows).toHaveLength(0);
-  expect((await db.query(query,[hash,proof,'different-ciphertext',cipher,app,JSON.stringify(result)])).rows).toHaveLength(0);
+  expect((await db.query<Record<string, unknown>>(query,[hash,'a'.repeat(64),'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rows).toHaveLength(0);
+  expect((await db.query<Record<string, unknown>>(query,[hash,proof,'different-ciphertext',cipher,app,JSON.stringify(result)])).rows).toHaveLength(0);
   await db.query('update ig_login_states set meta_app_id=$1',[app]);
-  expect((await db.query(query,[hash,proof,'old-encrypted-fixture',cipher,'22222222-2222-4222-8222-222222222222',JSON.stringify(result)])).rows).toHaveLength(0);
+  expect((await db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,'22222222-2222-4222-8222-222222222222',JSON.stringify(result)])).rows).toHaveLength(0);
   await db.exec("update ig_login_states set expires_at=now()-interval '1 second'");
-  expect((await db.query(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rows).toHaveLength(0);
+  expect((await db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rows).toHaveLength(0);
  });
  it('allows only one upgrade even under repeated/concurrent calls',async()=>{
-  const results=await Promise.all([1,2].map(()=>db.query(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])));
+  const results=await Promise.all([1,2].map(()=>db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])));
   expect(results.reduce((count,row)=>count+row.rows.length,0)).toBe(1);
  });
  it('binds the returned nonce to its existing hash and rejects malformed result data',async()=>{
   for(const bad of [{...result,selection:'d'.repeat(64)},{...result,accounts:[]},{...result,accounts:[{id:'not-numeric',username:'expected.user'}]},{...result,accounts:[{id:'12345',username:'bad name'}]}]){
-   await expect(db.query(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(bad)])).rejects.toThrow('invalid_selection');
+   await expect(db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(bad)])).rejects.toThrow('invalid_selection');
   }
-  expect((await db.query('select operation_status from ig_login_states')).rows[0].operation_status).toBe('pending');
+  expect((await db.query<Record<string, unknown>>('select operation_status from ig_login_states')).rows[0].operation_status).toBe('pending');
  });
  it('drops extra result keys instead of persisting accidental provider credentials',async()=>{
   const extra={...result,token:'TOKEN-MUST-NOT-PERSIST',accounts:[{...result.accounts[0],token:'TOKEN-MUST-NOT-PERSIST'}]};
-  const row=(await db.query(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(extra)])).rows[0];
+  const row=(await db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(extra)])).rows[0];
   expect(row.operation_result).toEqual(result);expect(JSON.stringify(row)).not.toContain('TOKEN-MUST-NOT-PERSIST');
  });
  it('rejects public/authenticated callers and keeps the old row unchanged',async()=>{
   for(const role of ['anon','authenticated']){
-   await db.exec('set role '+role);try{await expect(db.query(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rejects.toThrow('permission denied');}finally{await db.exec('reset role');}
+   await db.exec('set role '+role);try{await expect(db.query<Record<string, unknown>>(query,[hash,proof,'old-encrypted-fixture',cipher,app,JSON.stringify(result)])).rejects.toThrow('permission denied');}finally{await db.exec('reset role');}
   }
-  expect((await db.query('select operation_status from ig_login_states')).rows[0].operation_status).toBe('pending');
+  expect((await db.query<Record<string, unknown>>('select operation_status from ig_login_states')).rows[0].operation_status).toBe('pending');
  });
 });

@@ -4,6 +4,7 @@ import {
   computeVisualHash,
   DEFAULT_MAX_VISUAL_DISTANCE,
   groupByVisualSimilarity,
+  type VisualFingerprint,
 } from "./perceptual-hash";
 
 export type DuplicateScan = {
@@ -12,6 +13,8 @@ export type DuplicateScan = {
   protected: number;
   duplicates: Media[];
   visualDuplicateIds?: string[];
+  /** For each duplicate id, the copy that stays. */
+  keepers?: Record<string, Media>;
   failures: { id: string; message: string }[];
 };
 
@@ -20,13 +23,13 @@ export async function scanDuplicateMedia(userId: string, options: {
   onProgress: (completed: number, total: number) => void;
   includeVisual?: boolean;
   maxVisualDistance?: number;
-  visualHasher?: (blob: Blob, item: Media) => Promise<string | null>;
+  visualHasher?: (blob: Blob, item: Media) => Promise<string | VisualFingerprint | null>;
 }): Promise<DuplicateScan> {
   const checkCancelled = () => options.signal.throwIfAborted();
   const media = await loadLibraryMedia(userId);
   checkCancelled();
   const groups = new Map<string, Media[]>();
-  const visualEntriesByKind = new Map<Media["kind"], Array<{ item: Media; hash: string }>>();
+  const visualEntriesByKind = new Map<Media["kind"], Array<{ item: Media; hash: string | VisualFingerprint }>>();
   const failures: DuplicateScan["failures"] = [];
   const includeVisual = Boolean(options.includeVisual);
   const hashVisual = options.visualHasher ?? ((blob: Blob, item: Media) => computeVisualHash(blob, item.url));
@@ -62,7 +65,8 @@ export async function scanDuplicateMedia(userId: string, options: {
     options.onProgress(index + 1, media.length);
   }
 
-  const result: DuplicateScan = { total: media.length, groups: 0, protected: 0, duplicates: [], failures };
+  const keepers: Record<string, Media> = {};
+  const result: DuplicateScan = { total: media.length, groups: 0, protected: 0, duplicates: [], keepers, failures };
   const exactDuplicateIds = new Set<string>();
   const exactKeeperIds = new Set<string>();
 
@@ -80,6 +84,7 @@ export async function scanDuplicateMedia(userId: string, options: {
       result.protected += Math.max(0, used.size - 1);
       const candidates = group.filter((item) => item.id !== keeper.id && !used.has(item.id));
       result.duplicates.push(...candidates);
+      for (const candidate of candidates) keepers[candidate.id] = keeper;
       if (isVisual) {
         result.visualDuplicateIds = [
           ...(result.visualDuplicateIds ?? []),

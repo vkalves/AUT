@@ -1,9 +1,15 @@
 export type Profile = { id: string; username: string };
+type ProfileFields = { id?: string; username?: string };
+/** The parts of the Graph responses read here. */
+type GraphResponse = ProfileFields & {
+  data?: { status?: string; permission?: string; instagram_business_account?: ProfileFields }[];
+  paging?: { next?: string; cursors?: { after?: string } };
+};
 type Graph = (
   path: string,
   token: string,
   params?: Record<string, string>,
-) => Promise<any>;
+) => Promise<GraphResponse>;
 export function connectionInput(token: unknown, id?: unknown) {
   if (typeof token !== "string" || !token.trim() || token.trim().length > 4096)
     throw new Error("invalid_connection");
@@ -20,8 +26,8 @@ export async function checkProfile(
   const permissions = await graph("me/permissions", token);
   const granted = new Set(
     (permissions.data ?? [])
-      .filter((p: { status: string }) => p.status === "granted")
-      .map((p: { permission: string }) => p.permission),
+      .filter((p) => p.status === "granted")
+      .map((p) => p.permission),
   );
   if (
     !granted.has("instagram_basic") ||

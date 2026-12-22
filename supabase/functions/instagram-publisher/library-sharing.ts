@@ -2,6 +2,7 @@
 type Result = { data: unknown; error: { code?: string } | null };
 interface Query extends PromiseLike<Result> {
   eq(column: string, value: unknown): Query;
+  in(column: string, values: string[]): Query;
   maybeSingle(): PromiseLike<Result>;
   order(column: string): Query;
   range(from: number, to: number): Query;
@@ -41,9 +42,19 @@ export async function librarySharing(db: LibrarySharingDatabase, userId: string,
     return { handle };
   }
   if (body.action === "library_shares") {
-    const outgoing = await checked(db.from("ig_library_shares").select("recipient_id,recipient:ig_library_handles!recipient_id(handle)").eq("owner_id", userId));
-    const incoming = await checked(db.from("ig_library_shares").select("owner_id,owner:ig_library_handles!owner_id(handle)").eq("recipient_id", userId));
-    return { outgoing, incoming };
+    // The AWS data API has no embedded joins: read the grants, then their handles.
+    const sent = await checked<{ recipient_id: string }[] | null>(db.from("ig_library_shares").select("recipient_id").eq("owner_id", userId)) ?? [];
+    const received = await checked<{ owner_id: string }[] | null>(db.from("ig_library_shares").select("owner_id").eq("recipient_id", userId)) ?? [];
+    const ids = [...new Set([...sent.map((share) => share.recipient_id), ...received.map((share) => share.owner_id)])];
+    const handles = new Map<string, string>();
+    for (let from = 0; from < ids.length; from += 200) {
+      const rows = await checked<{ user_id: string; handle: string }[] | null>(db.from("ig_library_handles").select("user_id,handle").in("user_id", ids.slice(from, from + 200))) ?? [];
+      for (const row of rows) handles.set(row.user_id, row.handle);
+    }
+    return {
+      outgoing: sent.map(({ recipient_id }) => ({ recipient_id, recipient: { handle: handles.get(recipient_id) ?? "" } })),
+      incoming: received.map(({ owner_id }) => ({ owner_id, owner: { handle: handles.get(owner_id) ?? "" } })),
+    };
   }
   if (body.action === "library_grant") {
     const target = await checked<{ user_id: string } | null>(db.from("ig_library_handles").select("user_id").eq("handle", normalizeHandle(body.handle)).maybeSingle());
