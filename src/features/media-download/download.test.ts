@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import site from "../../../worker.mjs";
 import { getTikTokVideo, validateMP4 } from "./client";
-import { BUSY_MESSAGE, extractTikTokLinks, MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
+import { extractMediaLinks } from "./links";
+import { BUSY_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
 import { providerVideo } from "./tikwm";
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -135,9 +136,9 @@ describe("TikWM", () => {
 });
 
 describe("vários de uma vez", () => {
-  it("junta os links de vídeo de um texto colado, sem repetir", () => {
+  it("junta os links de vídeo do TikTok de um texto colado, sem repetir", () => {
     const text = `veja ${videoUrl}?is_copy=1, ${videoUrl} e https://vm.tiktok.com/a1234/ https://www.tiktok.com/@user https://example.test`;
-    expect(extractTikTokLinks(text)).toEqual([videoUrl, "https://vm.tiktok.com/a1234/"]);
+    expect(extractMediaLinks(text)).toEqual([videoUrl, "https://vm.tiktok.com/a1234/"]);
   });
   it("reconhece o aviso de limite do TikWM, que vem numa resposta 200", () => {
     expect(() => providerVideo({ code: -1, msg: "Free Api Limit: 1 request/second." }, parseTikTokLink(videoUrl))).toThrow("busy");

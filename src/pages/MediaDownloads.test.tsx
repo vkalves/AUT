@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MediaDownloads from "./MediaDownloads";
 import { queueTiming, resetSendQueue } from "@/features/media-download/send-queue";
 
-const { download, save, revoke, warm } = vi.hoisted(() => ({
-  download: vi.fn(), save: vi.fn(), revoke: vi.fn(), warm: vi.fn(),
+const { download, save, revoke, warm, instagram } = vi.hoisted(() => ({
+  download: vi.fn(), save: vi.fn(), revoke: vi.fn(), warm: vi.fn(), instagram: vi.fn(),
 }));
+vi.mock("@/features/media-download/instagram-client", () => ({ getInstagramVideo: instagram }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
 vi.mock("@/features/media-download/client", () => ({ getTikTokVideo: download }));
 vi.mock("@/features/instagram-publisher/flows-api", () => ({
@@ -28,7 +29,7 @@ function start() {
   const invalidate = vi.spyOn(cache, "invalidateQueries");
   download.mockResolvedValue(file);
   render(<QueryClientProvider client={cache}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
-  fireEvent.change(screen.getByLabelText("Link do TikTok"), {target:{value:"https://vt.tiktok.com/abcd/"}});
+  fireEvent.change(screen.getByLabelText("Link do TikTok ou do Instagram"), {target:{value:"https://vt.tiktok.com/abcd/"}});
   fireEvent.click(screen.getByText("Buscar pelo TikWM"));
   return invalidate;
 }
@@ -50,7 +51,7 @@ it("prepara o arquivo sem gravar no Fluxo e libera a prévia ao trocar o link", 
   const link = await screen.findByRole("link", { name: "Baixar no computador" });
   expect(link).toHaveAttribute("download",file.name);
   expect(link).toHaveAttribute("href","blob:local");
-  fireEvent.submit(screen.getByLabelText("Link do TikTok").closest("form")!);
+  fireEvent.submit(screen.getByLabelText("Link do TikTok ou do Instagram").closest("form")!);
   expect(download).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText("Novo vídeo"));
   expect(revoke).toHaveBeenCalledWith("blob:local");
@@ -161,15 +162,27 @@ it("prepara o limpador de vídeo assim que a aba de envio abre", async () => {
   window.history.replaceState(null, "", "/avanca/baixar-midias#extensao");
   start();
   await waitFor(() => expect(warm).toHaveBeenCalled());
-  const queue = screen.getByRole("region", { name: "Vários vídeos de uma vez" });
-  const form = screen.getByLabelText("Link do TikTok").closest("form")!;
+  const queue = screen.getByRole("region", { name: "Vários de uma vez" });
+  const form = screen.getByLabelText("Link do TikTok ou do Instagram").closest("form")!;
   expect(queue.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("oferece o download da extensão e guarda a pasta escolhida", async () => {
   start();
-  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.1.0");
+  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.2.0");
   await screen.findAllByRole("option", { name: "Loja" });
   fireEvent.change(screen.getByLabelText("Pasta dos envios"), { target: { value: "Loja" } });
   expect(JSON.parse(localStorage.getItem("avanca:extensao-destino:owner")!)).toEqual({ kind: "posts", folder: "Loja" });
+});
+
+it("busca um Reel do Instagram pela importação do Modo Fluxo", async () => {
+  stubURL();
+  const reel = new File(["video"], "reel-DY2PcmxiBE2.mp4", { type: "video/mp4" });
+  instagram.mockResolvedValue(reel);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("Link do TikTok ou do Instagram"), { target: { value: "https://www.instagram.com/reel/DY2PcmxiBE2/" } });
+  fireEvent.click(screen.getByRole("button", { name: "Buscar no Instagram" }));
+  expect(await screen.findByRole("link", { name: "Baixar no computador" })).toHaveAttribute("download", reel.name);
+  expect(instagram).toHaveBeenCalledWith("https://www.instagram.com/reel/DY2PcmxiBE2/", expect.any(AbortSignal));
+  expect(download).not.toHaveBeenCalled();
 });

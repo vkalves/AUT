@@ -2,15 +2,6 @@ export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const VIDEO_ID = /^\d{15,22}$/;
 export const BUSY_MESSAGE = "O TikWM limitou as consultas. Aguarde alguns minutos e tente novamente.";
 
-/** Todos os links de vídeo do TikTok num texto colado, sem repetições. */
-export function extractTikTokLinks(input: string) {
-  const links = new Set<string>();
-  for (const found of input.match(/https:\/\/[^\s<>"',]+/gi) ?? []) {
-    try { links.add(parseTikTokLink(found).url); } catch { /* não é um vídeo do TikTok */ }
-  }
-  return [...links];
-}
-
 export function parseTikTokLink(input: string) {
   // Mobile share sheets can put the URL inside a longer message.
   const links = input.match(/https:\/\/[^\s<>"']+/gi);

@@ -1,5 +1,5 @@
-/** O que a página e a extensão "TikTok para o Modo Fluxo" (extensions/tiktok-para-fluxo) combinam entre si. */
-export const EXTENSION_VERSION = "1.1.0";
+/** O que a página e a extensão do Modo Fluxo (extensions/tiktok-para-fluxo) combinam entre si. */
+export const EXTENSION_VERSION = "1.2.0";
 
 export type Destination = { kind: "posts" | "stories"; folder: string };
 

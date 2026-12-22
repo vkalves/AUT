@@ -1,11 +1,13 @@
 /**
- * Fila de envio do TikTok para a biblioteca do Modo Fluxo. Vive fora da página para continuar
+ * Fila de envio do TikTok e do Instagram para a biblioteca do Modo Fluxo. Vive fora da página para continuar
  * a trabalhar quando a pessoa muda de tela. Todo vídeo passa por addMedia, que limpa os metadados.
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 import { getTikTokVideo } from "./client";
 import { readDestination, reportToExtension, type Destination } from "./extension";
+import { getInstagramVideo } from "./instagram-client";
+import { isInstagramLink } from "./links";
 import { BUSY_MESSAGE } from "./tiktok";
 
 export type SendItem = {
@@ -18,8 +20,11 @@ export type SendItem = {
   replies: (string | undefined)[];
 };
 
-/** O TikWM gratuito aceita cerca de uma consulta por segundo; recusada, a primeira repetição é rápida. */
-export const queueTiming = { lookupGap: 1200, retries: [1200, 3000, 6000] };
+/**
+ * O TikWM gratuito aceita cerca de uma consulta por segundo; recusada, a primeira repetição é rápida.
+ * Ao Instagram os pedidos saem mais espaçados e uma recusa não é repetida sozinha.
+ */
+export const queueTiming = { lookupGap: 1200, instagramGap: 2500, retries: [1200, 3000, 6000] };
 /** Vídeos em andamento ao mesmo tempo; o limpador de vídeo tem até três motores. */
 const CONCURRENCY = 3;
 
@@ -100,19 +105,24 @@ function pump() {
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function lookupTurn() {
+async function lookupTurn(gap: number) {
   const now = Date.now();
   const at = Math.max(now, nextLookup);
-  nextLookup = at + queueTiming.lookupGap;
+  nextLookup = at + gap;
   if (at > now) await wait(at - now);
 }
 
 async function download(item: SendItem, userId: string) {
+  const instagram = isInstagramLink(item.link);
   for (let attempt = 0; ; attempt++) {
-    await lookupTurn();
+    await lookupTurn(instagram ? queueTiming.instagramGap : queueTiming.lookupGap);
     const job = new AbortController();
     const timer = window.setTimeout(() => job.abort(), 130000);
     try {
+      if (instagram) {
+        update(item.key, { detail: "Baixando do Instagram…" });
+        return await getInstagramVideo(item.link, job.signal);
+      }
       return await getTikTokVideo(item.link, userId, job.signal, (bytes, total) =>
         update(item.key, { detail: total ? `Baixando ${Math.round(bytes / total * 100)}%` : "Baixando…" }));
     } catch (error) {
@@ -175,7 +185,8 @@ let session: { userId: string; client: QueryClient } | undefined;
 function receive(event: MessageEvent) {
   if (!session || event.source !== window || event.origin !== window.location.origin) return;
   const data = event.data;
-  if (data?.source !== "avanca-extensao" || data.type !== "tiktok" || typeof data.link !== "string") return;
+  // "tiktok" é o nome que a extensão 1.1 usava para qualquer link.
+  if (data?.source !== "avanca-extensao" || !["link", "tiktok"].includes(data.type) || typeof data.link !== "string") return;
   enqueue(session.userId, session.client, [{ link: data.link, reply: { id: typeof data.id === "string" ? data.id : undefined } }]);
 }
 

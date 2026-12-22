@@ -1,4 +1,4 @@
-Avança · TikTok para o Modo Fluxo · v1.1.0
+Avança · TikTok e Instagram para o Modo Fluxo · v1.2.0
 Para Chrome e Edge no computador.
 
 INSTALAR
@@ -8,27 +8,34 @@ INSTALAR
 4. Clique em Carregar sem compactação e escolha a pasta com o manifest.json.
 5. Fixe o ícone na barra do navegador.
 
-ATUALIZAR DA v1.0.0
+ATUALIZAR DE UMA VERSÃO ANTERIOR
 Extraia este ZIP por cima da pasta antiga e, em chrome://extensions, clique no
-botão de recarregar da extensão.
+botão de recarregar da extensão. Depois atualize as abas já abertas do TikTok e
+do Instagram.
 
 USAR
 1. Deixe sua conta aberta na Avança.
 2. Em Baixar mídias, escolha a categoria e a pasta dos envios.
-3. No TikTok, com um vídeo aberto ou no feed, clique no ícone da extensão.
+3. TikTok: com um vídeo aberto ou no feed, clique no ícone da extensão.
+   Instagram: com o Reel aberto, ou no início, clique no ícone.
    Também dá para clicar com o botão direito num vídeo ou no link dele.
 4. Vários de uma vez: num perfil, na busca ou no Explorar, clique no ícone,
    marque os vídeos (ou "Marcar todos") e clique em Enviar.
+   No Instagram, abra o separador Reels do perfil.
    Esc ou Cancelar sai da marcação.
 
-Uma aba fixa da Avança baixa, limpa os metadados e salva os vídeos. Ela fica
-pronta por 3 minutos para o próximo envio e depois fecha sozinha. Não feche essa
-aba enquanto o ícone mostrar um número. Se algo falhar, ela vem para a frente.
+Do Instagram só se baixam vídeos (Reels). Fotos, carrosséis, Stories e perfis
+privados não. O Instagram às vezes recusa um Reel; nesse caso, tente mais tarde.
+
+Uma aba fixa da Avança baixa, limpa os metadados e salva. Ela fica pronta por
+3 minutos para o próximo envio e depois fecha sozinha. Não feche essa aba
+enquanto o ícone mostrar um número. Se algo falhar, ela vem para a frente.
 
 Enviar salva na biblioteca. Nada é agendado nem publicado.
 Use apenas vídeos que você tem autorização para baixar e publicar.
 
 PRIVACIDADE
-A extensão não lê senha, cookies nem a sessão do TikTok ou da Avança.
-Ela só lê o endereço (ou o identificador) dos vídeos quando você clica, e passa
-esses links à página Baixar mídias da Avança, que usa o serviço TikWM para baixar.
+A extensão não lê senha, cookies nem a sessão do TikTok, do Instagram ou da
+Avança. Ela só lê o endereço dos vídeos quando você clica, e passa esses links
+à página Baixar mídias da Avança. A Avança baixa o vídeo público (do TikTok,
+pelo serviço TikWM) sem usar nenhuma conta sua.
