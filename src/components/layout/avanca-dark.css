@@ -24,9 +24,6 @@ body .workspace-shell.avanca-dark-shell.shell-expanded {
   --sidebar-w: 82px;
   --sidebar-rail-w: 234px;
 }
-.avanca-brand-depth { display: inline-flex; align-items: flex-end; gap: 10px; overflow: visible; }
-.avanca-wordmark { transform: none; font: 600 28px/1 var(--avanca-font); color: #f5f5f5; letter-spacing: -1.2px; }
-.shell-brand .avanca-wordmark { font-size: 27px; }
 body .workspace-shell.avanca-dark-shell .shell-rail {
   top: 14px; bottom: 14px; left: 14px; width: var(--sidebar-rail-w);
   z-index: 58; overflow: hidden;
@@ -179,10 +176,6 @@ body .workspace-shell.avanca-dark-shell .video-thumb.scheduled-cover { width: 40
 :root body .workspace-shell.avanca-dark-shell :is(.ig-account-details .ig-account-notes textarea,.ig-account-edit-fields input,.ig-account-edit-fields select) { background: #e3e3e308; border-color: #ffffff26; }
 :root body .workspace-shell.avanca-dark-shell .shell-header { z-index: 55; }
 :root body .workspace-shell.avanca-dark-shell .shell-brand { gap: 0; }
-:root body .workspace-shell.avanca-dark-shell .avanca-brand-depth { display: inline-flex; flex-direction: row; align-items: flex-end; gap: 10px; }
-:root body .workspace-shell.avanca-dark-shell .avanca-wordmark { position: static; flex: 0 0 auto; }
-:root body .workspace-shell.avanca-dark-shell .chess-perspective { width: 36px; min-width: 36px; height: 44px; overflow: hidden; flex: 0 0 36px; }
-:root body .workspace-shell.avanca-dark-shell .chess-perspective .chess-fallback { width: 76%; height: 76%; inset: 12%; object-fit: contain; }
 :root body .workspace-shell.avanca-dark-shell .app-body::before {
   content: ''; position: fixed; top: 0; left: var(--sidebar-w); right: 0; height: calc(84px + env(safe-area-inset-top));
   z-index: 54; pointer-events: none;
