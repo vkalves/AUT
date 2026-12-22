@@ -1,0 +1,25 @@
+Avança · TikTok para o Modo Fluxo · v1.0.0
+Para Chrome e Edge no computador.
+
+INSTALAR
+1. Extraia este ZIP em uma pasta que você não vá apagar.
+2. Abra chrome://extensions (no Edge, edge://extensions).
+3. Ative o Modo do desenvolvedor.
+4. Clique em Carregar sem compactação e escolha a pasta com o manifest.json.
+5. Fixe o ícone na barra do navegador.
+
+USAR
+1. Deixe sua conta aberta na Avança.
+2. Em Baixar mídias, escolha a categoria e a pasta dos envios da extensão.
+3. No TikTok, abra um vídeo e clique no ícone da extensão.
+   Também dá para clicar com o botão direito num vídeo ou no link dele.
+A Avança abre em uma aba ao fundo, baixa e salva o vídeo, e fecha a aba.
+Se algo falhar, a aba vem para a frente com o motivo.
+
+Enviar salva na biblioteca. Nada é agendado nem publicado.
+Use apenas vídeos que você tem autorização para baixar e publicar.
+
+PRIVACIDADE
+A extensão não lê senha, cookies nem a sessão do TikTok ou da Avança.
+Ela só lê o endereço (ou o identificador) do vídeo quando você clica, e passa
+esse link à página Baixar mídias da Avança, que usa o serviço TikWM para baixar.

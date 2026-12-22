@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -14,11 +14,14 @@ vi.mock("@/features/instagram-publisher/flows-api", () => ({
 }));
 
 const file = new File(["video"], "tiktok-7106594312292453675.mp4", { type: "video/mp4" });
-function start() {
+function stubURL() {
   vi.stubGlobal("URL", class extends URL {
     static createObjectURL = () => "blob:local";
     static revokeObjectURL = revoke;
   });
+}
+function start() {
+  stubURL();
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(cache, "invalidateQueries");
   download.mockResolvedValue(file);
@@ -30,7 +33,9 @@ function start() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
+  localStorage.clear();
 });
 
 it("prepara o arquivo sem gravar no Fluxo e libera a prévia ao trocar o link", async () => {
@@ -49,7 +54,7 @@ it("prepara o arquivo sem gravar no Fluxo e libera a prévia ao trocar o link", 
 it("salva uma vez na pasta e categoria selecionadas e atualiza o cache", async () => {
   const invalidate = start();
   save.mockResolvedValue({errors:[],ids:["media"]});
-  await screen.findByText("Loja");
+  await screen.findAllByText("Loja");
   fireEvent.change(screen.getByLabelText("Pasta"),{target:{value:"Loja"}});
   fireEvent.change(screen.getByLabelText("Categoria"),{target:{value:"stories"}});
   const send = screen.getByText("Enviar ao Fluxo");
@@ -66,7 +71,7 @@ it("preserva o arquivo após uma falha no envio e permite tentar de novo", async
   start();
   save.mockResolvedValueOnce({errors:[{message:"Limite de armazenamento"}],ids:[]})
       .mockResolvedValueOnce({errors:[],ids:["media"]});
-  await screen.findByText("Loja");
+  await screen.findAllByText("Loja");
   fireEvent.click(screen.getByText("Enviar ao Fluxo"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Limite de armazenamento");
   fireEvent.click(screen.getByText("Enviar ao Fluxo"));
@@ -96,4 +101,61 @@ it("mantém uma única busca pelo TikWM mesmo após falha", async () => {
   await screen.findByText("Baixar no computador");
   expect(download).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
+});
+
+const link = "https://www.tiktok.com/@perfil/video/7106594312292453675";
+
+// A extensão fala com a página por postMessage, na própria janela e origem.
+function fromExtension(origin = window.location.origin) {
+  stubURL();
+  if (!download.getMockImplementation()) download.mockResolvedValue(file);
+  save.mockResolvedValue({ errors: [], ids: ["media"] });
+  const posted = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={cache}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
+  const event = new MessageEvent("message", { origin, data: { source: "avanca-extensao", type: "tiktok", link } });
+  Object.defineProperty(event, "source", { value: window });
+  act(() => { window.dispatchEvent(event); });
+  return posted;
+}
+const result = (ok: boolean, message: string) =>
+  [{ source: "avanca-site", type: "resultado", ok, message }, window.location.origin] as const;
+
+it("baixa e salva no destino escolhido o link enviado pela extensão", async () => {
+  localStorage.setItem("avanca:extensao-destino:owner", JSON.stringify({ kind: "stories", folder: "Loja" }));
+  const posted = fromExtension();
+  await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(true, "Salvo no Modo Fluxo: Stories · Loja.")));
+  expect(posted).toHaveBeenCalledWith({ source: "avanca-site", type: "pronto" }, window.location.origin);
+  expect(download).toHaveBeenCalledWith(link, "owner", expect.any(AbortSignal), expect.any(Function));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function));
+});
+
+it("salva sem pasta quando a pasta escolhida já não existe", async () => {
+  localStorage.setItem("avanca:extensao-destino:owner", JSON.stringify({ kind: "posts", folder: "Apagada" }));
+  const posted = fromExtension();
+  await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(true, "Salvo no Modo Fluxo: Posts e Reels · Sem pasta.")));
+  expect(save).toHaveBeenCalledWith([file], "owner", "posts", "", expect.any(Function));
+});
+
+it("ignora um pedido vindo de outro site", async () => {
+  fromExtension("https://exemplo.test");
+  await screen.findAllByRole("option", { name: "Loja" });
+  expect(download).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("avisa a extensão quando o download falha, sem gravar nada", async () => {
+  download.mockImplementation(async () => { throw new Error("Vídeo indisponível."); });
+  const posted = fromExtension();
+  await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(false, "Vídeo indisponível.")));
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("oferece o download da extensão e guarda a pasta escolhida", async () => {
+  start();
+  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.0.0");
+  await screen.findAllByRole("option", { name: "Loja" });
+  fireEvent.change(screen.getByLabelText("Pasta dos envios"), { target: { value: "Loja" } });
+  expect(JSON.parse(localStorage.getItem("avanca:extensao-destino:owner")!)).toEqual({ kind: "posts", folder: "Loja" });
 });

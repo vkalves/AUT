@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Avança — TikTok para o Modo Fluxo",
+  "version": "1.0.0",
+  "description": "Com um clique, salva o vídeo do TikTok que você está vendo na biblioteca do Modo Fluxo.",
+  "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
+  "action": { "default_title": "Enviar este vídeo ao Modo Fluxo" },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://xn--avana-1ra.online/*", "https://www.xn--avana-1ra.online/*"],
+      "js": ["site.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
