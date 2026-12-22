@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createReelImportHandler } from "../../../supabase/functions/instagram-reel-import/handler";
-import { downloadPublicReel, findPublicReelVideo, validateMediaUrl } from "../../../supabase/functions/instagram-reel-import/download";
+import { downloadPublicReel, findPublicPostMedia, findPublicReelVideo, validateMediaUrl } from "../../../supabase/functions/instagram-reel-import/download";
 import { MAX_REEL_BYTES, parseReelUrl } from "../../../supabase/functions/instagram-reel-import/url";
 
 const reel = "https://www.instagram.com/reel/DY2PcmxiBE2/";
@@ -49,6 +49,52 @@ describe("public Reel import boundary", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     const gated = createReelImportHandler(async () => true, undefined, url => findPublicReelVideo(url, upstream({ gated: true })));
     expect((await gated(new Request("https://example.test", { method: "POST", headers: { authorization: "Bearer fixture" }, body: JSON.stringify({ url: reel, as: "link" }) }))).status).toBe(502);
+  });
+  const post = "https://www.instagram.com/p/CmUv48DLvxd/";
+  const cdn = (name: string) => `https://scontent.cdninstagram.com/${name}`;
+  // As in the real answer: no dimensions, only the "stp" parameter tells crops and smaller copies apart.
+  const photo = (name: string) => ({ media_type: 1, image_versions2: { candidates: [
+    { url: cdn(`${name}-corte.jpg?stp=c25.0.1390.1390a_dst-jpg_e35_s1080x1080`) },
+    { url: cdn(`${name}-pequena.jpg?stp=dst-jpg_e35_s640x640_sh2.08`) },
+    { url: cdn(`${name}-inteira.jpg?stp=dst-jpg_e35_tt6&sig=1`) },
+    { url: cdn(`${name}-media.jpg?stp=dst-jpg_e35_s1080x1080`) },
+  ] } });
+  const answers = (...products: unknown[]) => vi.fn<typeof fetch>(async input => String(input) === post
+    ? new Response('["LSD",[],{"token":"public-session"}]')
+    : new Response(products.map(product => JSON.stringify({ data: { xig_polaris_media: { code: "CmUv48DLvxd", if_not_gated_logged_out: product } } })).join("\n")));
+  const found = async (...products: unknown[]) => (await findPublicPostMedia(post, answers(...products))).map(item => [item.type, item.url.pathname.slice(1)]);
+
+  it("finds the full photo of a post, not a crop or a smaller copy", async () => {
+    const fetcher = answers(photo("a"));
+    expect((await findPublicPostMedia(post, fetcher)).map(item => item.url.href)).toEqual([cdn("a-inteira.jpg?stp=dst-jpg_e35_tt6&sig=1")]);
+    expect(fetcher.mock.calls.every(([, init]) => !new Headers(init?.headers).has("authorization") && !new Headers(init?.headers).has("cookie"))).toBe(true);
+    expect(await found({ media_type: 1, image_versions2: { candidates: [{ url: cdn("so.jpg?stp=c0.0.1a_dst-jpg_s150x150") }] } })).toEqual([["image", "so.jpg"]]);
+  });
+  it("lists every item of a carousel in order, waiting for the complete answer", async () => {
+    const video = { media_type: 2, video_versions: [{ url: cdn("v.mp4") }], image_versions2: { candidates: [{ url: cdn("capa.jpg") }] } };
+    const cover = { ...photo("capa"), media_type: 8 };
+    expect(await found(cover, { media_type: 8, carousel_media: [photo("a"), video, photo("b")] }))
+      .toEqual([["image", "a-inteira.jpg"], ["video", "v.mp4"], ["image", "b-inteira.jpg"]]);
+    expect(await found({ media_type: 8, carousel_media: Array(30).fill(photo("c")) })).toHaveLength(20);
+    expect(await found(video)).toEqual([["video", "v.mp4"]]);
+  });
+  it("never passes a video's cover as the video, nor takes private posts or foreign hosts", async () => {
+    for (const product of [
+      { media_type: 2, image_versions2: { candidates: [{ url: cdn("capa.jpg") }] } },
+      { ...photo("so-capa"), media_type: 8 },
+      { ...photo("a"), user: { is_private: true } },
+      { ...photo("a"), can_viewer_download: false },
+      { media_type: 1, image_versions2: { candidates: [{ url: "https://evil.test/a.jpg" }] } },
+      null,
+    ]) await expect(found(product)).rejects.toThrow("reel_unavailable");
+  });
+  it("answers a post with the addresses of its files, and only for a signed-in account", async () => {
+    const handler = createReelImportHandler(async token => token === "fixture", undefined, undefined, url => findPublicPostMedia(url, answers(photo("a"))));
+    const ask = (url: string, token = "fixture") => handler(new Request("https://example.test", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ url, as: "media" }) }));
+    const response = await ask("https://instagram.com/perfil/p/CmUv48DLvxd/?igsh=1");
+    expect(await response.json()).toEqual({ items: [{ type: "image", url: cdn("a-inteira.jpg?stp=dst-jpg_e35_tt6&sig=1") }] });
+    expect((await ask(post, "outro")).status).toBe(401);
+    expect((await ask("https://instagram.com/stories/perfil/123456/")).status).toBe(400);
   });
   it("does not download private/gated content or accept arbitrary media hosts and redirects", async () => {
     for (const options of [{ private: true }, { gated: true }, { url: "https://127.0.0.1/private" }, { url: "https://scontent.cdninstagram.com.attacker.test/file" }, { redirect: "http://169.254.169.254/latest/meta-data/" }]) {

@@ -39,7 +39,7 @@ it("envia vários links colados de uma vez, na categoria e pasta escolhidas", as
   expect(box()).toHaveValue("");
   await screen.findByText("2 de 2 salvos");
   expect(add).toHaveBeenCalledTimes(2);
-  expect(add).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function));
+  expect(add).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function), expect.any(Object));
   fireEvent.click(screen.getByRole("button", { name: "Limpar concluídos" }));
   expect(screen.queryByRole("list", { name: "Fila de envio" })).toBeNull();
 });

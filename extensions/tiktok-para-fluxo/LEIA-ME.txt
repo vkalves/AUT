@@ -1,4 +1,4 @@
-Avança · TikTok e Instagram para o Modo Fluxo · v1.2.0
+Avança · TikTok e Instagram para o Modo Fluxo · v1.3.0
 Para Chrome e Edge no computador.
 
 INSTALAR
@@ -17,15 +17,15 @@ USAR
 1. Deixe sua conta aberta na Avança.
 2. Em Baixar mídias, escolha a categoria e a pasta dos envios.
 3. TikTok: com um vídeo aberto ou no feed, clique no ícone da extensão.
-   Instagram: com o Reel aberto, ou no início, clique no ícone.
-   Também dá para clicar com o botão direito num vídeo ou no link dele.
+   Instagram: com a publicação aberta, ou no início, clique no ícone.
+   Também dá para clicar com o botão direito numa publicação ou no link dela.
 4. Vários de uma vez: num perfil, na busca ou no Explorar, clique no ícone,
-   marque os vídeos (ou "Marcar todos") e clique em Enviar.
-   No Instagram, abra o separador Reels do perfil.
+   marque o que quiser (ou "Marcar todos") e clique em Enviar.
    Esc ou Cancelar sai da marcação.
 
-Do Instagram só se baixam vídeos (Reels). Fotos, carrosséis, Stories e perfis
-privados não. O Instagram às vezes recusa um Reel; nesse caso, tente mais tarde.
+Do Instagram vêm Reels, fotos, vídeos e todos os itens de um carrossel.
+Stories e perfis privados não. O Instagram às vezes recusa uma publicação;
+nesse caso, tente mais tarde.
 
 Uma aba fixa da Avança baixa, limpa os metadados e salva. Ela fica pronta por
 3 minutos para o próximo envio e depois fecha sozinha. Não feche essa aba
@@ -36,6 +36,6 @@ Use apenas vídeos que você tem autorização para baixar e publicar.
 
 PRIVACIDADE
 A extensão não lê senha, cookies nem a sessão do TikTok, do Instagram ou da
-Avança. Ela só lê o endereço dos vídeos quando você clica, e passa esses links
-à página Baixar mídias da Avança. A Avança baixa o vídeo público (do TikTok,
-pelo serviço TikWM) sem usar nenhuma conta sua.
+Avança. Ela só lê o endereço das publicações quando você clica, e passa esses
+links à página Baixar mídias da Avança. A Avança baixa o conteúdo público (do
+TikTok, pelo serviço TikWM) sem usar nenhuma conta sua.

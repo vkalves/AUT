@@ -43,7 +43,7 @@ export function SendQueue({ userId }: { userId: string }) {
     <section aria-labelledby="batch-title" className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
       <div className="space-y-1">
         <h2 id="batch-title" className="flex items-center gap-2 text-sm font-medium"><ListPlus size={16}/>Vários de uma vez</h2>
-        <p className="text-xs text-muted-foreground">Os vídeos vão direto para a biblioteca do Modo Fluxo, com os metadados limpos. A categoria e a pasta valem também para a extensão.</p>
+        <p className="text-xs text-muted-foreground">Vídeos e fotos vão direto para a biblioteca do Modo Fluxo, com os metadados limpos. A categoria e a pasta valem também para a extensão.</p>
       </div>
       <div className="grid grid-cols-2 gap-3 text-xs">
         <label className="min-w-0">Categoria dos envios
@@ -66,7 +66,7 @@ export function SendQueue({ userId }: { userId: string }) {
         enqueue(userId, cache, links.map(link => ({ link })));
         setText("");
       }}>
-        <Textarea aria-label="Vários links" rows={3} value={text} placeholder="Cole vários links do TikTok ou Reels do Instagram, um por linha"
+        <Textarea aria-label="Vários links" rows={3} value={text} placeholder="Cole vários links do TikTok ou do Instagram, um por linha"
           onChange={event => setText(event.target.value)} />
         <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={!links.length}>
           {links.length > 1 ? `Enviar ${links.length} links` : links.length ? "Enviar 1 link" : "Enviar links"}

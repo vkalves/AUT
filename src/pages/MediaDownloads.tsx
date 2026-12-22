@@ -6,7 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getTikTokVideo } from "@/features/media-download/client";
-import { getInstagramVideo } from "@/features/media-download/instagram-client";
+import { getInstagramMedia } from "@/features/media-download/instagram-client";
 import { isInstagramLink } from "@/features/media-download/links";
 import { ExtensionCard } from "@/features/media-download/ExtensionCard";
 import { SendQueue } from "@/features/media-download/SendQueue";
@@ -15,6 +15,14 @@ import { ContentFeedDiscovery } from "@/features/media-download/ContentFeedDisco
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 
 const mb = (bytes: number) => (bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB";
+type Found = { file: File; url: string };
+const isPhoto = (file: File) => file.type.startsWith("image/");
+
+function Preview({ file, url, number, className }: Found & { number?: number; className: string }) {
+  if (isPhoto(file)) return <img src={url} alt={number ? `Prévia do arquivo ${number}` : "Prévia da foto"} className={className} />;
+  return <video aria-label={number ? `Prévia do arquivo ${number}` : "Prévia do vídeo"} src={url} className={className}
+    controls playsInline preload="metadata" />;
+}
 
 export default function MediaDownloads() {
   const { user } = useAuth();
@@ -24,7 +32,9 @@ export default function MediaDownloads() {
 function Downloader({ userId }: { userId: string }) {
   const cache = useQueryClient();
   const [input, setInput] = useState("");
-  const [video, setVideo] = useState<{ file: File; url: string }>();
+  const [found, setFound] = useState<Found[]>([]);
+  /** Itens de um carrossel já salvos: numa nova tentativa não entram outra vez. */
+  const sent = useRef(new Set<number>());
   const [kind, setKind] = useState<"posts" | "stories">("posts");
   const [folder, setFolder] = useState("");
   const [stage, setStage] = useState<"fetch" | "save" | null>(null);
@@ -36,7 +46,7 @@ function Downloader({ userId }: { userId: string }) {
   const preview = useRef<HTMLDivElement>(null);
   const folders = useQuery({
     queryKey: ["download-folders", userId], queryFn: () => loadFlowFolders(userId),
-    enabled: !!video, retry: 1,
+    enabled: found.length > 0, retry: 1,
   });
 
   useEffect(() => () => controller.current?.abort(), []);
@@ -45,15 +55,16 @@ function Downloader({ userId }: { userId: string }) {
     if (window.location.hash === "#extensao") warmUpCleaner();
     connectExtension(userId, cache);
   }, [userId, cache]);
-  useEffect(() => () => { if (video) URL.revokeObjectURL(video.url); }, [video]);
+  useEffect(() => () => found.forEach(item => URL.revokeObjectURL(item.url)), [found]);
 
   useEffect(() => {
-    if (video && window.innerWidth < 640) preview.current?.scrollIntoView?.({ block: "nearest" });
-  }, [video]);
+    if (found.length && window.innerWidth < 640) preview.current?.scrollIntoView?.({ block: "nearest" });
+  }, [found]);
 
   function changeLink(value: string) {
     setInput(value);
-    setVideo(undefined);
+    setFound([]);
+    sent.current.clear();
     setFolder("");
     setError("");
     setMessage("");
@@ -61,7 +72,7 @@ function Downloader({ userId }: { userId: string }) {
   }
 
   async function prepare() {
-    if (video || stage || controller.current || saving.current || !input.trim()) return;
+    if (found.length || stage || controller.current || saving.current || !input.trim()) return;
     const job = new AbortController();
     controller.current = job;
     const timer = window.setTimeout(() => job.abort("timeout"), 130000);
@@ -70,12 +81,12 @@ function Downloader({ userId }: { userId: string }) {
     const instagram = isInstagramLink(input);
     setMessage(instagram ? "Buscando no Instagram…" : "Buscando vídeo pelo TikWM…");
     try {
-      const file = instagram
-        ? await getInstagramVideo(input.trim(), job.signal)
-        : await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
+      const files = instagram
+        ? await getInstagramMedia(input.trim(), job.signal)
+        : [await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
           setMessage(total ? `Recebendo ${mb(bytes)} de ${mb(total)}` : `Recebendo ${mb(bytes)}`);
-        });
-      if (!job.signal.aborted) setVideo({ file, url: URL.createObjectURL(file) });
+        })];
+      if (!job.signal.aborted) setFound(files.map(file => ({ file, url: URL.createObjectURL(file) })));
     } catch (e) {
       if (job.signal.reason === "timeout") setError("O download demorou demais. Tente novamente.");
       else if (!job.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError)
@@ -89,19 +100,22 @@ function Downloader({ userId }: { userId: string }) {
   }
 
   async function saveToFlow() {
-    if (!video || saving.current || saved || controller.current) return;
+    if (!found.length || saving.current || saved || controller.current) return;
     saving.current = true;
     setStage("save");
     setError("");
-    setMessage("Preparando o vídeo…");
+    setMessage("Preparando…");
     try {
-      const result = await addMedia([video.file], userId, kind, folder, setMessage);
-      if (result.errors.length || result.ids.length !== 1) {
-        throw new Error(result.errors[0]?.message || "Confira a biblioteca antes de tentar novamente.");
-      }
-      setSaved(true);
+      const pending = found.flatMap(({ file }, part) => sent.current.has(part) ? [] : [{ file, part }]);
+      const result = await addMedia(pending.map(entry => entry.file), userId, kind, folder, setMessage,
+        { onItem: state => { if (state.status === "done") sent.current.add(pending[state.index].part); } });
       void cache.invalidateQueries({ queryKey: ["ig-flows", userId] });
       void cache.invalidateQueries({ queryKey: ["avanca-access", userId] });
+      if (result.errors.length || result.ids.length !== pending.length) {
+        const reason = result.errors[0]?.message || "Confira a biblioteca antes de tentar novamente.";
+        throw new Error(found.length > 1 ? `${sent.current.size} de ${found.length} salvos. ${reason}` : reason);
+      }
+      setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível salvar. Confira a biblioteca.");
     } finally {
@@ -111,21 +125,30 @@ function Downloader({ userId }: { userId: string }) {
     }
   }
 
+  /** Um de cada vez: cliques no mesmo instante fazem o navegador guardar só o primeiro. */
+  function downloadAll() {
+    found.forEach((item, index) => window.setTimeout(() => {
+      Object.assign(document.createElement("a"), { href: item.url, download: item.file.name }).click();
+    }, index * 300));
+  }
+
+  const single = found.length === 1 ? found[0] : undefined;
+
   return (
     <section className="mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-10" aria-label="Baixar mídias">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Baixar mídias</h1>
-        <p className="text-sm text-muted-foreground">TikTok e Reels do Instagram. A busca usa só o link público, sem compartilhar suas credenciais nem usar a sua conta do Instagram.</p>
+        <p className="text-sm text-muted-foreground">TikTok e Instagram (Reels, fotos e carrosséis). A busca usa só o link público, sem compartilhar suas credenciais nem usar a sua conta do Instagram.</p>
       </header>
       {window.location.hash === "#extensao" && <SendQueue userId={userId} />}
       <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void prepare(); }}>
         <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok ou do Instagram</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input id="tiktok-link" value={input} inputMode="url" autoComplete="off" maxLength={4096}
-            placeholder="Link de um vídeo do TikTok ou de um Reel do Instagram" disabled={!!stage}
+            placeholder="Link de um vídeo do TikTok ou de uma publicação do Instagram" disabled={!!stage}
             onChange={event => changeLink(event.target.value)} />
-          {video ? <Button type="button" variant="outline" disabled={!!stage} onClick={() => changeLink("")}>
-            <X className="mr-2 h-4 w-4"/>Novo vídeo
+          {found.length ? <Button type="button" variant="outline" disabled={!!stage} onClick={() => changeLink("")}>
+            <X className="mr-2 h-4 w-4"/>Novo link
           </Button> : stage === "fetch" ?
             <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>Cancelar</Button> :
             <Button type="submit" disabled={!!stage || !input.trim()}><Video className="mr-2 h-4 w-4"/>
@@ -133,8 +156,8 @@ function Downloader({ userId }: { userId: string }) {
             </Button>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>MP4 de até 100 MB · Use apenas vídeos que você tem autorização para baixar.</span>
-          {!video && !stage && navigator.clipboard?.readText && <button type="button" className="flex items-center gap-1 text-foreground hover:underline"
+          <span>Até 100 MB por arquivo · Use apenas o que você tem autorização para baixar.</span>
+          {!found.length && !stage && navigator.clipboard?.readText && <button type="button" className="flex items-center gap-1 text-foreground hover:underline"
             onClick={async () => {
               try {
                 const text = await navigator.clipboard.readText();
@@ -144,18 +167,26 @@ function Downloader({ userId }: { userId: string }) {
         </div>
       </form>
 
-      {!video && error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
-      {video && <div ref={preview} className="grid scroll-mb-24 gap-5 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:p-6">
-        <video aria-label="Prévia do vídeo" src={video.url} className="max-h-56 sm:max-h-96 w-full self-center rounded-lg bg-black object-contain"
-          controls playsInline preload="metadata" />
+      {!found.length && error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
+      {found.length > 0 && <div ref={preview} className="grid scroll-mb-24 gap-5 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:p-6">
+        {single ? <Preview file={single.file} url={single.url} className="max-h-56 sm:max-h-96 w-full self-center rounded-lg bg-black object-contain" />
+          : <ul aria-label="Arquivos da publicação" className="grid max-h-96 grid-cols-3 content-start gap-2 overflow-y-auto sm:grid-cols-2">
+            {found.map((item, index) => <li key={item.url} className="relative">
+              <Preview file={item.file} url={item.url} number={index + 1} className="aspect-square w-full rounded-md bg-black object-cover" />
+              <a href={item.url} download={item.file.name} aria-label={`Baixar arquivo ${index + 1}`}
+                className="absolute right-1 top-1 rounded-md bg-black/70 p-1.5 text-white"><Download size={14}/></a>
+            </li>)}
+          </ul>}
         <div className="flex min-w-0 flex-col justify-center gap-4">
           <div className="text-sm">
-            <h2 className="break-all font-medium">{video.file.name}</h2>
-            <p className="text-muted-foreground">{mb(video.file.size)}</p>
+            <h2 className="break-all font-medium">{single ? single.file.name : `${found.length} arquivos`}</h2>
+            <p className="text-muted-foreground">{mb(found.reduce((total, item) => total + item.file.size, 0))}</p>
           </div>
-          <Button asChild><a href={video.url} download={video.file.name}>
+          {single ? <Button asChild><a href={single.url} download={single.file.name}>
             <Download className="mr-2 h-4 w-4"/>Baixar no computador
-          </a></Button>
+          </a></Button> : <Button type="button" onClick={downloadAll}>
+            <Download className="mr-2 h-4 w-4"/>Baixar tudo no computador
+          </Button>}
           <div className="space-y-3 border-t pt-4">
             <h2 className="text-sm font-medium">Biblioteca do Modo Fluxo</h2>
             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -175,7 +206,9 @@ function Downloader({ userId }: { userId: string }) {
             </div>
             {folders.isError && <p className="text-xs">Pastas indisponíveis. <button className="underline" onClick={() => void folders.refetch()}>Tentar novamente</button></p>}
             {saved ? <div role="status" className="space-y-2 text-sm">
-              <p className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500"/>Vídeo salvo na biblioteca.</p>
+              <p className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500"/>
+                {!single ? `${found.length} arquivos salvos na biblioteca.` : isPhoto(single.file) ? "Foto salva na biblioteca." : "Vídeo salvo na biblioteca."}
+              </p>
               <Link to="/avanca/fluxos" className="underline underline-offset-4">Abrir Modo Fluxo</Link>
             </div> : <>
               <Button className="w-full" variant="outline" onClick={saveToFlow} disabled={!!stage || folders.isPending}>
@@ -186,7 +219,7 @@ function Downloader({ userId }: { userId: string }) {
           </div>
         </div>
       </div>}
-      {video && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {found.length > 0 && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {message && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin"/>{message}</p>}
       {window.location.hash !== "#extensao" && <SendQueue userId={userId} />}
       <ExtensionCard />
