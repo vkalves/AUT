@@ -477,8 +477,24 @@ export async function renameFolder(
   await savePrefs(nextPrefs);
   return nextPrefs;
 }
+// The AWS gateway stops waiting after 30 s, but the server goes on saving for up
+// to two minutes. The flow appears only when it is complete.
+async function flowSaved(id: string, started: number) {
+  // A quick failure never got that far: look once. After a long one, keep looking.
+  const until = Date.now() - started < 25_000 ? 0 : started + 125_000;
+  for (;;) {
+    const { data } = await db.from("ig_flows").select("id").eq("id", id).maybeSingle();
+    if (data) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+  }
+}
 export async function createFlow(input: FlowInput) {
-  const result = await publisherRequest("create_flow", { flow: input });
+  const started = Date.now();
+  const result = await publisherRequest("create_flow", { flow: input }).catch(async (error) => {
+    if (error?.unanswered && await flowSaved(input.id, started)) return { ok: true };
+    throw error;
+  });
   if (!result?.ok) throw new Error("Não foi possível confirmar a criação. Confira as campanhas antes de tentar novamente.");
   return result;
 }

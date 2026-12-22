@@ -39,6 +39,48 @@ describe("Fluxo API", () => {
     expect(followerOrder).toHaveBeenCalledTimes(3);
   });
 
+  const unanswered = () => Object.assign(new Error("Sem resposta"), { unanswered: true });
+  // The request fails after `seconds`; the flow shows up in the database at the given check.
+  const lostRequest = (seconds: number, appearsAt: number, error = unanswered()) => {
+    mocks.request.mockImplementation(async () => { vi.advanceTimersByTime(seconds * 1000); throw error; });
+    const check = vi.fn();
+    for (let n = 1; n < appearsAt && n < 100; n++) check.mockResolvedValueOnce({ data: null, error: null });
+    check.mockResolvedValue({ data: appearsAt < 100 ? { id: "flow" } : null, error: null });
+    mocks.from.mockReturnValue({ select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: check });
+    return check;
+  };
+
+  it("reports success when the gateway gives up but the server finishes saving", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const check = lostRequest(30, 3);
+    const result = createFlow({ id: "flow" } as FlowInput);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toEqual({ ok: true });
+    expect(check).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it("stops looking two minutes after the request when nothing was saved", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const check = lostRequest(30, 100);
+    const result = expect(createFlow({ id: "flow" } as FlowInput)).rejects.toThrow("Sem resposta");
+    await vi.advanceTimersByTimeAsync(120_000);
+    await result;
+    expect(check).toHaveBeenCalledTimes(20);
+    vi.useRealTimers();
+  });
+
+  it("looks only once after a quick failure and never after a refusal", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const offline = lostRequest(1, 100);
+    await expect(createFlow({ id: "flow" } as FlowInput)).rejects.toThrow("Sem resposta");
+    expect(offline).toHaveBeenCalledTimes(1);
+    const refused = lostRequest(30, 1, new Error("Reconecte sua conta antes de agendar.") as never);
+    await expect(createFlow({ id: "flow" } as FlowInput)).rejects.toThrow("Reconecte");
+    expect(refused).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it("rejects unconfirmed creation, control and sync responses", async () => {
     mocks.request.mockResolvedValue({});
     await expect(addFlowMedia("flow",["new"])).rejects.toThrow("confirmar");

@@ -122,16 +122,19 @@ export async function publisherRequest<T = { ok: boolean }>(
     { body: { action, ...values } },
   );
   if (error) {
-    let code = "request_failed";
+    let code: string | undefined;
     try {
-      code = (await error.context?.json())?.error || code;
+      code = (await error.context?.json())?.error;
     } catch {
       /* no JSON */
     }
-    throw new Error(
-      messages[code] ||
+    const failure = new Error(
+      messages[code ?? ""] ||
         "Não foi possível concluir. Verifique sua conexão e tente novamente.",
     );
+    // No code means the publisher never answered (gateway timeout, network):
+    // the request may still be running on the server.
+    throw code ? failure : Object.assign(failure, { unanswered: true });
   }
   if (data?.error)
     throw new Error(messages[data.error] || "Não foi possível concluir.");
