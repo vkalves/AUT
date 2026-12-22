@@ -109,6 +109,33 @@ function getRuntimeUrls(): Promise<{ coreURL: string; wasmURL: string }> {
   return cachedRuntimeUrls;
 }
 
+const loading = new WeakMap<FFmpeg, Promise<unknown>>();
+
+/** Um só carregamento por motor, mesmo que o vídeo chegue enquanto ele ainda carrega. */
+function loadEngine(ffmpeg: FFmpeg) {
+  let load = loading.get(ffmpeg);
+  if (!load) {
+    load = getRuntimeUrls().then((urls) => ffmpeg.load(urls));
+    loading.set(ffmpeg, load);
+  }
+  return load;
+}
+
+/** Começa a carregar um motor antes de o primeiro vídeo chegar, para a limpeza começar na hora. */
+export async function prepareVideoEngine(): Promise<void> {
+  if (idleEngines.length || activeCount) return;
+  const ffmpeg = new FFmpeg();
+  idleEngines.push(ffmpeg);
+  try {
+    await loadEngine(ffmpeg);
+  } catch {
+    const index = idleEngines.indexOf(ffmpeg);
+    if (index < 0) return; // já está com um vídeo, que trata o erro
+    idleEngines.splice(index, 1);
+    ffmpeg.terminate();
+  }
+}
+
 /** Pre-fetches the FFmpeg WASM binary in the background before the user drops files. */
 export function warmVideoCleaner(): void {
   void getRuntimeUrls();
@@ -182,8 +209,7 @@ export async function cleanVideoBytes(
     const work = async (): Promise<Uint8Array> => {
       if (!ffmpeg.loaded) {
         progress?.("loading");
-        const urls = await getRuntimeUrls();
-        await ffmpeg.load(urls);
+        await loadEngine(ffmpeg);
       }
       progress?.("encoding", 0);
       const input = await readBlobBytes(file);

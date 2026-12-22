@@ -6,9 +6,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getTikTokVideo } from "@/features/media-download/client";
-import { BUSY_MESSAGE } from "@/features/media-download/tiktok";
-import { listenToExtension, readDestination, reportToExtension, type Destination } from "@/features/media-download/extension";
 import { ExtensionCard } from "@/features/media-download/ExtensionCard";
+import { SendQueue } from "@/features/media-download/SendQueue";
+import { connectExtension, warmUpCleaner } from "@/features/media-download/send-queue";
 import { ContentFeedDiscovery } from "@/features/media-download/ContentFeedDiscovery";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 
@@ -38,6 +38,11 @@ function Downloader({ userId }: { userId: string }) {
   });
 
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    // Na aba de envio, o motor de limpeza começa a carregar antes de o link chegar.
+    if (window.location.hash === "#extensao") warmUpCleaner();
+    connectExtension(userId, cache);
+  }, [userId, cache]);
   useEffect(() => () => { if (video) URL.revokeObjectURL(video.url); }, [video]);
 
   useEffect(() => {
@@ -53,7 +58,8 @@ function Downloader({ userId }: { userId: string }) {
     setSaved(false);
   }
 
-  async function download(link: string): Promise<{ file: File } | { error: string }> {
+  async function prepare() {
+    if (video || stage || controller.current || saving.current || !input.trim()) return;
     const job = new AbortController();
     controller.current = job;
     const timer = window.setTimeout(() => job.abort("timeout"), 130000);
@@ -61,19 +67,14 @@ function Downloader({ userId }: { userId: string }) {
     setError("");
     setMessage("Buscando vídeo pelo TikWM…");
     try {
-      const file = await getTikTokVideo(link, userId, job.signal, (bytes, total) => {
+      const file = await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
         setMessage(total ? `Recebendo ${mb(bytes)} de ${mb(total)}` : `Recebendo ${mb(bytes)}`);
       });
-      if (job.signal.aborted) return { error: "Download cancelado." };
-      setVideo({ file, url: URL.createObjectURL(file) });
-      return { file };
+      if (!job.signal.aborted) setVideo({ file, url: URL.createObjectURL(file) });
     } catch (e) {
-      let text = "";
-      if (job.signal.reason === "timeout") text = "O download demorou demais. Tente novamente.";
-      else if (!job.signal.aborted) text = e instanceof Error && !(e instanceof TypeError)
-        ? e.message : "A transferência foi interrompida. Verifique a conexão e tente novamente.";
-      setError(text);
-      return { error: text || "Download cancelado." };
+      if (job.signal.reason === "timeout") setError("O download demorou demais. Tente novamente.");
+      else if (!job.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError)
+        ? e.message : "A transferência foi interrompida. Verifique a conexão e tente novamente.");
     } finally {
       clearTimeout(timer);
       controller.current = undefined;
@@ -82,30 +83,22 @@ function Downloader({ userId }: { userId: string }) {
     }
   }
 
-  function prepare() {
-    if (video || stage || controller.current || saving.current || !input.trim()) return;
-    void download(input.trim());
-  }
-
-  /** Salva na biblioteca e devolve o motivo da falha, ou "" quando deu certo. */
-  async function save(file: File, destination: Destination) {
+  async function saveToFlow() {
+    if (!video || saving.current || saved || controller.current) return;
     saving.current = true;
     setStage("save");
     setError("");
     setMessage("Preparando o vídeo…");
     try {
-      const result = await addMedia([file], userId, destination.kind, destination.folder, setMessage);
+      const result = await addMedia([video.file], userId, kind, folder, setMessage);
       if (result.errors.length || result.ids.length !== 1) {
         throw new Error(result.errors[0]?.message || "Confira a biblioteca antes de tentar novamente.");
       }
       setSaved(true);
       void cache.invalidateQueries({ queryKey: ["ig-flows", userId] });
       void cache.invalidateQueries({ queryKey: ["avanca-access", userId] });
-      return "";
     } catch (e) {
-      const text = e instanceof Error ? e.message : "Não foi possível salvar. Confira a biblioteca.";
-      setError(text);
-      return text;
+      setError(e instanceof Error ? e.message : "Não foi possível salvar. Confira a biblioteca.");
     } finally {
       setMessage("");
       setStage(null);
@@ -113,48 +106,14 @@ function Downloader({ userId }: { userId: string }) {
     }
   }
 
-  function saveToFlow() {
-    if (!video || saving.current || saved || controller.current) return;
-    void save(video.file, { kind, folder });
-  }
-
-  /** Um link que chega da extensão é baixado e salvo sem mais cliques. */
-  async function receive(link: string) {
-    if (controller.current || saving.current) return reportToExtension(false, "A página estava ocupada com outro vídeo.");
-    changeLink(link);
-    let result = await download(link);
-    // O TikWM aceita poucas consultas seguidas: espera um pouco quando vários vídeos chegam juntos.
-    for (const wait of [3000, 8000]) {
-      if (!("error" in result) || result.error !== BUSY_MESSAGE) break;
-      await new Promise(resolve => setTimeout(resolve, wait));
-      result = await download(link);
-    }
-    if ("error" in result) return reportToExtension(false, result.error);
-    let destination = readDestination(userId);
-    if (destination.folder) {
-      const names = await cache.fetchQuery({
-        queryKey: ["download-folders", userId], queryFn: () => loadFlowFolders(userId),
-      }).catch(() => null);
-      // A pasta escolhida pode ter sido apagada entretanto.
-      if (names && !names.includes(destination.folder)) destination = { ...destination, folder: "" };
-    }
-    setKind(destination.kind);
-    setFolder(destination.folder);
-    const failure = await save(result.file, destination);
-    reportToExtension(!failure, failure || `Salvo no Modo Fluxo: ${destination.kind === "stories" ? "Stories" : "Posts e Reels"} · ${destination.folder || "Sem pasta"}.`);
-  }
-
-  const receiveRef = useRef(receive);
-  receiveRef.current = receive;
-  useEffect(() => listenToExtension(link => void receiveRef.current(link)), []);
-
   return (
     <section className="mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-10" aria-label="Baixar mídias">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Baixar mídias</h1>
         <p className="text-sm text-muted-foreground">A busca envia o link público do TikTok ao TikWM, sem compartilhar suas credenciais da Avança.</p>
       </header>
-      <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); prepare(); }}>
+      {window.location.hash === "#extensao" && <SendQueue userId={userId} />}
+      <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void prepare(); }}>
         <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input id="tiktok-link" value={input} inputMode="url" autoComplete="off" maxLength={4096}
@@ -222,7 +181,8 @@ function Downloader({ userId }: { userId: string }) {
       </div>}
       {video && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {message && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin"/>{message}</p>}
-      <ExtensionCard userId={userId} />
+      {window.location.hash !== "#extensao" && <SendQueue userId={userId} />}
+      <ExtensionCard />
       <ContentFeedDiscovery userId={userId} onPickTikTokUrl={(picked) => changeLink(picked)} />
     </section>
   );

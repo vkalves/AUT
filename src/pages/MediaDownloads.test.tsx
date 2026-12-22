@@ -1,17 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MediaDownloads from "./MediaDownloads";
+import { queueTiming, resetSendQueue } from "@/features/media-download/send-queue";
 
-const { download, save, revoke } = vi.hoisted(() => ({
-  download: vi.fn(), save: vi.fn(), revoke: vi.fn(),
+const { download, save, revoke, warm } = vi.hoisted(() => ({
+  download: vi.fn(), save: vi.fn(), revoke: vi.fn(), warm: vi.fn(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
 vi.mock("@/features/media-download/client", () => ({ getTikTokVideo: download }));
 vi.mock("@/features/instagram-publisher/flows-api", () => ({
   loadFlowFolders: async () => ["Loja"], addMedia: save,
 }));
+vi.mock("@/features/x/clean-video", () => ({ prepareVideoEngine: warm }));
 
 const file = new File(["video"], "tiktok-7106594312292453675.mp4", { type: "video/mp4" });
 function stubURL() {
@@ -30,8 +32,13 @@ function start() {
   fireEvent.click(screen.getByText("Buscar pelo TikWM"));
   return invalidate;
 }
+const gap = queueTiming.lookupGap;
+beforeEach(() => { queueTiming.lookupGap = 0; warm.mockResolvedValue(undefined); });
 afterEach(() => {
   cleanup();
+  resetSendQueue();
+  queueTiming.lookupGap = gap;
+  window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetAllMocks();
@@ -106,22 +113,22 @@ it("mantém uma única busca pelo TikWM mesmo após falha", async () => {
 const link = "https://www.tiktok.com/@perfil/video/7106594312292453675";
 
 // A extensão fala com a página por postMessage, na própria janela e origem.
-function fromExtension(origin = window.location.origin) {
+function fromExtension({ origin = window.location.origin, id = "pedido-1" as string | null } = {}) {
   stubURL();
   if (!download.getMockImplementation()) download.mockResolvedValue(file);
   save.mockResolvedValue({ errors: [], ids: ["media"] });
   const posted = vi.spyOn(window, "postMessage").mockImplementation(() => {});
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={cache}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
-  const event = new MessageEvent("message", { origin, data: { source: "avanca-extensao", type: "tiktok", link } });
+  const event = new MessageEvent("message", { origin, data: { source: "avanca-extensao", type: "tiktok", link, ...(id ? { id } : {}) } });
   Object.defineProperty(event, "source", { value: window });
   act(() => { window.dispatchEvent(event); });
   return posted;
 }
-const result = (ok: boolean, message: string) =>
-  [{ source: "avanca-site", type: "resultado", ok, message }, window.location.origin] as const;
+const result = (ok: boolean, message: string, id: string | null = "pedido-1") =>
+  [{ source: "avanca-site", type: "resultado", ok, message, ...(id ? { id } : {}) }, window.location.origin] as const;
 
-it("baixa e salva no destino escolhido o link enviado pela extensão", async () => {
+it("limpa e salva no destino escolhido o link enviado pela extensão", async () => {
   localStorage.setItem("avanca:extensao-destino:owner", JSON.stringify({ kind: "stories", folder: "Loja" }));
   const posted = fromExtension();
   await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(true, "Salvo no Modo Fluxo: Stories · Loja.")));
@@ -131,15 +138,13 @@ it("baixa e salva no destino escolhido o link enviado pela extensão", async () 
   expect(save).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function));
 });
 
-it("salva sem pasta quando a pasta escolhida já não existe", async () => {
-  localStorage.setItem("avanca:extensao-destino:owner", JSON.stringify({ kind: "posts", folder: "Apagada" }));
-  const posted = fromExtension();
-  await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(true, "Salvo no Modo Fluxo: Posts e Reels · Sem pasta.")));
-  expect(save).toHaveBeenCalledWith([file], "owner", "posts", "", expect.any(Function));
+it("continua a responder à extensão 1.0, que não mandava identificador", async () => {
+  const posted = fromExtension({ id: null });
+  await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(true, "Salvo no Modo Fluxo: Posts e Reels · Sem pasta.", null)));
 });
 
 it("ignora um pedido vindo de outro site", async () => {
-  fromExtension("https://exemplo.test");
+  fromExtension({ origin: "https://exemplo.test" });
   await screen.findAllByRole("option", { name: "Loja" });
   expect(download).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
@@ -152,9 +157,18 @@ it("avisa a extensão quando o download falha, sem gravar nada", async () => {
   expect(save).not.toHaveBeenCalled();
 });
 
+it("prepara o limpador de vídeo assim que a aba de envio abre", async () => {
+  window.history.replaceState(null, "", "/avanca/baixar-midias#extensao");
+  start();
+  await waitFor(() => expect(warm).toHaveBeenCalled());
+  const queue = screen.getByRole("region", { name: "Vários vídeos de uma vez" });
+  const form = screen.getByLabelText("Link do TikTok").closest("form")!;
+  expect(queue.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it("oferece o download da extensão e guarda a pasta escolhida", async () => {
   start();
-  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.0.0");
+  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.1.0");
   await screen.findAllByRole("option", { name: "Loja" });
   fireEvent.change(screen.getByLabelText("Pasta dos envios"), { target: { value: "Loja" } });
   expect(JSON.parse(localStorage.getItem("avanca:extensao-destino:owner")!)).toEqual({ kind: "posts", folder: "Loja" });

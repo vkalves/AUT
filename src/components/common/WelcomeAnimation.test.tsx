@@ -13,6 +13,11 @@ describe("Boas-vindas AVANÇA", () => {
     act(() => vi.advanceTimersByTime(2000));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+  it("não atrasa a aba de envio aberta pela extensão", () => {
+    window.history.replaceState(null, "", "/avanca/baixar-midias#extensao");
+    render(<WelcomeAnimation />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
   it("exibe a apresentação, fecha automaticamente e não repete durante a navegação", () => {
     vi.useFakeTimers();
     const view = render(<WelcomeAnimation />);

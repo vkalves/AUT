@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Avança — TikTok para o Modo Fluxo",
-  "version": "1.0.0",
-  "description": "Com um clique, salva o vídeo do TikTok que você está vendo na biblioteca do Modo Fluxo.",
+  "version": "1.1.0",
+  "description": "Salva vídeos do TikTok, um ou vários, na biblioteca do Modo Fluxo, com os metadados limpos.",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
   "action": { "default_title": "Enviar este vídeo ao Modo Fluxo" },
   "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
