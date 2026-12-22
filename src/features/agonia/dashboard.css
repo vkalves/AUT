@@ -34,7 +34,10 @@
 .home-hero { position: relative; min-height: calc(145 * var(--u)); }
 .home-hero h1 { padding-top: calc(33 * var(--u)); font-size: calc(42 * var(--u)); font-weight: 700; line-height: 1.18; letter-spacing: -.022em; }
 .home-hero p { max-width: calc(705 * var(--u)); margin-top: calc(10 * var(--u)); color: var(--muted); font-size: max(11.5px, calc(13 * var(--u))); line-height: 1.5; }
-.home-king { position: absolute; top: calc(-41 * var(--u)); right: calc(356 * var(--u)); width: calc(252 * var(--u)); height: calc(186 * var(--u)); pointer-events: none; }
+/* O rei fica todo abaixo da barra de cima; com a faixa de primeiro acesso, encolhe para não ficar tapado.
+   O min() do right afasta-o do título quando a janela é estreita. */
+.home-king { position: absolute; top: 0; right: min(calc(352 * var(--u)), calc(100% - 857 * var(--u))); width: calc(252 * var(--u)); height: calc(208 * var(--u)); object-fit: contain; pointer-events: none; }
+.home-hero:has(+ .home-connect) .home-king { top: 0; right: min(calc(394 * var(--u)), calc(100% - 804 * var(--u))); width: calc(172 * var(--u)); height: calc(142 * var(--u)); }
 .home-hero-actions { position: absolute; top: calc(42 * var(--u)); right: 0; display: flex; gap: calc(13 * var(--u)); }
 .home-btn {
   display: inline-flex;

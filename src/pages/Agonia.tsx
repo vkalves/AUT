@@ -1142,7 +1142,7 @@ export default function Agonia() {
       {section === "dashboard" && (
         <div className="home">
           <header className="home-hero">
-            <img className="home-king" src="/branding/painel/rei.png" alt="" width={252} height={186} />
+            <img className="home-king" src="/branding/painel/rei.webp" alt="" width={760} height={628} />
             <div>
               <h1>{dashGreeting}</h1>
               <p>Sua operação, em um só lugar.</p>
