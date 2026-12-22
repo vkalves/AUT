@@ -21,6 +21,16 @@ export function dashboardWindow(period: DashboardPeriod, now = new Date()) {
   };
 }
 
+// Curva suave que passa pelos pontos sem subir ou descer além deles.
+function smoothPath(points: number[][]) {
+  return points.map(([x, y], i) => {
+    if (!i) return `M${x} ${y}`;
+    const [px, py] = points[i - 1];
+    const mid = (px + x) / 2;
+    return `C${mid} ${py} ${mid} ${y} ${x} ${y}`;
+  }).join(" ");
+}
+
 export function DashboardViewsChart({ report, accountIds }: { report?: AnalyticsReport; accountIds: string[] }) {
   const groups = new Map<number, number>();
   const includes = dashboardWindow("7d");
@@ -45,32 +55,34 @@ export function DashboardViewsChart({ report, accountIds }: { report?: Analytics
   const days = [...groups].sort(([a], [b]) => a - b);
   const max = Math.max(1, ...days.map(([, views]) => views));
   const points = days.map(([, views], index) => [days.length === 1 ? 180 : 16 + 328 * index / (days.length - 1), 116 - views / max * 94]);
-  const line = points.map(([x, y]) => `${x},${y}`).join(" ");
+  const line = smoothPath(points);
 
   return (
-    <figure className="dash-views-chart">
-      <figcaption><strong>Visualizações por data de publicação</strong><small>Totais dos vídeos consultados, publicados nos últimos 7 dias.</small></figcaption>
+    <figure className="home-chart">
+      <figcaption className="sr-only"><strong>Visualizações por data de publicação</strong><small>Totais dos vídeos consultados, publicados nos últimos 7 dias.</small></figcaption>
       {points.length ? <>
         <svg viewBox="0 0 360 130" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id="avanca-chart-fill" x2="0" y2="1"><stop stopColor="white" stopOpacity=".25" /><stop offset="1" stopColor="white" stopOpacity="0" /></linearGradient></defs>
-          {[22, 53, 84, 116].map(y => <path key={y} d={`M16 ${y}H344`} stroke="currentColor" strokeOpacity=".19" strokeDasharray="2 4" />)}
-          {points.length > 1 && <polygon points={`${points[0][0]},116 ${line} ${points.at(-1)![0]},116`} fill="url(#avanca-chart-fill)" />}
-          <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-          {points.map(([x, y], i) => <circle key={days[i][0]} cx={x} cy={y} r="3" fill="currentColor"><title>{shortDate.format(days[i][0])}: {number.format(days[i][1])} visualizações</title></circle>)}
+          {[22, 53, 84, 116].map(y => <path key={y} className="home-chart-grid" d={`M16 ${y}H344`} />)}
+          {points.length > 1 && <>
+            <path d={`${line} L${points.at(-1)![0]} 116 L${points[0][0]} 116 Z`} fill="url(#avanca-chart-fill)" />
+            <path className="home-chart-line" d={line} />
+          </>}
+          {points.map(([x, y], i) => <path key={days[i][0]} className={`home-chart-dot${i === points.length - 1 ? " is-last" : ""}`} d={`M${x} ${y}h.01`}><title>{shortDate.format(days[i][0])}: {number.format(days[i][1])} visualizações</title></path>)}
         </svg>
-        <ol className="dash-chart-labels">{days.map(([day, views]) => <li key={day}><span>{shortDate.format(day)}</span><strong>{number.format(views)}</strong></li>)}</ol>
-      </> : <div className="dash-empty">Sem visualizações disponíveis para vídeos publicados nesse intervalo.</div>}
+        <ol className="home-chart-x">{days.map(([day, views], i) => <li key={day} style={{ left: `${points[i][0] / 3.6}%` }}><span>{shortDate.format(day)}</span><strong>{number.format(views)}</strong></li>)}</ol>
+      </> : <div className="home-empty home-chart-empty">Sem visualizações disponíveis para vídeos publicados nesse intervalo.</div>}
     </figure>
   );
 }
 
 export function DashboardSchedule({ posts, accounts, pending, error }: { posts: Post[]; accounts: Map<string, string>; pending: boolean; error: boolean }) {
   return (
-    <section className="panel dash-schedule">
-      <div className="dash-widget-head"><h2><CalendarClock /> Próximos agendamentos</h2><Link to="/avanca/scheduled">Ver todos <ArrowRight /></Link></div>
-      {posts.length ? <ul className="dash-entries">{posts.slice(0, 3).map(post => (
-        <li key={post.id}><span className="dash-entry-icon dash-media-cover">{post.cover_url || post.media_urls[0] ? <MediaPreview url={post.cover_url || post.media_urls[0]} label="Capa do agendamento" minimal /> : <Film />}</span><div><strong>{post.caption.trim() || `${post.format} sem legenda`}</strong><small>{post.scheduled_at && Number.isFinite(Date.parse(post.scheduled_at)) ? dateTime.format(new Date(post.scheduled_at)) : "Horário indisponível"} · {accounts.has(post.account_id) ? `@${accounts.get(post.account_id)}` : post.format}</small></div></li>
-      ))}</ul> : <p className="dash-empty" role="status">{pending ? "Carregando agendamentos…" : error ? "Não foi possível carregar os agendamentos." : "Nenhuma publicação na fila."}</p>}
+    <section className="home-card home-schedule">
+      <div className="home-card-head"><h2><CalendarClock /> Próximos agendamentos</h2><Link to="/avanca/scheduled">Ver todos <ArrowRight /></Link></div>
+      {posts.length ? <ul className="home-rows">{posts.slice(0, 3).map(post => (
+        <li key={post.id}><span className="home-thumb">{post.cover_url || post.media_urls[0] ? <MediaPreview url={post.cover_url || post.media_urls[0]} label="Capa do agendamento" minimal /> : <Film />}</span><div><strong>{post.caption.trim() || `${post.format} sem legenda`}</strong><small>{post.scheduled_at && Number.isFinite(Date.parse(post.scheduled_at)) ? dateTime.format(new Date(post.scheduled_at)) : "Horário indisponível"} · {accounts.has(post.account_id) ? `@${accounts.get(post.account_id)}` : post.format}</small></div></li>
+      ))}</ul> : <p className="home-empty" role="status">{pending ? "Carregando agendamentos…" : error ? "Não foi possível carregar os agendamentos." : "Nenhuma publicação na fila."}</p>}
     </section>
   );
 }
@@ -91,30 +103,30 @@ export function DashboardOverview({ posts, alerts, period, periodLabel, pending,
   const count = (value: number) => pending || error ? "—" : number.format(value);
 
   return (
-    <div className="dash-overview">
-      <section className="panel">
-        <div className="dash-widget-head"><h2><TrendingUp /> Resumo de desempenho</h2></div>
-        <p className="panel-copy">Publicações concluídas · {periodLabel}</p>
-        <dl className="dash-counts">
+    <div className="home-bottom">
+      <section className="home-card">
+        <div className="home-card-head"><h2><TrendingUp /> Resumo de desempenho</h2></div>
+        <p className="home-muted home-sub">Publicações concluídas · {periodLabel}</p>
+        <dl className="home-counts">
           <div><dt>Reels</dt><dd>{count(published.filter(post => post.format === "Reel").length)}</dd></div>
           <div><dt>Stories</dt><dd>{count(published.filter(post => post.format === "Story").length)}</dd></div>
           <div><dt>Total</dt><dd>{count(published.length)}</dd></div>
         </dl>
       </section>
-      <section className="panel">
-        <div className="dash-widget-head"><h2><Layers /> Funil de publicação <span className="dash-period-note">({periodLabel.toLowerCase()})</span></h2></div>
+      <section className="home-card">
+        <div className="home-card-head"><h2><Layers /> Funil de publicação <span className="home-muted">({periodLabel.toLowerCase()})</span></h2></div>
         
-        <ol className="dash-counts dash-steps">
+        <ol className="home-steps">
           {([["Criados", created], ["Na fila", queued], ["Publicados", published.length]] as const).map(([label, value]) => (
-            <li key={label}><span className="dash-step-marker">{value > 0 && !pending && !error && <Check />}</span><span>{label}</span><strong>{count(value)}</strong></li>
+            <li key={label}><span className="home-step-marker">{value > 0 && !pending && !error && <Check />}</span><span>{label}</span><strong>{count(value)}</strong></li>
           ))}
         </ol>
       </section>
-      <section className="panel">
-        <div className="dash-widget-head"><h2><Zap /> Atividade recente</h2><Link to="/avanca/reels">Ver histórico <ArrowRight /></Link></div>
-        {recent.length ? <ul className="dash-entries">{recent.map(item => (
-          <li key={item.id}><Link to={item.to}><span className="dash-entry-icon"><Zap /></span><div><strong>{item.title}</strong><small>{item.detail} · {dateTime.format(new Date(item.date))}</small></div></Link></li>
-        ))}</ul> : <p className="dash-empty">{pending ? "Carregando atividade…" : error ? "Não foi possível carregar as publicações." : "Nenhuma atividade recente."}</p>}
+      <section className="home-card">
+        <div className="home-card-head"><h2><Zap /> Atividade recente</h2><Link to="/avanca/reels">Ver histórico <ArrowRight /></Link></div>
+        {recent.length ? <ul className="home-activity">{recent.map(item => (
+          <li key={item.id}><Link to={item.to}><span><Zap /></span><div><strong>{item.title}</strong><small>{item.detail} · {dateTime.format(new Date(item.date))}</small></div></Link></li>
+        ))}</ul> : <p className="home-empty">{pending ? "Carregando atividade…" : error ? "Não foi possível carregar as publicações." : "Nenhuma atividade recente."}</p>}
       </section>
     </div>
   );

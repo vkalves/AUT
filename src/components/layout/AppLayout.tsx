@@ -185,6 +185,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const mobileMenuRef = useRef<HTMLElement>(null);
   const location = useLocation();
   const { signOut, user } = useAuth();
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -339,6 +347,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             <SideNav collapsed={!desktopSidebarOpen} />
           </nav>
 
+          <img className="shell-rail-art" src="/branding/painel/brilho-menu.png" alt="" />
+
           <div className="shell-rail-footer">
             <NavLink
               to="/avanca/profile"
@@ -380,7 +390,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </aside>
 
         {/* Top Bar */}
-        <header className={cn("app-header shell-header", mobileFocusMode && "max-lg:hidden")}>
+        <header className={cn("app-header shell-header", scrolled && "is-scrolled", mobileFocusMode && "max-lg:hidden")}>
           <button
             type="button"
             aria-label={mobileMenuOpen ? "Fechar menu" : "Abrir menu"}
