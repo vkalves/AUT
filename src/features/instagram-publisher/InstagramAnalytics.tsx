@@ -1,17 +1,17 @@
 import { InsightsPermissionNotice } from "./InsightsPermissionNotice";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   collectAllKnownAccountFolders,
   groupAccountsByFolder,
   loadAccountFolders,
   loadAccountMeta,
-  saveAccountFolders,
-  saveAccountMeta,
   type AccountMetaMap,
 } from "@/features/agonia/schedule";
 import { listAccounts } from "./api";
+import { useAccountOrganization } from "./useAccountOrganization";
 import {
   type AnalyticsReport,
   type FollowerHistoryPoint,
@@ -90,6 +90,16 @@ export function InstagramAnalytics() {
     queryFn: () => listAccounts(user!.id),
     enabled: !!user,
     refetchInterval: 60_000,
+  });
+
+  const listedAccounts = useMemo(() => names.data ?? [], [names.data]);
+  // Folder changes made here are saved on the server, like on the accounts screen.
+  const organization = useAccountOrganization({
+    userId: user?.id,
+    accounts: listedAccounts,
+    accountsReady: names.isSuccess,
+    accountMeta,
+    setAccountMeta,
   });
 
   const knownAccounts = useMemo(() => {
@@ -415,28 +425,16 @@ export function InstagramAnalytics() {
 
   const handleCreateOrAssignFolder = () => {
     if (!user?.id) return;
-    const trimmed = newFolderName.trim() || assignFolderName.trim();
-    if (!trimmed && !assignAccountId) return;
-    let nextFolders = accountFolders;
-    if (trimmed && !accountFolders.includes(trimmed)) {
-      nextFolders = [...accountFolders, trimmed];
-      setAccountFolders(nextFolders);
-      saveAccountFolders(user.id, nextFolders);
-    }
+    const created = newFolderName.trim();
+    const target = created || assignFolderName.trim();
     if (assignAccountId) {
-      const targetFolder = newFolderName.trim() || assignFolderName;
-      const current = accountMeta[assignAccountId] || {
-        model: "",
-        folder: "",
-        dailyTarget: 5,
-        notes: "",
-      };
-      const nextMeta: AccountMetaMap = {
-        ...accountMeta,
-        [assignAccountId]: { ...current, folder: targetFolder },
-      };
-      setAccountMeta(nextMeta);
-      saveAccountMeta(user.id, nextMeta);
+      organization.moveAccounts([assignAccountId], target);
+    } else if (target && !organization.folders.includes(target)) {
+      const error = organization.createFolder(target);
+      if (error) {
+        toast.error(error);
+        return;
+      }
     }
     setNewFolderName("");
   };
