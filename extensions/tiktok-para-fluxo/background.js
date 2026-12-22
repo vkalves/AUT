@@ -8,7 +8,7 @@ const GRID_PAGE = /^https:\/\/(www\.)?(tiktok\.com\/(@[\w.-]+\/?([?#]|$)|@[\w.-]
 // Como reconhecer as miniaturas em cada site. Vai por argumento para o que roda dentro da página.
 const GRIDS = {
   tiktok: { selector: 'a[href*="/video/"]', id: "/video/(\\d{15,22})", empty: "Clique nos vídeos para marcar" },
-  instagram: { selector: 'a[href*="/reel/"]', id: "/reel/([\\w-]{5,30})/?(?:[?#]|$)", empty: "Clique nos Reels para marcar" },
+  instagram: { selector: 'a[href*="/p/"], a[href*="/reel/"]', id: "/(?:p|reel)/([\\w-]{5,30})/?(?:[?#]|$)", empty: "Clique nas publicações para marcar" },
 };
 const IDLE_MS = 180000; // a aba de envio fica pronta por este tempo depois do último envio
 const siteOf = (url) => /^https:\/\/(?:www\.)?(tiktok|instagram)\.com\//.exec(url ?? "")?.[1];
@@ -270,7 +270,7 @@ async function fromTab(tab, linkUrl) {
     if (thumbnails) return inPage(tab.id, startSelection, GRIDS[site]);
     if (site === "instagram" && GRID_PAGE.test(tab.url)) {
       await badge("?", "#b45309");
-      return notify(tab.id, "Não há Reels aqui para marcar. Abra o separador Reels do perfil.", "error");
+      return notify(tab.id, "Não há publicações aqui para marcar. Abra a grade de um perfil.", "error");
     }
   }
   await badge("?", "#b45309");

@@ -8,7 +8,7 @@ import { queueTiming, resetSendQueue } from "@/features/media-download/send-queu
 const { download, save, revoke, warm, instagram } = vi.hoisted(() => ({
   download: vi.fn(), save: vi.fn(), revoke: vi.fn(), warm: vi.fn(), instagram: vi.fn(),
 }));
-vi.mock("@/features/media-download/instagram-client", () => ({ getInstagramVideo: instagram }));
+vi.mock("@/features/media-download/instagram-client", () => ({ getInstagramMedia: instagram }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
 vi.mock("@/features/media-download/client", () => ({ getTikTokVideo: download }));
 vi.mock("@/features/instagram-publisher/flows-api", () => ({
@@ -53,7 +53,7 @@ it("prepara o arquivo sem gravar no Fluxo e libera a prévia ao trocar o link", 
   expect(link).toHaveAttribute("href","blob:local");
   fireEvent.submit(screen.getByLabelText("Link do TikTok ou do Instagram").closest("form")!);
   expect(download).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByText("Novo vídeo"));
+  fireEvent.click(screen.getByText("Novo link"));
   expect(revoke).toHaveBeenCalledWith("blob:local");
   expect(screen.queryByText("Enviar ao Fluxo")).toBeNull();
   expect(save).not.toHaveBeenCalled();
@@ -70,7 +70,7 @@ it("salva uma vez na pasta e categoria selecionadas e atualiza o cache", async (
   fireEvent.click(send);
   await screen.findByText("Vídeo salvo na biblioteca.");
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith([file],"owner","stories","Loja",expect.any(Function));
+  expect(save).toHaveBeenCalledWith([file],"owner","stories","Loja",expect.any(Function),expect.any(Object));
   expect(invalidate).toHaveBeenCalledWith({queryKey:["ig-flows","owner"]});
   expect(screen.queryByText("Enviar ao Fluxo")).toBeNull();
 });
@@ -85,7 +85,7 @@ it("preserva o arquivo após uma falha no envio e permite tentar de novo", async
   fireEvent.click(screen.getByText("Enviar ao Fluxo"));
   await screen.findByText("Vídeo salvo na biblioteca.");
   expect(download).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenLastCalledWith([file],"owner","posts","",expect.any(Function));
+  expect(save).toHaveBeenLastCalledWith([file],"owner","posts","",expect.any(Function),expect.any(Object));
 });
 
 it("cancela a busca sem criar arquivo ou enviar mídia", async () => {
@@ -136,7 +136,7 @@ it("limpa e salva no destino escolhido o link enviado pela extensão", async () 
   expect(posted).toHaveBeenCalledWith({ source: "avanca-site", type: "pronto" }, window.location.origin);
   expect(download).toHaveBeenCalledWith(link, "owner", expect.any(AbortSignal), expect.any(Function));
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function));
+  expect(save).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function), expect.any(Object));
 });
 
 it("continua a responder à extensão 1.0, que não mandava identificador", async () => {
@@ -169,7 +169,7 @@ it("prepara o limpador de vídeo assim que a aba de envio abre", async () => {
 
 it("oferece o download da extensão e guarda a pasta escolhida", async () => {
   start();
-  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.2.0");
+  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.3.0");
   await screen.findAllByRole("option", { name: "Loja" });
   fireEvent.change(screen.getByLabelText("Pasta dos envios"), { target: { value: "Loja" } });
   expect(JSON.parse(localStorage.getItem("avanca:extensao-destino:owner")!)).toEqual({ kind: "posts", folder: "Loja" });
@@ -178,11 +178,50 @@ it("oferece o download da extensão e guarda a pasta escolhida", async () => {
 it("busca um Reel do Instagram pela importação do Modo Fluxo", async () => {
   stubURL();
   const reel = new File(["video"], "reel-DY2PcmxiBE2.mp4", { type: "video/mp4" });
-  instagram.mockResolvedValue(reel);
+  instagram.mockResolvedValue([reel]);
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
   fireEvent.change(screen.getByLabelText("Link do TikTok ou do Instagram"), { target: { value: "https://www.instagram.com/reel/DY2PcmxiBE2/" } });
   fireEvent.click(screen.getByRole("button", { name: "Buscar no Instagram" }));
   expect(await screen.findByRole("link", { name: "Baixar no computador" })).toHaveAttribute("download", reel.name);
   expect(instagram).toHaveBeenCalledWith("https://www.instagram.com/reel/DY2PcmxiBE2/", expect.any(AbortSignal));
   expect(download).not.toHaveBeenCalled();
+});
+
+const carousel = () => [1, 2, 3].map(n => new File([`foto ${n}`], `instagram-CmUv48DLvxd-${n}.jpg`, { type: "image/jpeg" }));
+async function searchPost(files: File[]) {
+  stubURL();
+  instagram.mockResolvedValue(files);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><MediaDownloads /></MemoryRouter></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("Link do TikTok ou do Instagram"), { target: { value: "https://www.instagram.com/p/CmUv48DLvxd/" } });
+  fireEvent.click(screen.getByRole("button", { name: "Buscar no Instagram" }));
+  await screen.findByRole("button", { name: "Enviar ao Fluxo" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Enviar ao Fluxo" })).toBeEnabled());
+}
+
+it("mostra uma foto e salva-a", async () => {
+  const [photo] = carousel();
+  save.mockResolvedValue({ ids: ["1"], errors: [] });
+  await searchPost([photo]);
+  expect(screen.getByAltText("Prévia da foto")).toHaveAttribute("src", "blob:local");
+  fireEvent.click(screen.getByRole("button", { name: "Enviar ao Fluxo" }));
+  await screen.findByText("Foto salva na biblioteca.");
+});
+
+it("mostra os itens de um carrossel e, depois de uma falha, só envia o que faltou", async () => {
+  const files = carousel();
+  save.mockImplementationOnce(async (_files, _user, _kind, _folder, _progress, callbacks) => {
+    callbacks.onItem({ index: 0, status: "done" });
+    return { ids: ["1"], errors: [{ name: files[1].name, message: "Falha no upload." }] };
+  });
+  await searchPost(files);
+  expect(screen.getByText("3 arquivos")).toBeInTheDocument();
+  expect(screen.getAllByRole("img", { name: /Prévia do arquivo/ })).toHaveLength(3);
+  expect(screen.getByRole("link", { name: "Baixar arquivo 2" })).toHaveAttribute("download", files[1].name);
+  expect(screen.getByRole("button", { name: "Baixar tudo no computador" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Enviar ao Fluxo" }));
+  await screen.findByText("1 de 3 salvos. Falha no upload.");
+  save.mockImplementation(async (sending: File[]) => ({ ids: sending.map(file => file.name), errors: [] }));
+  fireEvent.click(screen.getByRole("button", { name: "Enviar ao Fluxo" }));
+  await screen.findByText("3 arquivos salvos na biblioteca.");
+  expect(save.mock.calls.at(-1)![0]).toEqual(files.slice(1));
 });

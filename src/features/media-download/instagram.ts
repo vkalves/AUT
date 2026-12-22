@@ -1,13 +1,13 @@
-/** Links do Instagram. Do Instagram só se baixam vídeos (Reels), pela importação que o Modo Fluxo já tinha. */
+/** Links de publicações públicas do Instagram: Reels, fotos, carrosséis e vídeos. */
 export const INSTAGRAM_LINK = /https:\/\/(?:www\.|m\.)?instagram\.com\//i;
 
 export const instagramLinkErrors: Record<string, string> = {
-  invalid_link: "Cole o link de um Reel do Instagram.",
+  invalid_link: "Cole o link de uma publicação ou de um Reel do Instagram.",
   share_link: "Este é um link de compartilhamento. Abra-o no navegador e copie o endereço que aparecer.",
   stories: "Stories só aparecem com login e não são baixados.",
 };
 
-/** Aceita /reel/, /reels/, /p/ e /tv/: um vídeo pode vir em qualquer um deles. */
+/** Aceita /reel/, /reels/, /p/ e /tv/. */
 export function parseInstagramLink(input: string): { url: string; code: string } {
   const links = input.match(/https:\/\/[^\s<>"']+/gi);
   if (links?.length !== 1 || input.length > 4096) throw new Error("invalid_link");

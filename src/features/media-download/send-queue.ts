@@ -1,12 +1,12 @@
 /**
  * Fila de envio do TikTok e do Instagram para a biblioteca do Modo Fluxo. Vive fora da página para continuar
- * a trabalhar quando a pessoa muda de tela. Todo vídeo passa por addMedia, que limpa os metadados.
+ * a trabalhar quando a pessoa muda de tela. Todo arquivo passa por addMedia, que limpa os metadados.
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 import { getTikTokVideo } from "./client";
 import { readDestination, reportToExtension, type Destination } from "./extension";
-import { getInstagramVideo } from "./instagram-client";
+import { getInstagramMedia } from "./instagram-client";
 import { isInstagramLink } from "./links";
 import { BUSY_MESSAGE } from "./tiktok";
 
@@ -16,8 +16,10 @@ export type SendItem = {
   destination: Destination;
   status: "waiting" | "working" | "done" | "error";
   detail: string;
-  /** Pedidos da extensão que esperam resposta sobre este vídeo. */
+  /** Pedidos da extensão que esperam resposta sobre este link. */
   replies: (string | undefined)[];
+  /** Itens de um carrossel já salvos: numa nova tentativa não entram outra vez. */
+  saved?: number[];
 };
 
 /**
@@ -94,7 +96,7 @@ function pump() {
     if (!item) return;
     running++;
     const mine = generation;
-    update(item.key, { status: "working", detail: "Buscando vídeo…" });
+    update(item.key, { status: "working", detail: "Buscando…" });
     void send(item.key).finally(() => {
       if (mine !== generation) return;
       running--;
@@ -112,7 +114,7 @@ async function lookupTurn(gap: number) {
   if (at > now) await wait(at - now);
 }
 
-async function download(item: SendItem, userId: string) {
+async function download(item: SendItem, userId: string): Promise<File[]> {
   const instagram = isInstagramLink(item.link);
   for (let attempt = 0; ; attempt++) {
     await lookupTurn(instagram ? queueTiming.instagramGap : queueTiming.lookupGap);
@@ -121,10 +123,10 @@ async function download(item: SendItem, userId: string) {
     try {
       if (instagram) {
         update(item.key, { detail: "Baixando do Instagram…" });
-        return await getInstagramVideo(item.link, job.signal);
+        return await getInstagramMedia(item.link, job.signal);
       }
-      return await getTikTokVideo(item.link, userId, job.signal, (bytes, total) =>
-        update(item.key, { detail: total ? `Baixando ${Math.round(bytes / total * 100)}%` : "Baixando…" }));
+      return [await getTikTokVideo(item.link, userId, job.signal, (bytes, total) =>
+        update(item.key, { detail: total ? `Baixando ${Math.round(bytes / total * 100)}%` : "Baixando…" }))];
     } catch (error) {
       if (job.signal.aborted) throw new Error("O download demorou demais. Tente novamente.");
       const text = error instanceof Error && !(error instanceof TypeError)
@@ -154,18 +156,25 @@ async function send(key: string) {
   const started = Date.now();
   let ok = false, message = "";
   try {
-    const file = await download(item, userId);
+    const files = await download(item, userId);
     const destination = await existing(userId, item.destination);
     update(key, { detail: "Limpando metadados…" });
-    const result = await addMedia([file], userId, destination.kind, destination.folder,
-      text => update(key, { detail: text.replace(/^\d+\/\d+ · /, "") }));
-    if (result.errors.length || result.ids.length !== 1) {
-      throw new Error(result.errors[0]?.message || "Confira a biblioteca antes de tentar novamente.");
-    }
+    const saved = new Set(item.saved);
+    const pending = files.flatMap((file, part) => saved.has(part) ? [] : [{ file, part }]);
+    const result = await addMedia(pending.map(entry => entry.file), userId, destination.kind, destination.folder,
+      // Num carrossel o "3/10" fica à vista.
+      text => update(key, { detail: files.length > 1 ? text : text.replace(/^\d+\/\d+ · /, "") }),
+      { onItem: state => { if (state.status === "done") saved.add(pending[state.index].part); } });
+    update(key, { saved: [...saved] });
     void cache?.invalidateQueries({ queryKey: ["ig-flows", userId] });
     void cache?.invalidateQueries({ queryKey: ["avanca-access", userId] });
+    if (result.errors.length || result.ids.length !== pending.length) {
+      const reason = result.errors[0]?.message || "Confira a biblioteca antes de tentar novamente.";
+      throw new Error(files.length > 1 ? `${saved.size} de ${files.length} salvos. ${reason}` : reason);
+    }
     ok = true;
-    message = `Salvo no Modo Fluxo: ${destination.kind === "stories" ? "Stories" : "Posts e Reels"} · ${destination.folder || "Sem pasta"}.`;
+    const place = `${destination.kind === "stories" ? "Stories" : "Posts e Reels"} · ${destination.folder || "Sem pasta"}.`;
+    message = files.length > 1 ? `Salvos ${files.length} arquivos no Modo Fluxo: ${place}` : `Salvo no Modo Fluxo: ${place}`;
     const seconds = Math.max(1, Math.round((Date.now() - started) / 1000));
     update(key, { status: "done", detail: `${message} (${seconds} s)` });
   } catch (error) {

@@ -1,8 +1,8 @@
-import { downloadPublicReel, findPublicReelVideo } from "./download.ts";
-import { parseReelUrl } from "./url.ts";
+import { downloadPublicReel, findPublicPostMedia, findPublicReelVideo } from "./download.ts";
+import { parsePostUrl, parseReelUrl } from "./url.ts";
 
 const origins = new Set(["https://www.organizafy.site", "https://organizafy.site", "https://xn--avana-1ra.online", "https://www.xn--avana-1ra.online"]);
-export function createReelImportHandler(authenticate: (token: string) => Promise<boolean>, download = downloadPublicReel, find = findPublicReelVideo) {
+export function createReelImportHandler(authenticate: (token: string) => Promise<boolean>, download = downloadPublicReel, find = findPublicReelVideo, findPost = findPublicPostMedia) {
   return async (request: Request): Promise<Response> => {
     const origin = request.headers.get("origin") || "";
     const headers = {
@@ -10,7 +10,8 @@ export function createReelImportHandler(authenticate: (token: string) => Promise
       "Access-Control-Allow-Headers": "authorization,apikey,content-type,x-client-info",
       "Access-Control-Allow-Methods": "POST,OPTIONS", "Cache-Control": "no-store", Vary: "Origin",
     };
-    const error = (code: string, status: number) => new Response(JSON.stringify({ error: code }), { status, headers: { ...headers, "Content-Type": "application/json" } });
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...headers, "Content-Type": "application/json" } });
+    const error = (code: string, status: number) => json({ error: code }, status);
     if (request.method === "OPTIONS") return new Response(null, { headers });
     if (request.method !== "POST") return error("method_not_allowed", 405);
     try {
@@ -20,11 +21,14 @@ export function createReelImportHandler(authenticate: (token: string) => Promise
       const text = await request.text();
       if (text.length > 4096) return error("invalid_reel_url", 400);
       const body = JSON.parse(text);
-      const reel = parseReelUrl(body?.url);
-      // Only the address: the browser downloads from Instagram, with no size limit of ours in between.
-      if (body?.as === "link") {
-        return new Response(JSON.stringify({ url: (await find(reel.url)).href }), { headers: { ...headers, "Content-Type": "application/json" } });
+      // Only addresses: the browser downloads from Instagram, with no size limit of ours in between.
+      // "media" is any public post (photo, carousel or video); "link" is a Reel.
+      if (body?.as === "media") {
+        const items = await findPost(parsePostUrl(body?.url).url);
+        return json({ items: items.map(item => ({ type: item.type, url: item.url.href })) });
       }
+      const reel = parseReelUrl(body?.url);
+      if (body?.as === "link") return json({ url: (await find(reel.url)).href });
       const video = await download(reel.url);
       // FunctionsClient decodes octet-stream as Blob; video/mp4 would be decoded as text.
       return new Response(video, { headers: { ...headers, "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="reel-${reel.shortcode}.mp4"`, "X-Content-Type-Options": "nosniff" } });
