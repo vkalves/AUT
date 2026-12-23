@@ -138,6 +138,24 @@ jobs:
                   # cannot reopen a completed flow or repeat an ambiguous dispatch.
                   cur.execute("SELECT public.ig_recover_publication_leases()")
                   print("Recovered expired processing leases:", cur.fetchone()[0])
+                  # Whether each administrator grant found its account. Counts
+                  # only: this log is public. The alias count means an account
+                  # exists for the same Gmail inbox, written with dots or "+".
+                  cur.execute("""
+                      SELECT COUNT(*) FILTER (WHERE granted_at IS NOT NULL) AS applied,
+                             COUNT(*) FILTER (WHERE granted_at IS NULL) AS waiting,
+                             (SELECT COUNT(*)
+                                FROM auth.users u
+                                JOIN public.avanca_admin_grants p
+                                  ON p.granted_at IS NULL
+                                 AND p.email_sha256 = encode(sha256(convert_to(
+                                       replace(split_part(split_part(lower(trim(u.email)), '@', 1), '+', 1), '.', '')
+                                       || '@gmail.com', 'utf8')), 'hex')
+                               WHERE lower(trim(u.email)) ~ '@(gmail|googlemail)[.]com$') AS alias
+                        FROM public.avanca_admin_grants
+                  """)
+                  applied, waiting, alias = cur.fetchone()
+                  print(f"Admin grants: applied={applied} waiting={waiting} waiting_with_gmail_alias={alias}")
               conn.commit()
 
           s3 = session.client("s3")
