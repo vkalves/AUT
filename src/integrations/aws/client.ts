@@ -610,16 +610,23 @@ export function createAwsClient<DB = Database>(config: AwsClientConfig) {
     }): Promise<{ data: { user: AwsUser | null; session: AwsSession | null; userConfirmed?: boolean }; error: AwsAuthError | null }> {
       const displayName = params.options?.data?.display_name;
       if (cognitoClientId) {
-        const userAttributes = [{ Name: "email", Value: params.email }];
-        if (displayName) {
-          userAttributes.push({ Name: "custom:display_name", Value: String(displayName) });
+        const emailOnly = [{ Name: "email", Value: params.email }];
+        const signUpWith = (userAttributes: Array<{ Name: string; Value: string }>) =>
+          cognitoRpc("SignUp", {
+            ClientId: cognitoClientId,
+            Username: params.email,
+            Password: params.password,
+            UserAttributes: userAttributes,
+          });
+        // `name` is a standard attribute, which an app client may write by default;
+        // a custom one needs the pool to allow it. The name is optional, so a pool
+        // that refuses it still signs the person up.
+        let { data, error } = await signUpWith(
+          displayName ? [...emailOnly, { Name: "name", Value: String(displayName) }] : emailOnly,
+        );
+        if (displayName && /unauthorized attribute/i.test(error?.message ?? "")) {
+          ({ data, error } = await signUpWith(emailOnly));
         }
-        const { data, error } = await cognitoRpc("SignUp", {
-          ClientId: cognitoClientId,
-          Username: params.email,
-          Password: params.password,
-          UserAttributes: userAttributes,
-        });
         if (error) return { data: { user: null, session: null }, error };
         const user: AwsUser = {
           id: String(data.UserSub || crypto.randomUUID()),
