@@ -26,17 +26,21 @@ export type AnalyticsReport = {
     profile?: AccountProfile | null;
     overview?: AccountInsights | null;
     followers_history?: FollowerHistoryPoint[];
+    /** Só no aparelho: a conta ainda não respondeu nesta primeira consulta. */
+    loading?: boolean;
   }[];
   checked_at: string;
 };
 
 export async function fetchAnalyticsReport(
   allPages = false,
+  onProgress?: (partial: AnalyticsReport) => void,
 ): Promise<AnalyticsReport> {
   const report = await publisherRequest<
     AnalyticsReport & { metadata_only?: boolean }
   >("analytics", { list_only: true });
   if (report.metadata_only) {
+    const pending = new Set(report.accounts.map((account) => account.account_id));
     for (let start = 0; start < report.accounts.length; start += 3) {
       await Promise.all(
         report.accounts.slice(start, start + 3).map(async (account, index) => {
@@ -57,6 +61,13 @@ export async function fetchAnalyticsReport(
               complete: false,
             };
           }
+          pending.delete(account.account_id);
+          onProgress?.({
+            ...report,
+            accounts: report.accounts.map((item) =>
+              pending.has(item.account_id) ? { ...item, loading: true } : item
+            ),
+          });
         }),
       );
     }
@@ -94,6 +105,7 @@ export function useInstagramAnalytics(
   userId: string | undefined,
   enabled = true,
   refreshInterval?: number,
+  { progressive = false }: { progressive?: boolean } = {},
 ) {
   const cache = useQueryClient();
   const [loadingMore, setLoadingMore] = useState(false);
@@ -103,11 +115,22 @@ export function useInstagramAnalytics(
     queryFn: async () => {
       const allPages = fullRefresh.current;
       fullRefresh.current = false;
-      const fresh = await fetchAnalyticsReport(allPages);
-      const previous = cache.getQueryData<AnalyticsReport>([
-        "ig-analytics",
-        userId,
-      ]);
+      const key = ["ig-analytics", userId];
+      const previous = cache.getQueryData<AnalyticsReport>(key);
+      // Na primeira carga, cada conta aparece assim que responde.
+      const publish = progressive && (!previous || previous.accounts.some((account) => account.loading))
+        ? (partial: AnalyticsReport) => {
+          cache.setQueryData<AnalyticsReport>(key, {
+            ...partial,
+            accounts: partial.accounts.map((account) =>
+              (account.loading &&
+                previous?.accounts.find((item) => item.account_id === account.account_id && !item.loading)) ||
+              account
+            ),
+          });
+        }
+        : undefined;
+      const fresh = await fetchAnalyticsReport(allPages, publish);
       if (!previous) return fresh;
       return {
         ...fresh,
@@ -115,7 +138,7 @@ export function useInstagramAnalytics(
           const old = previous.accounts.find((item) =>
             item.account_id === account.account_id
           );
-          if (!old) return account;
+          if (!old || old.loading) return account;
           // Preserve previously loaded metrics if a poll or refresh hits a transient error/rate limit.
           if (account.unavailable && !old.unavailable) return old;
           const preservedMeta = {
