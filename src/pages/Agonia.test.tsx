@@ -3,13 +3,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
-const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "visual-qa", email: "qa@example.test", user_metadata: { display_name: "Teste" } }, signOut: vi.fn() }) }));
 vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/api")>(),
   listAccounts: vi.fn().mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]),
   connections: vi.fn().mockResolvedValue([{ account_id: "a", paused: false, reconnect_required: false }]),
   listPosts: vi.fn().mockResolvedValue([]), listQueuePosts: vi.fn().mockResolvedValue([]), savePost: mocks.save, publisherRequest: mocks.request, uploadMedia: mocks.upload,
+  queueCounts: mocks.counts, cancelAllScheduled: mocks.cancelAll,
 }));
 vi.mock("@/features/instagram-publisher/flows-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/flows-api")>(),
@@ -33,7 +34,7 @@ function show(section: string) {
     <Route path="/avanca" element={<h1>Dashboard</h1>} />
   </Routes></MemoryRouter></QueryClientProvider>);
 }
-beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockResolvedValue({}); });
+beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockResolvedValue({}); mocks.counts.mockRejectedValue(new Error("sem servidor")); });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); });
 
 describe("Avança — controles dos fluxos existentes", () => {
@@ -124,6 +125,19 @@ describe("Avança — controles dos fluxos existentes", () => {
     expect(screen.getByRole("link", { name: "Novo Reel" })).toHaveAttribute("href", "/avanca/reels-new");
     expect(screen.getByRole("link", { name: "Novo Story" })).toHaveAttribute("href", "/avanca/stories");
     expect(screen.getByRole("button", { name: "Apagar registros" })).toBeDisabled();
+  });
+  it("mostra os totais do servidor e só cancela a fila inteira depois de confirmar", async () => {
+    mocks.counts.mockResolvedValue({ scheduled: 1840, published: 5200, published_today: 310, failed: 4, cancelled: 2 });
+    mocks.cancelAll.mockResolvedValue(1840);
+    show("scheduled");
+    const button = screen.getByRole("button", { name: "Apagar registros" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText("Cancelar os 1840 agendamentos da fila?")).toBeInTheDocument();
+    expect(mocks.cancelAll).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar agendamentos" }));
+    await waitFor(() => expect(mocks.cancelAll).toHaveBeenCalledWith([], "visual-qa"));
   });
   it("salva configurações pela mesma persistência e recupera os valores", async () => {
     show("settings");

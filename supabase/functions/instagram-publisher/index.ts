@@ -991,7 +991,9 @@ Deno.serve(async (req) => {
       try { partition = workerPartition(body); } catch { return reply({ error: "invalid_worker_partition" }, 400); }
       const result = await drainQueue(() => processJob(partition, deadline), {
         concurrency: 8,
-        maxJobs: 200,
+        // Checking a video still being processed is a cheap step and goes first.
+        // The time budget ends the tick; this cap must not leave new videos waiting.
+        maxJobs: 600,
         budgetMs: Math.max(0, Math.min(55_000, deadline - Date.now() - 30_000)),
       });
       console.info(JSON.stringify({ event: "publisher_tick", platform: "instagram", ...partition, ...result }));
@@ -1887,6 +1889,29 @@ Deno.serve(async (req) => {
       );
       if (!rows?.length) return reply({ error: "cannot_cancel" }, 409);
       return reply({ ok: true });
+    }
+    if (body.action === "cancel_scheduled") {
+      // The whole queue in one statement, not only the rows the screen loaded.
+      const rows = checked(
+        await db
+          .from("ig_publication_jobs")
+          .update({ status: "cancelled", error_code: "user_cancelled" })
+          .eq("user_id", user.id)
+          .eq("status", "scheduled")
+          .select("id"),
+      );
+      return reply({ ok: true, cancelled: rows?.length ?? 0 });
+    }
+    if (body.action === "queue_counts") {
+      const since = Date.parse(body.since);
+      return reply(
+        checked(
+          await db.rpc("ig_queue_counts", {
+            p_user: user.id,
+            p_since: new Date(Number.isFinite(since) ? since : Date.now() - 86_400_000).toISOString(),
+          }),
+        ),
+      );
     }
     if (body.action === "shared_flow_progress") {
       return reply(

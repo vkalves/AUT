@@ -451,5 +451,5 @@ export async function handler(
   }
   const req = eventToFetchRequest(event);
   const res = await handleHttpRequest(req);
-  return fetchResponseToResult(res);
+  return fetchResponseToResult(res, req.headers.get("accept-encoding") ?? "");
 }

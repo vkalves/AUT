@@ -2,6 +2,7 @@ import { readPages } from "../../../supabase/functions/instagram-publisher/queue
 import { storage } from '@/lib/storage';
 import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
 import { validatePost, type Post } from "./model";
+import { chunks } from "./chunks";
 import { cleanMedia } from "@/features/x/clean-media";
 import { getFilePoster, seedVideoPoster } from "./video-poster";
 import {
@@ -272,6 +273,32 @@ export async function savePost(post: Omit<Post, "created_at" | "updated_at">) {
   const { error } = await db.from("instagram_publication_drafts").upsert(clean);
   if (error) throw new Error("Não foi possível salvar o rascunho.");
 }
+export type QueueCounts = Record<
+  "scheduled" | "scheduled_today" | "queued_accounts" | "published" | "published_today" | "failed" | "cancelled",
+  number
+>;
+
+/** Server totals of the whole queue; `listQueuePosts` only brings the first rows. */
+export async function queueCounts(): Promise<QueueCounts> {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const counts = await publisherRequest<QueueCounts>("queue_counts", { since: today.toISOString() });
+  if (typeof counts?.scheduled !== "number") throw new Error("queue_counts_unavailable");
+  return counts;
+}
+
+/** Cancels every scheduled post: all flow and single jobs, plus the scheduled drafts given. */
+export async function cancelAllScheduled(drafts: Post[], userId: string): Promise<number> {
+  const { cancelled } = await publisherRequest<{ cancelled: number }>("cancel_scheduled");
+  let total = cancelled;
+  for (const draft of drafts) {
+    if (draft.source !== "draft" || draft.status !== "scheduled") continue;
+    await cancelPost(draft, userId);
+    total++;
+  }
+  return total;
+}
+
 export async function cancelPost(post: Post, userId: string) {
   if (post.source === "job") {
     await publisherRequest("cancel", { id: post.id });
@@ -294,24 +321,24 @@ export async function listAccounts(
 ): Promise<PublisherAccount[]> {
   const links = await connections();
   if (!links.length) return [];
-  const accountIds = links.map((c) => c.account_id);
-  const withFolder = await db
-    .from("instagram_accounts")
-    .select("id,user_id,username,avatar_url,created_at,notes,folder")
-    .eq("user_id", userId)
-    .in("id", accountIds)
-    .order("username");
-  if (!withFolder.error && withFolder.data) {
-    return withFolder.data;
+  const groups = chunks(links.map((c) => c.account_id));
+  async function read(columns: string) {
+    const pages = await Promise.all(groups.map((ids) =>
+      db
+        .from("instagram_accounts")
+        .select(columns)
+        .eq("user_id", userId)
+        .in("id", ids)
+        .order("username")));
+    if (pages.some((page) => page.error || !page.data)) return null;
+    const rows = pages.flatMap((page) => page.data as unknown as PublisherAccount[]);
+    return groups.length > 1 ? rows.sort((a, b) => a.username.localeCompare(b.username)) : rows;
   }
-  const fallback = await db
-    .from("instagram_accounts")
-    .select("id,user_id,username,avatar_url,created_at,notes")
-    .eq("user_id", userId)
-    .in("id", accountIds)
-    .order("username");
-  if (fallback.error) throw new Error("Não foi possível carregar as contas.");
-  return fallback.data;
+  // Older databases have no folder column.
+  const accounts = await read("id,user_id,username,avatar_url,created_at,notes,folder") ??
+    await read("id,user_id,username,avatar_url,created_at,notes");
+  if (!accounts) throw new Error("Não foi possível carregar as contas.");
+  return accounts;
 }
 
 function cleanFolderName(folder: string): string {
@@ -371,12 +398,15 @@ export async function saveAccountsFolderBatch(
 ): Promise<boolean> {
   if (!userId || !accountIds.length) return false;
   try {
-    const { error } = await db
-      .from("instagram_accounts")
-      .update({ folder: cleanFolderName(folder) })
-      .eq("user_id", userId)
-      .in("id", accountIds);
-    return !error;
+    for (const ids of chunks(accountIds)) {
+      const { error } = await db
+        .from("instagram_accounts")
+        .update({ folder: cleanFolderName(folder) })
+        .eq("user_id", userId)
+        .in("id", ids);
+      if (error) return false;
+    }
+    return true;
   } catch {
     return false;
   }
