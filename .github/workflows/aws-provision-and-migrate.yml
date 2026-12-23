@@ -461,6 +461,69 @@ jobs:
                       )
               except Exception as probe_err:
                   print("Live Meta probe skipped:", type(probe_err).__name__)
+
+          # The open flows of the login that has its own robot. This log is public:
+          # numbers and error codes only, never a name, a profile or an id.
+          try:
+              with psycopg.connect(db_url, connect_timeout=15, sslmode="require") as conn, conn.cursor() as cur:
+                  cur.execute("""
+                      WITH mine AS (
+                        SELECT f.id, f.state, f.last_error, f.settings, f.created_at
+                          FROM public.ig_flows f
+                         WHERE f.user_id = ANY(public.ig_dedicated_robot_owners())
+                           AND f.state IN ('active', 'paused')
+                      ), accounts AS (
+                        SELECT m.id AS flow_id, a.id::uuid AS account_id,
+                               CASE WHEN c.account_id IS NULL THEN 'disconnected'
+                                    WHEN c.paused THEN 'paused'
+                                    WHEN c.reconnect_required THEN 'reconnect'
+                                    WHEN h.state IN ('reconnect', 'permissions', 'unavailable') THEN h.state
+                                    WHEN c.publish_retry_at > now() THEN 'waiting for Meta'
+                                    ELSE 'ready' END AS situation,
+                               q.pending, q.last_post
+                          FROM mine m
+                          CROSS JOIN LATERAL jsonb_array_elements_text(m.settings->'accountIds') a(id)
+                          LEFT JOIN public.ig_publisher_connections c ON c.account_id = a.id::uuid
+                          LEFT JOIN public.ig_account_health h ON h.account_id = a.id::uuid
+                          LEFT JOIN LATERAL (
+                            SELECT COUNT(*) FILTER (WHERE j.status IN ('scheduled', 'processing')) AS pending,
+                                   MAX(j.published_at) AS last_post
+                              FROM public.ig_publication_jobs j
+                             WHERE j.flow_id = m.id AND j.account_id = a.id::uuid
+                          ) q ON true
+                      )
+                      SELECT jsonb_build_object(
+                        'state', m.state, 'last_error', m.last_error,
+                        'schedule', COALESCE(m.settings->>'schedule', 'gap'), 'gap_minutes', m.settings->'gapMinutes',
+                        'repeat', COALESCE(m.settings->>'repeat', 'once'),
+                        'accounts', (SELECT jsonb_object_agg(x.situation, x.n) FROM (
+                            SELECT situation, COUNT(*) AS n FROM accounts WHERE flow_id = m.id GROUP BY 1) x),
+                        'ready_without_queue', (SELECT COUNT(*) FROM accounts
+                            WHERE flow_id = m.id AND situation = 'ready' AND pending = 0),
+                        'ready_never_posted', (SELECT COUNT(*) FROM accounts
+                            WHERE flow_id = m.id AND situation = 'ready' AND last_post IS NULL),
+                        'ready_oldest_last_post_min', (SELECT ROUND(EXTRACT(EPOCH FROM now() - MIN(last_post)) / 60)
+                            FROM accounts WHERE flow_id = m.id AND situation = 'ready'),
+                        'jobs', (SELECT jsonb_build_object(
+                            'scheduled', COUNT(*) FILTER (WHERE status = 'scheduled'),
+                            'due_now', COUNT(*) FILTER (WHERE status = 'scheduled' AND scheduled_at <= now()),
+                            'processing', COUNT(*) FILTER (WHERE status = 'processing'),
+                            'published', COUNT(*) FILTER (WHERE status = 'published'),
+                            'published_24h', COUNT(*) FILTER (WHERE status = 'published' AND published_at > now() - interval '24 hours'),
+                            'minutes_since_last_post', ROUND(EXTRACT(EPOCH FROM now() - MAX(published_at)) / 60),
+                            'minutes_to_next', ROUND(EXTRACT(EPOCH FROM MIN(scheduled_at) FILTER (WHERE status = 'scheduled') - now()) / 60))
+                            FROM public.ig_publication_jobs WHERE flow_id = m.id),
+                        'errors', (SELECT jsonb_object_agg(e.k, e.n) FROM (
+                            SELECT status || ':' || error_code AS k, COUNT(*) AS n FROM public.ig_publication_jobs
+                             WHERE flow_id = m.id AND error_code IS NOT NULL GROUP BY 1) e))
+                        FROM mine m ORDER BY m.created_at
+                  """)
+                  reports = [row[0] for row in cur.fetchall()]
+                  print(f"Dedicated robot flows open: {len(reports)}")
+                  for number, report in enumerate(reports, 1):
+                      print(f"Dedicated robot flow {number}:", json.dumps(report))
+          except Exception as error:
+              print("Dedicated robot flow report skipped:", type(error).__name__)
           PY
       - name: Provision AWS Stack (Cognito, RDS PostgreSQL, S3, API Gateway, Secrets Manager)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'deploy-backend' }}
