@@ -56,11 +56,15 @@ requisição ao banco. Os lotes ficam numa tabela privada e a transação final 
 libera o fluxo completo. Uma falha na preparação não cria uma fila parcial.
 Lotes abandonados expiram após 24 horas.
 
-O worker executa até quatro tarefas em paralelo entre contas, com orçamento de
-45 segundos para iniciar trabalho e até 24 tentativas por chamada do cron. O
+O worker executa até oito tarefas em paralelo entre contas, com orçamento de
+55 segundos para iniciar trabalho e até 600 tentativas por chamada do cron. O
 índice único parcial permite apenas uma tarefa `processing` por conta, inclusive
 com chamadas sobrepostas. A aquisição bloqueia também a conexão da conta com
 `SKIP LOCKED`. O intervalo e o descanso de cada fluxo continuam valendo.
+
+A aquisição escolhe primeiro o vídeo que a Meta já recebeu e só depois prepara
+um novo, para a preparação não ocupar o lugar das publicações quando há muitas
+contas na fila.
 
 Falhas temporárias antes da publicação voltam à fila com espera exponencial e
 variação aleatória. Uma interrupção antes de `publish_started` é recuperável;
