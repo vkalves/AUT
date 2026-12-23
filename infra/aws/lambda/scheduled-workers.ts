@@ -10,6 +10,8 @@ type Schedule = {
   deadlineMs: number;
   // Which slice of the accounts this invocation publishes. Absent: all of them.
   partition?: { shard: number; shards: number };
+  // An extra robot, only for the logins that have one: it publishes and nothing else.
+  dedicated?: boolean;
 };
 
 export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewayV2Result> {
@@ -55,14 +57,15 @@ export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewa
 
   const { shard, shards } = schedule.partition ?? { shard: 0, shards: 1 };
   // With several robots, the work that is not split by account runs only once.
-  const first = shard === 0;
+  const first = shard === 0 && !schedule.dedicated;
   const tasks: Promise<void>[] = [];
   if (workerKey) {
     // The SQL claim and final dispatch both enforce the current schedule and
     // account state. A slow reconciliation must never consume the worker's
     // time budget. Leases coordinate overlapping EventBridge invocations.
     tasks.push(
-      invoke("instagram_publisher", schedule.publisher, "instagram-publisher", { action: "worker", shard, shards }),
+      invoke("instagram_publisher", schedule.publisher, "instagram-publisher",
+        schedule.dedicated ? { action: "worker", dedicated: true } : { action: "worker", shard, shards }),
     );
     if (first) tasks.push(
       invoke("maintenance", schedule.publisher, "instagram-publisher", { action: "maintenance" }),

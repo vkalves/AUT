@@ -91,11 +91,61 @@ describe("claim with many connected accounts", () => {
     expect(await claim()).toBeUndefined();
   });
 
+  it("the dedicated robot takes only the work of a listed login, and nobody's when none is listed", async () => {
+    const other = "10000000-0000-4000-8000-000000000002";
+    const account = "20000000-0000-4000-8000-0000000000b1";
+    const flowId = "30000000-0000-4000-8000-0000000000b1";
+    await db.query("insert into auth.users(id,email) values($1,'Extra@Test')", [other]);
+    await db.query(
+      `insert into avanca_account_approvals(user_id,status) values($1,'approved')
+       on conflict (user_id) do update set status='approved'`, [other]);
+    await db.query("insert into instagram_accounts(id,user_id,username,name) values($1,$2,'extra','extra')", [account, other]);
+    await db.query("insert into vault.secrets(id,secret) values($1,'token')", [account]);
+    await db.query(
+      "insert into ig_publisher_connections(account_id,user_id,graph_id,secret_id,provider) values($1,$2,'200',$1,'instagram')",
+      [account, other]);
+    await db.query(
+      `insert into ig_flows(id,user_id,name,settings) values($1,$2,'extra','{"schedule":"gap","gapMinutes":30}')`,
+      [flowId, other]);
+    await insert({ account: accounts[0], url: "everyone", minutesLate: 10 });
+    await db.query(
+      `insert into ig_publication_jobs(id,user_id,account_id,caption,format,media_urls,scheduled_at,next_attempt_at,flow_id,status,flow_cycle)
+       values(gen_random_uuid(),$1,$2,'','Reel',array['storage://x/extra.mp4'],now()-interval '1 minute',now()-interval '1 minute',$3,'scheduled',1)`,
+      [other, account, flowId]);
+    const dedicated = async () =>
+      (await db.query<{ account_id: string }>("select account_id from ig_claim_job_dedicated(gen_random_uuid())")).rows[0];
+
+    // The login is not listed yet: the extra robot must not fall back to everyone.
+    expect(await dedicated()).toBeUndefined();
+
+    await db.query("insert into avanca_dedicated_robots values(encode(sha256(convert_to('extra@test','utf8')),'hex'))");
+    expect((await dedicated()).account_id).toBe(account);
+    expect(await dedicated()).toBeUndefined();
+    // The main robot still serves everyone else.
+    expect((await claim()).account_id).toBe(accounts[0]);
+    expect(await claim()).toBeUndefined();
+
+    // Through the publisher, as the scheduled event calls it.
+    await db.exec("update ig_publication_jobs set status='scheduled', lock_token=null, locked_at=null");
+    await db.exec("create or replace function ig_worker_key() returns text language sql as $$ select 'test-key' $$");
+    // The publisher registers its handler when first loaded: load it again for each harness.
+    vi.resetModules();
+    const publisher = await flowWorkerHarness(db, owner);
+    expect(await publisher.tick("worker", Date.now() + 120_000, { dedicated: true })).toMatchObject({ errors: 0 });
+    const touched = await db.query<{ account_id: string }>(
+      "select account_id from ig_publication_jobs where status<>'scheduled' or container_id is not null");
+    expect(touched.rows.map((row) => row.account_id)).toEqual([account]);
+    vi.unstubAllGlobals();
+    await db.exec("delete from avanca_dedicated_robots where email_sha256=encode(sha256(convert_to('extra@test','utf8')),'hex')");
+  });
+
   it("counts and cancels the whole queue through the publisher, not only a loaded page", async () => {
     for (let n = 0; n < 310; n++) {
       // Negative lateness: due in the future.
       await insert({ account: accounts[n % 3], url: `q${n}`, minutesLate: -60 - n });
     }
+    // The publisher registers its handler when first loaded: load it again for each harness.
+    vi.resetModules();
     const publisher = await flowWorkerHarness(db, owner);
     const counts = () => publisher.request({ action: "queue_counts", since: new Date().toISOString() });
 

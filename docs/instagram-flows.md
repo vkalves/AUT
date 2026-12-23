@@ -62,6 +62,12 @@ O worker executa até oito tarefas em paralelo entre contas, com orçamento de
 com chamadas sobrepostas. A aquisição bloqueia também a conexão da conta com
 `SKIP LOCKED`. O intervalo e o descanso de cada fluxo continuam valendo.
 
+Há um segundo disparo por minuto para um robô extra, que só publica os envios
+dos logins listados em `avanca_dedicated_robots` (pelo SHA-256 do e-mail em
+minúsculas, porque o repositório é público). Ele não faz manutenção nem monitor.
+Para desligar, remova a linha na migração e apague-a do banco, ou retire o alvo
+`avanca-lambda-worker-dedicated` da regra do EventBridge.
+
 A aquisição escolhe primeiro o vídeo que a Meta já recebeu e só depois prepara
 um novo, para a preparação não ocupar o lugar das publicações quando há muitas
 contas na fila.

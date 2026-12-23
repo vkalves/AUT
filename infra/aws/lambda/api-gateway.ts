@@ -353,6 +353,7 @@ export async function handleRestRequest(
         "get_public_media",
         "ig_claim_job",
         "ig_claim_job_partition",
+        "ig_claim_job_dedicated",
         "ig_campaign_due",
         "ig_campaign_progress",
         "ig_claim_health_checks",
