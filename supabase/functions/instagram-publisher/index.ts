@@ -27,7 +27,8 @@ import { type Draft, mediaParams, trialFormatAllowed, validate } from "./model.t
 import { buildFlowJobs, loopSplitOrder, type FlowInput, type LibraryMedia } from "./flow.ts";
 import { drainQueue, readPages, stageJobs } from "./queue.ts";
 import { publishContainer } from "./publication.ts";
-import { GraphFailure, canRetryBeforePublication, quotaExhausted, temporaryGraphFailure } from "./publication-policy.ts";
+import { GraphFailure, accountBlocked, canRetryBeforePublication, quotaExhausted, temporaryGraphFailure } from "./publication-policy.ts";
+import { refreshInstagramToken } from "./token-refresh.ts";
 import { campaignMediaUrl } from "../instagram-media/token.ts";
 import {
   checkProfile,
@@ -621,6 +622,29 @@ async function reconcilePublications(deadline: number) {
     }
   }));
 }
+// Renew every Instagram Login token in its last 30 days. Best effort: a failure
+// keeps the current token and tries again the next day.
+async function refreshTokens() {
+  const now = Date.now();
+  const at = (days: number) => new Date(now + days * 86_400_000).toISOString();
+  const due = checked(await db.from("ig_publisher_connections").select("account_id,secret_id")
+    .eq("provider", "instagram").eq("reconnect_required", false)
+    .gt("token_expires_at", at(0)).lte("token_expires_at", at(30)).lte("token_refresh_at", at(0))
+    .order("token_expires_at").limit(5)) ?? [];
+  await Promise.all(due.map(async (row) => {
+    try {
+      checked(await db.from("ig_publisher_connections").update({ token_refresh_at: at(1) }).eq("account_id", row.account_id));
+      const token = checked(await db.rpc("ig_vault_read", { p_id: row.secret_id }));
+      if (!token) return;
+      const fresh = await refreshInstagramToken(token);
+      checked(await db.rpc("ig_save_refreshed_token", {
+        p_account: row.account_id, p_old: token, p_token: fresh.token, p_expires: fresh.expiresAt,
+      }));
+    } catch {
+      console.error("instagram_token_refresh_failed", row.account_id);
+    }
+  }));
+}
 async function maintenance(deadline: number) {
   // Dispatch may start zero workers when the last job was interrupted.
   checked(await db.rpc("ig_recover_publication_leases"));
@@ -631,6 +655,10 @@ async function maintenance(deadline: number) {
   checked(await db.rpc("ig_realign_flow_queue"));
   await advanceCampaigns(deadline);
   if (Date.now() + 5000 >= deadline) return;
+  if (Date.now() + 25_000 < deadline) {
+    try { await refreshTokens(); }
+    catch { console.error("instagram_token_refresh_check_failed"); }
+  }
   // Delete only abandoned preparation, never queued publications.
   checked(
     await db.from("ig_flow_job_batches").delete().lt(
@@ -884,23 +912,30 @@ async function processJob(partition: WorkerPartition, deadline: number, dedicate
         includePermissions: true,
       });
     }
-    const transient = canRetryBeforePublication(err, code, publishing);
-    const retryDelay = code === "worker_deadline" || code === "container_EXPIRED"
+    const blocked = accountBlocked(err);
+    // Meta could not process the video. Nothing was published, so send it once
+    // more from scratch before giving up on it.
+    const rebuild = !publishing && (code === "container_EXPIRED" ||
+      (["container_ERROR", "media_processing_timeout"].includes(code) && job.error_code !== code));
+    const transient = rebuild || canRetryBeforePublication(err, code, publishing);
+    const retryDelay = blocked
+      ? 3_600_000
+      : code === "worker_deadline" || code === "container_EXPIRED"
       ? 15_000
       : Math.min(900_000, 30_000 * 2 ** Math.min(job.attempts, 5)) + Math.floor(Math.random() * 10_000);
     const retryAt = new Date(Date.now() + retryDelay).toISOString();
-    if (code === "meta_4") {
+    if (code === "meta_4" && !blocked) {
       checked(await db.rpc("ig_defer_publication_app", { p_account: job.account_id, p_retry_at: retryAt }));
-    } else if (["meta_17", "meta_32", "meta_613", "meta_429"].includes(code)) {
+    } else if (blocked || ["meta_17", "meta_32", "meta_613", "meta_429"].includes(code)) {
       checked(await db.from("ig_publisher_connections").update({ publish_retry_at: retryAt }).eq("account_id", job.account_id));
     }
     const details = err instanceof GraphFailure ? err.details : null;
     console.warn(JSON.stringify({ event: "instagram_publication_error", job_id: job.id, account_id: job.account_id, code, publishing, details }));
     await update({
       status: publishing ? "uncertain" : transient ? "scheduled" : "failed",
-      error_code: code,
+      error_code: blocked && !publishing ? "account_restricted" : code,
       last_error_details: details,
-      ...(transient && code === "container_EXPIRED"
+      ...(rebuild
         ? { container_id: null, container_created_at: null, container_checks: 0 }
         : {}),
       ...(transient

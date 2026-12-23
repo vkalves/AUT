@@ -44,11 +44,22 @@ export function temporaryGraphFailure(error: unknown) {
   return transient || http_status === 408 || http_status === 429 || http_status >= 500;
 }
 
+// Meta refuses the account, not the video: restricted or pending a check (25),
+// blocked by policy (368), one account suspected of spam (4 with this subcode, not
+// the app limit), or a profile this token no longer reaches. Trying the next video
+// would only lose it too, and no other account is affected.
+export function accountBlocked(error: unknown) {
+  if (!(error instanceof GraphFailure)) return false;
+  const { code, subcode, stage } = error.details;
+  return code === 25 || code === 368 || (code === 4 && subcode === 2207051) ||
+    (code === 100 && subcode === 33 && stage === "create_media");
+}
+
 export function canRetryBeforePublication(error: unknown, code: string, publishStarted: boolean) {
   // Never infer that a failed response means media_publish was not accepted.
   // Safe retries before that boundary do not permanently discard media after 30 calls.
   if (publishStarted) return false;
-  if (retryable.has(code) || /^meta_2\d\d$/.test(code)) return true;
+  if (retryable.has(code) || /^meta_2\d\d$/.test(code) || accountBlocked(error)) return true;
   return temporaryGraphFailure(error);
 }
 

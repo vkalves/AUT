@@ -9,6 +9,10 @@ describe("actionable publication waiting states", () => {
   it("directs expired connections to reconnect before resuming a flow", () => {
     expect(publicationWait(post, { state: "paused" }, { account_id: "a", paused: false, reconnect_required: true })).toMatch(/Reconecte/);
   });
+  it("tells the owner what to do when Meta refuses the account", () => {
+    expect(publicationWait({ ...post, error_code: "account_restricted", next_attempt_at: new Date(Date.now() + 3_600_000).toISOString() }))
+      .toMatch(/Abra o Instagram/);
+  });
   it("distinguishes an overdue queue, video processing, quota, and ambiguous publication", () => {
     expect(publicationWait(post)).toMatch(/intervalo da conta/);
     expect(publicationWait({ ...post, status: "processing" })).toMatch(/Preparando mídia/);
