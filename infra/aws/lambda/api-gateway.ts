@@ -8,6 +8,8 @@
  * 3. /functions/v1/* -> AWS Lambda Web Request/Response adapter for all 12 application functions
  */
 
+import { gzipSync } from "node:zlib";
+
 export interface SqlExecutor {
   query<T = Record<string, unknown>>(
     sql: string,
@@ -574,7 +576,11 @@ export function eventToFetchRequest(event: ApiGatewayV2Event): Request {
   return new Request(url, { method, headers, body });
 }
 
-export async function fetchResponseToResult(response: Response): Promise<ApiGatewayV2Result> {
+// A Lambda response is limited to 6 MB. Reports of many accounts pass that as plain
+// JSON, but repeat the same ids and compress very well.
+const COMPRESS_FROM = 100_000;
+
+export async function fetchResponseToResult(response: Response, acceptEncoding = ""): Promise<ApiGatewayV2Result> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => {
     headers[key] = value;
@@ -607,6 +613,18 @@ export async function fetchResponseToResult(response: Response): Promise<ApiGate
     };
   }
   const body = await response.text();
+  if (body.length > COMPRESS_FROM && /\bgzip\b/i.test(acceptEncoding) && !headers["content-encoding"]) {
+    return {
+      statusCode: response.status,
+      headers: {
+        ...headers,
+        "content-encoding": "gzip",
+        vary: headers.vary ? `${headers.vary}, Accept-Encoding` : "Accept-Encoding",
+      },
+      body: gzipSync(body).toString("base64"),
+      isBase64Encoded: true,
+    };
+  }
   return {
     statusCode: response.status,
     headers,

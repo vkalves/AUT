@@ -9,7 +9,7 @@ export default function AccountViews() {
           <div className="eyebrow">Instagram</div>
           <h1 className="page-title">Métricas</h1>
           <p className="page-subtitle">
-            Visualizações, curtidas e seguidores em tempo real por pasta e conta.
+            Desempenho, engajamento, seguidores e melhores horários por pasta e conta.
           </p>
         </div>
       </header>

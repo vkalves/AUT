@@ -44,6 +44,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import "@/features/instagram-publisher/accounts-clean.css";
 import { useAuth } from "@/contexts/AuthContext";
 import { loadAccountPhotos } from "@/features/instagram-publisher/account-api";
@@ -66,8 +70,10 @@ import {
   loadFlowData,
 } from "@/features/instagram-publisher/flows-api";
 import {
+  cancelAllScheduled,
   cancelPost,
   connections,
+  queueCounts,
   listAccounts,
   listQueuePosts,
   publisherRequest,
@@ -257,6 +263,40 @@ export default function Agonia() {
   const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
   const links = useMemo(() => linksQuery.data ?? [], [linksQuery.data]);
   const posts = useMemo(() => postsQuery.data ?? [], [postsQuery.data]);
+  // The lists only bring the first rows; with many accounts the totals come from the server.
+  const countsQuery = useQuery({
+    queryKey: ["instagram-publisher", user?.id, "counts"],
+    queryFn: queueCounts,
+    enabled: !!user,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const totals = useMemo(() => {
+    const server = countsQuery.data;
+    const today = new Date().toLocaleDateString("sv-SE");
+    const tally = (list: Post[]) => ({
+      scheduled: list.filter((p) => p.status === "scheduled" || p.status === "processing").length,
+      published: list.filter((p) => p.status === "published").length,
+      published_today: list.filter((p) => p.status === "published" && (p.published_at || p.scheduled_at) &&
+        new Date(p.published_at || p.scheduled_at!).toLocaleDateString("sv-SE") === today).length,
+      failed: list.filter((p) => p.status === "failed" || p.status === "uncertain").length,
+      cancelled: list.filter((p) => p.status === "cancelled").length,
+      active: list.filter((p) => p.status !== "cancelled").length,
+    });
+    if (!server) return tally(posts);
+    // Drafts are not jobs: the server totals do not include them.
+    const drafts = tally(posts.filter((p) => p.source === "draft"));
+    return {
+      scheduled: server.scheduled + drafts.scheduled,
+      published: server.published + drafts.published,
+      published_today: server.published_today + drafts.published_today,
+      failed: server.failed + drafts.failed,
+      cancelled: server.cancelled + drafts.cancelled,
+      active: server.scheduled + server.published + server.failed + drafts.active,
+    };
+  }, [countsQuery.data, posts]);
+  const [confirmCancelAll, setConfirmCancelAll] = useState(false);
+  const [cancellingAll, setCancellingAll] = useState(false);
 
   const photoQueryKey = ["instagram-account-photos", user?.id, accounts.map((a) => a.id).join(",")];
   const [photoRefreshBusy, setPhotoRefreshBusy] = useState(false);
@@ -562,13 +602,10 @@ export default function Agonia() {
     const scheduled = posts.filter(
       (p) => p.status === "scheduled" || p.status === "processing",
     );
-    const failed = posts.filter(
-      (p) => p.status === "failed" || p.status === "uncertain",
-    );
     return {
       connected: accounts.length,
-      scheduled: scheduled.length,
-      failed: failed.length,
+      scheduled: totals.scheduled,
+      failed: totals.failed,
       nextPosts: [...scheduled]
         .sort(
           (a, b) =>
@@ -577,7 +614,7 @@ export default function Agonia() {
         )
         .slice(0, 6),
     };
-  }, [accounts.length, posts]);
+  }, [accounts.length, posts, totals]);
 
   const [dashPeriod, setDashPeriod] = useState<DashboardPeriod>("today");
   const dashPeriodLabel = { today: "Hoje", yesterday: "Ontem", "7d": "7 dias" }[dashPeriod];
@@ -2677,22 +2714,10 @@ export default function Agonia() {
               <button
                 type="button"
                 className="button button-danger"
-                disabled={stats.scheduled === 0}
-                onClick={async () => {
-                  if (!user) return;
-                  const pending = posts.filter((p) => p.status === "scheduled");
-                  for (const post of pending) {
-                    try {
-                      await cancelPost(post, user.id);
-                    } catch {
-                      /* ignore */
-                    }
-                  }
-                  await refreshAll();
-                  toast.success("Registros agendados cancelados.");
-                }}
+                disabled={stats.scheduled === 0 || cancellingAll}
+                onClick={() => setConfirmCancelAll(true)}
               >
-                <Trash2 className="h-4 w-4" /> Apagar registros
+                <Trash2 className="h-4 w-4" /> {cancellingAll ? "Cancelando…" : "Apagar registros"}
               </button>
             </div>
           </header>
@@ -2787,12 +2812,12 @@ export default function Agonia() {
                   </div>
                   <div className="stat-card">
                     <div className="label">Previstos para hoje</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : todayCount}</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : countsQuery.data?.scheduled_today ?? todayCount}</div>
                     <div className="muted" style={{ fontSize: 12 }}>No horário local</div>
                   </div>
                   <div className="stat-card">
                     <div className="label">Contas na fila</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : queuedAccounts}</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : countsQuery.data?.queued_accounts ?? queuedAccounts}</div>
                     <div className="muted" style={{ fontSize: 12 }}>Perfis com envio pendente</div>
                   </div>
                 </div>
@@ -3035,6 +3060,7 @@ export default function Agonia() {
                     <div className="pagination">
                       <span className="muted">
                         Página {safePage} de {totalPages} · {filtered.length} agendamento(s)
+                        {totals.scheduled > allActive.length && ` · mostrando os ${allActive.length} próximos de ${totals.scheduled}`}
                       </span>
                       <div className="pagination-actions">
                         <button
@@ -3114,16 +3140,6 @@ export default function Agonia() {
           )}
 
           {(() => {
-            const todayIso = new Date().toLocaleDateString("sv-SE");
-            const activePosts = posts.filter((p) => p.status !== "cancelled");
-            const publishedAll = posts.filter((p) => p.status === "published");
-            const publishedTodayCount = publishedAll.filter(
-              (p) => (p.published_at || p.scheduled_at) && new Date(p.published_at || p.scheduled_at!).toLocaleDateString("sv-SE") === todayIso,
-            ).length;
-            const scheduledAll = posts.filter((p) => p.status === "scheduled" || p.status === "processing");
-            const failedAll = posts.filter((p) => p.status === "failed" || p.status === "uncertain");
-            const cancelledAll = posts.filter((p) => p.status === "cancelled");
-
             const term = pubSearch.trim().toLowerCase();
             const filtered = posts
               .filter((p) => {
@@ -3175,8 +3191,8 @@ export default function Agonia() {
                     }}
                   >
                     <div className="label">Publicados recentes</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : publishedAll.length}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>{publishedTodayCount} hoje</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : totals.published}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>{totals.published_today} hoje</div>
                   </button>
                   <button
                     type="button"
@@ -3188,7 +3204,7 @@ export default function Agonia() {
                     }}
                   >
                     <div className="label">Na fila</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : scheduledAll.length}</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : totals.scheduled}</div>
                     <div className="muted" style={{ fontSize: 12 }}>Agendados e publicando</div>
                   </button>
                   <button
@@ -3201,11 +3217,11 @@ export default function Agonia() {
                     }}
                   >
                     <div className="label">Falharam / Atenção</div>
-                    <div className="value" style={failedAll.length > 0 ? { color: "hsl(var(--destructive))" } : undefined}>
-                      {postsQuery.isLoading ? "…" : failedAll.length}
+                    <div className="value" style={totals.failed > 0 ? { color: "hsl(var(--destructive))" } : undefined}>
+                      {postsQuery.isLoading ? "…" : totals.failed}
                     </div>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      {failedAll.length > 0 ? "Clique para revisar" : "Sem falhas recentes"}
+                      {totals.failed > 0 ? "Clique para revisar" : "Sem falhas recentes"}
                     </div>
                   </button>
                   <button
@@ -3218,7 +3234,7 @@ export default function Agonia() {
                     }}
                   >
                     <div className="label">Ativos e publicados</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : activePosts.length}</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : totals.active}</div>
                     <div className="muted" style={{ fontSize: 12 }}>Sem cancelados</div>
                   </button>
                 </div>
@@ -3228,11 +3244,11 @@ export default function Agonia() {
                     <div className="filter-tabs">
                       {(
                         [
-                          ["all", "Todos", activePosts.length],
-                          ["published", "Publicados", publishedAll.length],
-                          ["scheduled", "Agendados", scheduledAll.length],
-                          ["failed", "Falharam", failedAll.length],
-                          ["cancelled", "Cancelados", cancelledAll.length],
+                          ["all", "Todos", totals.active],
+                          ["published", "Publicados", totals.published],
+                          ["scheduled", "Agendados", totals.scheduled],
+                          ["failed", "Falharam", totals.failed],
+                          ["cancelled", "Cancelados", totals.cancelled],
                         ] as const
                       ).map(([key, label, count]) => (
                         <button
@@ -3435,6 +3451,8 @@ export default function Agonia() {
                   <div className="pagination">
                     <span className="muted">
                       Página {safePage} de {totalPages} · {filtered.length} registro(s)
+                      {countsQuery.data && totals.active + totals.cancelled > posts.length &&
+                        " · a lista traz só os próximos agendados e os mais recentes; os totais acima contam tudo"}
                     </span>
                     <div className="pagination-actions">
                       <button
@@ -3887,6 +3905,39 @@ export default function Agonia() {
           </div>
         </>
       )}
+
+      <AlertDialog open={confirmCancelAll} onOpenChange={setConfirmCancelAll}>
+        <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancelar os {stats.scheduled} agendamentos da fila?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Vale para todas as contas, inclusive os que não aparecem na lista. Um Fluxo ativo em repetição volta a
+              agendar sozinho: para parar de vez, pare o Fluxo.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={async () => {
+                if (!user) return;
+                setCancellingAll(true);
+                try {
+                  const cancelled = await cancelAllScheduled(posts, user.id);
+                  toast.success(`${cancelled} agendamento(s) cancelado(s).`);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Não foi possível cancelar os agendamentos.");
+                } finally {
+                  setCancellingAll(false);
+                  await refreshAll();
+                }
+              }}
+            >
+              Cancelar agendamentos
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

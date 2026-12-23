@@ -39,6 +39,7 @@ beforeAll(async()=>{
  await db.exec(file("migrations/20261215000001_flow_worker_reliability.sql"));
  await db.exec(file("migrations/20261216000001_flow_append_media.sql"));
  await db.exec(file("migrations/20261222000001_flow_review_fixes.sql"));
+ await db.exec(file("migrations/20261223000001_flow_scale.sql"));
 },30000);
 beforeEach(async()=>{
  await db.exec('truncate ig_account_followers_latest,ig_flow_job_batches,ig_publication_jobs,ig_flows,ig_publisher_connections,ig_account_health,ig_flow_shared_accounts,ig_meta_apps,ig_flow_library');
@@ -187,6 +188,7 @@ describe('flow queue recovery in Postgres',()=>{
  await db.exec(file("migrations/20261214000002_flow_account_cycles.sql"));
  await db.exec(file("migrations/20261215000001_flow_worker_reliability.sql"));
  await db.exec(file("migrations/20261222000001_flow_review_fixes.sql"));
+ await db.exec(file("migrations/20261223000001_flow_scale.sql"));
  });
  it('advances a loop flow for healthy accounts even while another account is paused with pending jobs',async()=>{
   const pausedAcc='00000000-0000-4000-8000-000000000020';

@@ -63,6 +63,10 @@ function renderAnalytics() {
   );
 }
 
+const openTab = async (name: string) =>
+  fireEvent.click(await screen.findByRole("tab", { name }));
+const kpi = (id: string) => screen.getByTestId(`kpi-${id}`);
+
 it("sums available views across accounts, omits Top 10 videos clutter, and merges additional pages without duplicates", async () => {
   request.mockResolvedValueOnce({
     checked_at: "2026-11-04T12:00:00Z",
@@ -89,10 +93,11 @@ it("sums available views across accounts, omits Top 10 videos clutter, and merge
 
   renderAnalytics();
 
-  expect(await screen.findByText("400")).toBeInTheDocument();
+  expect(await screen.findByTestId("kpi-views")).toHaveTextContent("400");
   expect(screen.getByText("2/3 vídeos medidos")).toBeInTheDocument();
   expect(screen.queryByText(/Top 10 vídeos/i)).not.toBeInTheDocument();
 
+  await openTab("Contas");
   const table = screen.getByRole("table");
   const initialRows = within(table).getAllByRole("row");
   expect(initialRows[1]).toHaveTextContent("@beta");
@@ -104,8 +109,9 @@ it("sums available views across accounts, omits Top 10 videos clutter, and merge
     }),
   );
 
-  await waitFor(() => expect(screen.getByText("1.000")).toBeInTheDocument());
-  expect(screen.getByText("3/4 vídeos medidos")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(within(screen.getByRole("table")).getAllByRole("row")[1]).toHaveTextContent("700")
+  );
   const updatedRows = within(screen.getByRole("table")).getAllByRole("row");
   expect(updatedRows[1]).toHaveTextContent("@alfa");
   expect(updatedRows[1]).toHaveTextContent("700");
@@ -113,6 +119,9 @@ it("sums available views across accounts, omits Top 10 videos clutter, and merge
     account_id: "a",
     after: "next",
   });
+  await openTab("Visão geral");
+  expect(kpi("views")).toHaveTextContent("1.000");
+  expect(screen.getByText("3/4 vídeos medidos")).toBeInTheDocument();
 });
 
 it("filters by account and publication date while preserving genuine zero views", async () => {
@@ -138,7 +147,7 @@ it("filters by account and publication date while preserving genuine zero views"
     ],
   });
   renderAnalytics();
-  await screen.findByText("800");
+  expect(await screen.findByTestId("kpi-views")).toHaveTextContent("800");
 
   fireEvent.change(screen.getByLabelText("Conta"), { target: { value: "a" } });
   fireEvent.change(screen.getByLabelText("Vídeos publicados"), {
@@ -146,6 +155,7 @@ it("filters by account and publication date while preserving genuine zero views"
   });
 
   expect(screen.getByText("1/2 vídeos medidos")).toBeInTheDocument();
+  await openTab("Contas");
   const rows = within(screen.getByRole("table")).getAllByRole("row");
   expect(rows).toHaveLength(2);
   expect(within(rows[1]).getAllByRole("cell")[2]).toHaveTextContent("0");
@@ -187,7 +197,8 @@ it("marks unavailable accounts without treating missing views as zero", async ()
     ],
   });
   renderAnalytics();
-  expect(await screen.findByText("Conta indisponível")).toBeInTheDocument();
+  await openTab("Contas");
+  expect(screen.getByText("Conta indisponível")).toBeInTheDocument();
   expect(
     within(screen.getByRole("table")).getByText("Indisponível"),
   ).toBeInTheDocument();
@@ -264,9 +275,10 @@ describe("Views, likes, followers and folder organization", () => {
     });
     renderAnalytics();
 
-    expect(await screen.findByText("20.800")).toBeInTheDocument();
-    expect(screen.getByText("820")).toBeInTheDocument();
+    expect(await screen.findByTestId("kpi-followers")).toHaveTextContent("20.800");
+    expect(kpi("likes")).toHaveTextContent("820");
     expect(screen.getByText("+420 nos últimos 28d")).toBeInTheDocument();
+    await openTab("Contas");
 
     // Filter by folder "Fitness" -> only @alfa remains in table
     fireEvent.change(screen.getByLabelText("Pasta"), {
@@ -331,15 +343,16 @@ describe("Views, likes, followers and folder organization", () => {
       ],
     });
     renderAnalytics();
+    await openTab("Contas");
 
-    const table = await screen.findByRole("table");
+    const table = screen.getByRole("table");
     const rows = within(table).getAllByRole("row");
     // @alfa has 0 videos and complete=true -> views=0, likes=0, reels=0, status=Concluída (not Indisponível!)
     const alfaRow = rows.find((r) => r.textContent?.includes("@alfa"))!;
     expect(within(alfaRow).getAllByRole("cell")[2]).toHaveTextContent("0");
     expect(within(alfaRow).getAllByRole("cell")[3]).toHaveTextContent("0");
     expect(within(alfaRow).getAllByRole("cell")[5]).toHaveTextContent("0");
-    expect(within(alfaRow).getAllByRole("cell")[6]).toHaveTextContent("Concluída");
+    expect(within(alfaRow).getAllByRole("cell")[8]).toHaveTextContent("Concluída");
 
     // @beta has a freshly published Reel with real-time likes=7 and views pending -> Processando…
     const betaRow = rows.find((r) => r.textContent?.includes("@beta"))!;
@@ -406,8 +419,9 @@ describe("Views, likes, followers and folder organization", () => {
       ],
     });
     renderAnalytics();
+    await openTab("Contas");
 
-    const panel = await screen.findByTestId("followers-ranking");
+    const panel = screen.getByTestId("followers-ranking");
     expect(
       within(panel).getByText("Ranking geral de seguidores"),
     ).toBeInTheDocument();
@@ -476,11 +490,12 @@ describe("Views, likes, followers and folder organization", () => {
     });
     renderAnalytics();
 
-    const kpi = await screen.findByTestId("kpi-reels-posted");
-    expect(kpi).toHaveTextContent("Reels postados");
-    expect(kpi).toHaveTextContent("3");
-    expect(kpi).toHaveTextContent("No histórico carregado");
+    const card = await screen.findByTestId("kpi-reels-posted");
+    expect(card).toHaveTextContent("Reels postados");
+    expect(card).toHaveTextContent("3");
+    expect(card).toHaveTextContent("No histórico carregado");
 
+    await openTab("Contas");
     const table = screen.getByRole("table");
     const rows = within(table).getAllByRole("row");
     const alfaRow = rows.find((r) => r.textContent?.includes("@alfa"))!;
@@ -492,8 +507,9 @@ describe("Views, likes, followers and folder organization", () => {
     fireEvent.change(screen.getByLabelText("Vídeos publicados"), {
       target: { value: "7" },
     });
-    expect(kpi).toHaveTextContent("2");
-    expect(kpi).toHaveTextContent("Nos últimos 7 dias");
+    await openTab("Visão geral");
+    expect(kpi("reels-posted")).toHaveTextContent("2");
+    expect(kpi("reels-posted")).toHaveTextContent("Nos últimos 7 dias");
   });
 
   it("displays metrics and Compartilhada badge for accounts participating in shared flows", async () => {
@@ -525,8 +541,9 @@ describe("Views, likes, followers and folder organization", () => {
       ],
     });
     renderAnalytics();
+    await openTab("Contas");
 
-    const table = await screen.findByRole("table");
+    const table = screen.getByRole("table");
     expect(within(table).getByText("@parceiro_ig")).toBeInTheDocument();
     expect(within(table).getByText("Compartilhada")).toBeInTheDocument();
     expect(within(table).getByText("4.200")).toBeInTheDocument();
@@ -558,7 +575,8 @@ describe("Views, likes, followers and folder organization", () => {
     });
     renderAnalytics();
 
-    expect(await screen.findByText("4.600")).toBeInTheDocument();
+    expect(await screen.findByTestId("kpi-views")).toHaveTextContent("4.600");
+    await openTab("Contas");
 
     // Select folder "Fitness"
     fireEvent.change(screen.getByLabelText("Pasta"), {
@@ -621,8 +639,8 @@ describe("Views, likes, followers and folder organization", () => {
     renderAnalytics();
 
     // KPI views = 1.000 + 5.000 = 6.000; KPI likes = 50 + 200 = 250
-    expect(await screen.findByText("6.000")).toBeInTheDocument();
-    expect(screen.getByText("250")).toBeInTheDocument();
+    expect(await screen.findByTestId("kpi-views")).toHaveTextContent("6.000");
+    expect(kpi("likes")).toHaveTextContent("250");
     // Shared account handle appears in InsightsPermissionNotice
     const notice = screen.getByText(/Métricas parciais/).closest("details")!;
     expect(within(notice).getByText("@conta_compartilhada")).toBeInTheDocument();
@@ -636,7 +654,8 @@ describe("folders changed from the analytics screen", () => {
       accounts: [{ account_id: "a", complete: true, unavailable: false, profile: null, overview: null, videos: [video("v", "a", 10)] }],
     });
     renderAnalytics();
-    fireEvent.click(await screen.findByText("Gerenciar pastas"));
+    await openTab("Contas");
+    fireEvent.click(screen.getByText("Gerenciar pastas"));
     fireEvent.change(screen.getByLabelText("Nova pasta"), { target: { value: "VIP" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar pasta" }));
     await waitFor(() => expect(saved.folders).toHaveBeenCalledWith("owner", ["VIP"]));
@@ -645,5 +664,95 @@ describe("folders changed from the analytics screen", () => {
     fireEvent.change(screen.getByLabelText("Pasta existente"), { target: { value: "VIP" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar pasta" }));
     await waitFor(() => expect(saved.accounts).toHaveBeenCalledWith("owner", ["a"], "VIP"));
+  });
+});
+
+describe("recursos das abas de métricas", () => {
+  const day = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const report = () => ({
+    checked_at: new Date().toISOString(),
+    accounts: [{
+      account_id: "a",
+      complete: true,
+      unavailable: false,
+      profile: null,
+      overview: null,
+      videos: [
+        { ...video("novo", "a", 300), timestamp: day(2), likes: 30, comments: 6, shares: 3, saves: 3 },
+        { ...video("anterior", "a", 100), timestamp: day(10), likes: 10, comments: 0, shares: 0, saves: 0 },
+      ],
+    }],
+  });
+
+  it("compara com o período anterior e lembra o período escolhido", async () => {
+    request.mockResolvedValue(report());
+    renderAnalytics();
+    expect(await screen.findByTestId("kpi-views")).toHaveTextContent("400");
+    expect(screen.getByText(/Escolha um período/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Vídeos publicados"), { target: { value: "7" } });
+    expect(kpi("views")).toHaveTextContent("300");
+    expect(within(kpi("views")).getByLabelText(/^alta de 200%/)).toBeInTheDocument();
+    expect(kpi("engagement")).toHaveTextContent("14%");
+    expect(screen.getByText("Período anterior")).toBeInTheDocument();
+
+    cleanup();
+    renderAnalytics();
+    await screen.findByTestId("kpi-views");
+    expect(screen.getByLabelText("Vídeos publicados")).toHaveValue("7");
+  });
+
+  it("lista, ordena e filtra os vídeos na aba Conteúdo", async () => {
+    request.mockResolvedValue(report());
+    renderAnalytics();
+    await openTab("Conteúdo");
+
+    const captions = () => screen.getAllByTestId("video-row").map((row) => row.querySelector("strong")?.textContent);
+    expect(captions()).toEqual(["Vídeo novo", "Vídeo anterior"]);
+    fireEvent.click(screen.getByRole("button", { name: "Visualizações" }));
+    expect(captions()).toEqual(["Vídeo anterior", "Vídeo novo"]);
+    fireEvent.change(screen.getByLabelText("Buscar legenda ou conta"), { target: { value: "novo" } });
+    expect(captions()).toEqual(["Vídeo novo"]);
+  });
+
+  it("abre o detalhe de uma conta a partir da tabela", async () => {
+    request.mockResolvedValue(report());
+    renderAnalytics();
+    await openTab("Contas");
+    fireEvent.click(await screen.findByRole("button", { name: "Ver detalhes de @alfa" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Melhores vídeos do período")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Ver perfil" })).toHaveAttribute("href", "https://www.instagram.com/alfa/");
+  });
+
+  it("mostra cada conta assim que responde na primeira consulta", async () => {
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const single = (id: string, views: number) => ({
+      checked_at: new Date().toISOString(),
+      accounts: [{ account_id: id, complete: true, unavailable: false, videos: [video(`v-${id}`, id, views)] }],
+    });
+    request.mockImplementation(async (_action: string, values?: { list_only?: boolean; account_id?: string }) => {
+      if (values?.list_only) {
+        return {
+          metadata_only: true,
+          checked_at: new Date().toISOString(),
+          accounts: ["a", "b"].map((account_id) => ({ account_id, videos: [], complete: false, unavailable: false })),
+        };
+      }
+      if (values?.account_id === "a") return single("a", 70);
+      await slow;
+      return single("b", 30);
+    });
+    renderAnalytics();
+
+    expect(await screen.findByText(/Carregando métricas: 1 de 2 contas/)).toBeInTheDocument();
+    expect(kpi("views")).toHaveTextContent("70");
+    release();
+    await waitFor(() => expect(kpi("views")).toHaveTextContent("100"));
+    expect(screen.queryByText(/Carregando métricas:/)).not.toBeInTheDocument();
   });
 });

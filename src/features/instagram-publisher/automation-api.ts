@@ -2,6 +2,7 @@
 import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
 import { adminRequest } from "@/features/administration/api";
 import { publisherRequest } from "./api";
+import { chunks } from "./chunks";
 
 export type AutomationAccount = { id: string; user_id: string; username: string };
 export type AutomationConnection = { account_id: string; paused: boolean; reconnect_required: boolean };
@@ -193,9 +194,10 @@ export const automationApi = createAutomationAdapter({
   access: () => adminRequest<{ account_status: string }>("access"),
   async connections() { return (await publisherRequest<{ accounts: AutomationConnection[] }>("status")).accounts; },
   async accounts(userId, ids) {
-    const { data, error } = await db.from("instagram_accounts").select("id,user_id,username").eq("user_id", userId).in("id", ids);
-    if (error) throw new Error("account_read_failed");
-    return data;
+    const pages = await Promise.all(chunks(ids).map((part) =>
+      db.from("instagram_accounts").select("id,user_id,username").eq("user_id", userId).in("id", part)));
+    if (pages.some((page) => page.error)) throw new Error("account_read_failed");
+    return pages.flatMap((page) => page.data ?? []);
   },
   verify: account_id => publisherRequest<{ id: string; username: string }>("verify", { account_id }),
   async flow(userId, flowId) {

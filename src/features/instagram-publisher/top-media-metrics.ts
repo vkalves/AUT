@@ -1,4 +1,5 @@
 import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
+import { chunks } from "./chunks";
 import type { VideoMetric } from "../../../supabase/functions/instagram-publisher/analytics";
 
 export type PublishedMediaJob = {
@@ -82,9 +83,7 @@ export async function loadPublishedMediaLookup(
   }
 
   const jobsByMediaId: Record<string, PublishedMediaJob> = {};
-  const chunkSize = 150;
-  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
-    const chunk = uniqueIds.slice(i, i + chunkSize);
+  for (const chunk of chunks(uniqueIds, 150)) {
     const { data, error } = await db
       .from("ig_publication_jobs")
       .select("media_id,media_urls,cover_url,caption,account_id")
@@ -110,8 +109,8 @@ export async function loadPublishedMediaLookup(
   ];
 
   const libraryByUrl: Record<string, LibraryMediaMeta> = {};
-  for (let i = 0; i < mediaUrls.length; i += chunkSize) {
-    const chunk = mediaUrls.slice(i, i + chunkSize);
+  // Storage addresses are long: fewer of them fit in one request.
+  for (const chunk of chunks(mediaUrls, 50)) {
     const { data } = await db
       .from("ig_flow_library")
       .select("url,caption,folder")
