@@ -395,6 +395,20 @@ jobs:
                        ORDER BY 1, 2
                   """)
                   print("Live Account Health states:", cur.fetchall())
+                  # When the connections stop on their own. Counts only.
+                  cur.execute("""
+                      SELECT provider,
+                             CASE WHEN token_expires_at IS NULL THEN 'no expiry'
+                                  WHEN token_expires_at <= now() THEN 'expired'
+                                  WHEN token_expires_at <= now() + interval '7 days' THEN 'up to 7 days'
+                                  WHEN token_expires_at <= now() + interval '30 days' THEN 'up to 30 days'
+                                  ELSE 'over 30 days' END AS expiry,
+                             COUNT(*)
+                        FROM public.ig_publisher_connections
+                       GROUP BY 1, 2
+                       ORDER BY 1, 2
+                  """)
+                  print("Live token expiry:", cur.fetchall())
                   cur.execute("""
                       SELECT c.graph_id, c.provider, public.ig_vault_read(c.secret_id)
                         FROM public.ig_publisher_connections c

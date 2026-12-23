@@ -10,6 +10,7 @@ export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_er
     if (connection?.paused) return "Conta pausada. Retome a conta para continuar.";
     if (flow?.state === "paused") return flow.last_error === "no_available_accounts" ? "Fluxo aguardando uma conta disponível." : "Fluxo pausado. Retome o fluxo para publicar.";
     if (flow?.state === "stopped") return "Fluxo encerrado.";
+    if (post.error_code === "account_restricted") return "A Meta não está aceitando postagens desta conta. Abra o Instagram nela e resolva o aviso; o vídeo continua na fila.";
     if (post.error_code === "publishing_quota_wait") return "Limite temporário da Meta. Nova tentativa automática.";
     if (post.next_attempt_at && Date.parse(post.next_attempt_at) > now) return "Aguardando nova tentativa automática.";
     if (post.error_code) return "Falha temporária. Aguardando nova tentativa automática.";

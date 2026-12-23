@@ -68,6 +68,15 @@ minúsculas, porque o repositório é público). Ele não faz manutenção nem m
 Para desligar, remova a linha na migração e apague-a do banco, ou retire o alvo
 `avanca-lambda-worker-dedicated` da regra do EventBridge.
 
+Quando a Meta recusa a conta (restrita, bloqueada por política, suspeita de spam ou
+fora do alcance do token), o vídeo continua na fila e só essa conta espera 1 hora
+por nova tentativa. O código 4 sem o subcódigo 2207051 é o limite do aplicativo e
+faz esperar todas as contas dele. Um vídeo que a Meta não conseguiu processar é
+enviado mais uma vez antes de ser marcado como falha.
+
+O token do login do Instagram vale 60 dias. A manutenção renova os que estão nos
+últimos 30 dias e tenta de novo no dia seguinte quando a Meta recusa.
+
 A aquisição escolhe primeiro o vídeo que a Meta já recebeu e só depois prepara
 um novo, para a preparação não ocupar o lugar das publicações quando há muitas
 contas na fila.
