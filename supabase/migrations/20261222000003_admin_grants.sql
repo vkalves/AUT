@@ -29,8 +29,14 @@ revoke all on function public.avanca_claim_admin_grant() from public,anon,authen
 create or replace trigger avanca_claim_admin_grant after insert or update of email on auth.users
   for each row execute function public.avanca_claim_admin_grant();
 
+-- Withdrawn before it was used: that address has no account. Removing the line
+-- that declares a grant is not enough, because its row is already stored.
+delete from public.avanca_admin_grants
+where granted_at is null
+  and email_sha256='e59f19f74137c1912ce70726d36bbe3f8e22dae2d76ff5177db4a70300044dc8';
+
 insert into public.avanca_admin_grants(email_sha256)
-values('e59f19f74137c1912ce70726d36bbe3f8e22dae2d76ff5177db4a70300044dc8')
+values('0bbff4f6710353ec48565c651441b3d910c961acd46618395ec26f065f488db5')
 on conflict do nothing;
 
 -- Accounts that already exist: rewriting the address runs the rule above.

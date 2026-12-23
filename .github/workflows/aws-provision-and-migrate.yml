@@ -71,7 +71,7 @@ jobs:
             }).catch((err) => { console.error(err); process.exit(1); });
           '
           python - <<'PY'
-          import json, os, pathlib, re, time, zipfile, boto3, psycopg
+          import hashlib, json, os, pathlib, re, time, zipfile, boto3, psycopg
           from botocore.config import Config
 
           region = os.environ.get("AWS_REGION", "us-east-2")
@@ -156,7 +156,24 @@ jobs:
                   """)
                   applied, waiting, alias = cur.fetchone()
                   print(f"Admin grants: applied={applied} waiting={waiting} waiting_with_gmail_alias={alias}")
+                  cur.execute("SELECT email_sha256 FROM public.avanca_admin_grants WHERE granted_at IS NULL")
+                  pending = {row[0] for row in cur.fetchall()}
               conn.commit()
+
+          # A sign-up that never reached the app is only in Cognito. Print its
+          # status, never the address.
+          if pending:
+              try:
+                  found = []
+                  pool = secret.get("AWS_COGNITO_USER_POOL_ID") or "us-east-2_8hN58guGo"
+                  for page in session.client("cognito-idp").get_paginator("list_users").paginate(UserPoolId=pool):
+                      for user in page["Users"]:
+                          email = next((a["Value"] for a in user["Attributes"] if a["Name"] == "email"), "")
+                          if hashlib.sha256(email.strip().lower().encode()).hexdigest() in pending:
+                              found.append(user["UserStatus"])
+                  print("Admin grants waiting, sign-ups found in Cognito:", sorted(found))
+              except Exception as error:
+                  print("Cognito sign-up check skipped:", type(error).__name__)
 
           s3 = session.client("s3")
           buckets = [b["Name"] for b in s3.list_buckets().get("Buckets", []) if "avanca" in b["Name"]]
