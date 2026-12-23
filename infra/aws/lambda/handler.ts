@@ -46,6 +46,7 @@ import {
 } from "./api-gateway";
 import { createCognitoAuthHandler } from "./cognito-auth";
 import { runScheduledWorkers } from "./scheduled-workers";
+import { workerPartition } from "../../../supabase/functions/_shared/publisher-workers";
 import { verifyCognitoJwt } from "../../../supabase/functions/_shared/cognito-jwt";
 import {
   createMediaDelivery,
@@ -447,6 +448,7 @@ export async function handler(
       publisher: functionRegistry.get("instagram-publisher"),
       monitor: functionRegistry.get("instagram-monitor"),
       cleanup: cleanupExpiredDeliveries,
+      partition: workerPartition(event as { shard?: unknown; shards?: unknown }),
     });
   }
   const req = eventToFetchRequest(event);

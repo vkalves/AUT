@@ -8,6 +8,8 @@ type Schedule = {
   monitor?: Handler;
   cleanup: () => Promise<void>;
   deadlineMs: number;
+  // Which slice of the accounts this invocation publishes. Absent: all of them.
+  partition?: { shard: number; shards: number };
 };
 
 export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewayV2Result> {
@@ -51,13 +53,18 @@ export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewa
     }
   }
 
+  const { shard, shards } = schedule.partition ?? { shard: 0, shards: 1 };
+  // With several robots, the work that is not split by account runs only once.
+  const first = shard === 0;
   const tasks: Promise<void>[] = [];
   if (workerKey) {
     // The SQL claim and final dispatch both enforce the current schedule and
     // account state. A slow reconciliation must never consume the worker's
     // time budget. Leases coordinate overlapping EventBridge invocations.
     tasks.push(
-      invoke("instagram_publisher", schedule.publisher, "instagram-publisher", { action: "worker", shard: 0, shards: 1 }),
+      invoke("instagram_publisher", schedule.publisher, "instagram-publisher", { action: "worker", shard, shards }),
+    );
+    if (first) tasks.push(
       invoke("maintenance", schedule.publisher, "instagram-publisher", { action: "maintenance" }),
       invoke("instagram_monitor", schedule.monitor, "instagram-monitor", { action: "worker" }),
     );
@@ -65,7 +72,7 @@ export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewa
     results.error ??= "missing_ig_worker_key";
     failures.push("worker_key");
   }
-  tasks.push(Promise.resolve().then(schedule.cleanup).catch(() => {
+  if (first) tasks.push(Promise.resolve().then(schedule.cleanup).catch(() => {
     failures.push("cleanup");
   }));
   await Promise.all(tasks);

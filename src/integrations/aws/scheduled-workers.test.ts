@@ -79,6 +79,18 @@ describe("Instagram scheduled jobs in Lambda", () => {
     expect(schedule.cleanup).toHaveBeenCalledOnce();
     expect(JSON.parse(res.body)).toMatchObject({ ok: false, results: { error: "worker_key_unavailable" } });
   });
+  it("with several robots, each publishes its slice and only the first does the shared work", async () => {
+    for (const shard of [0, 1, 2]) {
+      const schedule = setup();
+      await runScheduledWorkers({ ...schedule, partition: { shard, shards: 3 } });
+      const bodies = await Promise.all(schedule.publisher.mock.calls.map(([req]) => req.json()));
+      expect(bodies.filter((body) => body.action === "worker")).toEqual([{ action: "worker", shard, shards: 3 }]);
+      const shared = shard === 0 ? 1 : 0;
+      expect(bodies.filter((body) => body.action === "maintenance")).toHaveLength(shared);
+      expect(schedule.monitor).toHaveBeenCalledTimes(shared);
+      expect(schedule.cleanup).toHaveBeenCalledTimes(shared);
+    }
+  });
   it("reports partial processing errors even on HTTP 200", async () => {
     const schedule = setup();
     schedule.publisher.mockResolvedValueOnce(Response.json({ processed: 2, errors: 1 }));
