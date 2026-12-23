@@ -91,6 +91,15 @@ describe("Instagram scheduled jobs in Lambda", () => {
       expect(schedule.cleanup).toHaveBeenCalledTimes(shared);
     }
   });
+  it("the dedicated robot publishes and does none of the shared work", async () => {
+    const schedule = setup();
+    const res = await runScheduledWorkers({ ...schedule, dedicated: true });
+    expect(res.statusCode).toBe(200);
+    expect(schedule.publisher).toHaveBeenCalledOnce();
+    expect(await schedule.publisher.mock.calls[0][0].json()).toEqual({ action: "worker", dedicated: true });
+    expect(schedule.monitor).not.toHaveBeenCalled();
+    expect(schedule.cleanup).not.toHaveBeenCalled();
+  });
   it("reports partial processing errors even on HTTP 200", async () => {
     const schedule = setup();
     schedule.publisher.mockResolvedValueOnce(Response.json({ processed: 2, errors: 1 }));

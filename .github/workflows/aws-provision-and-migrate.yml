@@ -158,6 +158,9 @@ jobs:
                   print(f"Admin grants: applied={applied} waiting={waiting} waiting_with_gmail_alias={alias}")
                   cur.execute("SELECT email_sha256 FROM public.avanca_admin_grants WHERE granted_at IS NULL")
                   pending = {row[0] for row in cur.fetchall()}
+                  # Whether the dedicated robot found its login. Yes or no only.
+                  cur.execute("SELECT cardinality(public.ig_dedicated_robot_owners())")
+                  print(f"Dedicated robot: logins_matched={cur.fetchone()[0]}")
               conn.commit()
 
           # A sign-up that never reached the app is only in Cognito. Print its
@@ -283,9 +286,15 @@ jobs:
               except lam.exceptions.ResourceConflictException:
                   print(f"EventBridge invoke permission already exists on {fn_name}")
 
+              # Two targets, two robots: the second serves only the logins of
+              # avanca_dedicated_robots. Removing a target takes remove_targets.
               delivery = events.put_targets(
                   Rule=rule_name,
-                  Targets=[{"Id": "avanca-lambda-worker", "Arn": fn_arn}],
+                  Targets=[
+                      {"Id": "avanca-lambda-worker", "Arn": fn_arn},
+                      {"Id": "avanca-lambda-worker-dedicated", "Arn": fn_arn, "Input": json.dumps(
+                          {"source": "aws.events", "detail-type": "Scheduled Event", "robot": "dedicated"})},
+                  ],
               )
               if delivery["FailedEntryCount"]:
                   raise RuntimeError("Failed to attach the scheduled Lambda to EventBridge")
@@ -316,6 +325,26 @@ jobs:
                     f"publisher_checked=True, worker_errors={publisher['errors']}, "
                     f"maintenance_skipped={bool(maintenance.get('skipped'))}, "
                     f"failed_tasks={len(report['failures'])}")
+
+              extra_res = lam.invoke(
+                  FunctionName=fn_name,
+                  InvocationType="RequestResponse",
+                  Payload=json.dumps({"source": "aws.events", "detail-type": "Scheduled Event", "robot": "dedicated"}).encode("utf-8"),
+              )
+              extra_out = extra_res["Payload"].read().decode("utf-8", errors="replace")
+              if extra_res.get("FunctionError") or extra_res.get("StatusCode") != 200:
+                  raise RuntimeError("Dedicated robot invocation failed")
+              extra = json.loads(json.loads(extra_out)["body"])
+              extra_publisher = extra["results"].get("instagram_publisher", {})
+              if not all(type(extra_publisher.get(k)) is int for k in ("processed", "errors")):
+                  raise RuntimeError("The dedicated robot did not return its queue counters")
+              print(f"Dedicated robot tick: processed={extra_publisher['processed']} errors={extra_publisher['errors']}")
+              # Each robot is one more Lambda running at the same time.
+              try:
+                  limit = lam.get_account_settings()["AccountLimit"]["ConcurrentExecutions"]
+                  print(f"Lambda concurrent executions limit: {limit}")
+              except Exception as error:
+                  print("Lambda limit check skipped:", type(error).__name__)
 
           with psycopg.connect(db_url, connect_timeout=15, sslmode="require") as conn:
               with conn.cursor() as cur:

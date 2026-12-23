@@ -449,6 +449,7 @@ export async function handler(
       monitor: functionRegistry.get("instagram-monitor"),
       cleanup: cleanupExpiredDeliveries,
       partition: workerPartition(event as { shard?: unknown; shards?: unknown }),
+      dedicated: (event as { robot?: unknown }).robot === "dedicated",
     });
   }
   const req = eventToFetchRequest(event);

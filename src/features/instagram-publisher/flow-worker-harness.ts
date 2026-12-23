@@ -52,11 +52,11 @@ export async function flowWorkerHarness(pg: PGlite, userId: string) {
       }));
       return res.json();
     },
-    async tick(action = "worker", deadline = Date.now() + 120000) {
+    async tick(action = "worker", deadline = Date.now() + 120000, extra: Record<string, unknown> = {}) {
       const response = await handler(new Request("https://api.example.test/functions/v1/instagram-publisher", {
         method: "POST",
         headers: { "x-worker-secret": "test-key", "x-worker-deadline-ms": String(deadline) },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, ...extra }),
       }));
       return response.json();
     },

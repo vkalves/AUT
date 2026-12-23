@@ -660,9 +660,14 @@ async function maintenance(deadline: number) {
     }
   } catch { /* Retry cleanup on the next tick. */ }
 }
-async function processJob(partition: WorkerPartition, deadline: number) {
+async function processJob(partition: WorkerPartition, deadline: number, dedicated = false) {
   const lock = crypto.randomUUID();
-  const job = checked(await db.rpc("ig_claim_job_partition", { p_token: lock, p_shard: partition.shard, p_shards: partition.shards }))?.[0];
+  // The dedicated robot only takes work of the logins that have one.
+  const job = checked(
+    dedicated
+      ? await db.rpc("ig_claim_job_dedicated", { p_token: lock })
+      : await db.rpc("ig_claim_job_partition", { p_token: lock, p_shard: partition.shard, p_shards: partition.shards }),
+  )?.[0];
   if (!job) return { processed: 0, claimed: false };
   let publishing = job.publish_started;
   async function update(values: Record<string, unknown>) {
@@ -989,14 +994,15 @@ Deno.serve(async (req) => {
       }
       let partition: WorkerPartition;
       try { partition = workerPartition(body); } catch { return reply({ error: "invalid_worker_partition" }, 400); }
-      const result = await drainQueue(() => processJob(partition, deadline), {
+      const dedicated = body.dedicated === true;
+      const result = await drainQueue(() => processJob(partition, deadline, dedicated), {
         concurrency: 8,
         // Checking a video still being processed is a cheap step and goes first.
         // The time budget ends the tick; this cap must not leave new videos waiting.
         maxJobs: 600,
         budgetMs: Math.max(0, Math.min(55_000, deadline - Date.now() - 30_000)),
       });
-      console.info(JSON.stringify({ event: "publisher_tick", platform: "instagram", ...partition, ...result }));
+      console.info(JSON.stringify({ event: "publisher_tick", platform: "instagram", ...partition, dedicated, ...result }));
       return reply(result);
     }
     const jwt = req.headers.get("authorization")?.replace(/^Bearer /i, "");
