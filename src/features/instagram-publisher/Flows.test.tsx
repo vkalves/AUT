@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
+  usage: vi.fn(),
   create: vi.fn(),
   save: vi.fn(),
   add: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/contexts/AuthContext", () => ({
 }));
 vi.mock("./flows-api", () => ({
   loadFlowData: mocks.load,
+  loadMediaUsage: mocks.usage,
   createFlow: mocks.create,
   addFlowAccounts: mocks.sync,
   addFlowMedia: mocks.append,
@@ -71,6 +73,20 @@ function show(accounts = [{ id: "a", username: "perfil" }]) {
   );
 }
 describe("Fluxos interface", () => {
+  it("só pede o histórico de cada vídeo por conta quando a pessoa abre o painel", async () => {
+    mocks.load.mockResolvedValue({ media: [media], prefs: { user_id: "u", folders: [], captions: [] }, flows: [], report: { flows: [] } });
+    mocks.usage.mockRejectedValueOnce(new Error("network_error"))
+      .mockResolvedValue([{ account_id: "a", media_id: "m", published: 1, pending: 0, last_published_at: null }]);
+    show();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /@perfil/ }));
+    const open = await screen.findByRole("button", { name: "Ineditismo" });
+    expect(mocks.usage).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    // A failure is said, never shown as if every video were new.
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("columnheader", { name: "Inéditas" })).toBeInTheDocument();
+    expect(mocks.usage).toHaveBeenCalledTimes(2);
+  });
   it("informa falha parcial ao cancelar em lote e continua com as outras campanhas", async () => {
     mocks.cancel.mockRejectedValueOnce(new Error("network_error")).mockResolvedValueOnce({ok:true});
     mocks.load.mockResolvedValue({

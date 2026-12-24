@@ -145,6 +145,7 @@ export async function connections() {
   return (await publisherRequest<{ accounts: Connection[] }>("status"))
     .accounts;
 }
+/** The entire history, page by page. An open screen must use `listQueuePosts`. */
 export async function listPosts(userId: string): Promise<Post[]> {
   const drafts = await readPages<Post>(async (from, to) => {
     const result = await db.from("instagram_publication_drafts").select("*")
@@ -276,7 +277,17 @@ export async function savePost(post: Omit<Post, "created_at" | "updated_at">) {
 export type QueueCounts = Record<
   "scheduled" | "scheduled_today" | "queued_accounts" | "published" | "published_today" | "failed" | "cancelled",
   number
->;
+> & {
+  /** Missing while the server is still the previous version. */
+  accounts?: Record<string, AccountCounts>;
+};
+export type AccountCounts = {
+  scheduled: number;
+  published_today: number;
+  published_month: number;
+  failed: number;
+  last_published_at: string | null;
+};
 
 /** Server totals of the whole queue; `listQueuePosts` only brings the first rows. */
 export async function queueCounts(): Promise<QueueCounts> {

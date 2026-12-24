@@ -139,6 +139,38 @@ describe("claim with many connected accounts", () => {
     await db.exec("delete from avanca_dedicated_robots where email_sha256=encode(sha256(convert_to('extra@test','utf8')),'hex')");
   });
 
+  it("gives the totals of each account and a short campaign summary equal to the full report", async () => {
+    await insert({ account: accounts[0], url: "p1" });
+    await insert({ account: accounts[0], url: "p2" });
+    await insert({ account: accounts[1], url: "p3", flow: otherFlow });
+    await insert({ account: accounts[1], url: "p4", flow: otherFlow });
+    await insert({ account: accounts[1], url: "p5", minutesLate: -60 });
+    await db.query("insert into ig_flow_library(id,user_id,url,kind) values(gen_random_uuid(),$1,$2,'posts')", [owner, `storage://${owner}/p1.mp4`]);
+    await db.exec(`update ig_publication_jobs set status='published',published_at=now() where media_urls[1] like '%p1.mp4';
+      update ig_publication_jobs set status='published',published_at=now()-interval '40 days' where media_urls[1] like '%p3.mp4';
+      update ig_publication_jobs set status='uncertain' where media_urls[1] like '%p4.mp4'`);
+    vi.resetModules();
+    const publisher = await flowWorkerHarness(db, owner);
+
+    const counts = await publisher.request({ action: "queue_counts", since: new Date(Date.now() - 3_600_000).toISOString() });
+    expect(counts).toMatchObject({ scheduled: 2, queued_accounts: 2, published: 2, published_today: 1, failed: 1, cancelled: 0 });
+    expect(Object.keys(counts.accounts).sort()).toEqual([accounts[0], accounts[1]]);
+    expect(counts.accounts[accounts[0]]).toMatchObject({ scheduled: 1, published_today: 1, published_month: 1, failed: 0 });
+    expect(counts.accounts[accounts[1]]).toMatchObject({ scheduled: 1, published_today: 0, published_month: 0, failed: 1 });
+    expect(counts.accounts[accounts[1]].last_published_at).toBeTruthy();
+
+    type Report = { flows: { id: string }[]; usage?: unknown[] };
+    const byId = (report: Report) => [...report.flows].sort((a, b) => a.id.localeCompare(b.id));
+    const full = await publisher.request({ action: "campaign_report" }) as Report;
+    const summary = await publisher.request({ action: "campaign_report", summary: true }) as Report;
+    expect(full.usage).toHaveLength(1);
+    expect(summary.usage).toBeUndefined();
+    expect(byId(summary)).toEqual(byId(full));
+    expect(byId(summary)).toEqual([
+      { id: flow, published: 1, pending: 2, review: 0 }, { id: otherFlow, published: 1, pending: 0, review: 1 }]);
+    vi.unstubAllGlobals();
+  });
+
   it("counts and cancels the whole queue through the publisher, not only a loaded page", async () => {
     for (let n = 0; n < 310; n++) {
       // Negative lateness: due in the future.

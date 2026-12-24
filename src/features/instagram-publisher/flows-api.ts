@@ -30,7 +30,8 @@ type Prefs = {
 };
 export type CampaignReport = {
   flows: { id: string; published: number; pending: number; review: number }[];
-  usage: {
+  /** One row for each video in each account. See `loadMediaUsage`. */
+  usage?: {
     account_id: string;
     media_id: string;
     published: number;
@@ -180,7 +181,7 @@ export async function loadFlowData(userId: string) {
       if (result.error) throw new Error("Não foi possível carregar os Fluxos. Tente atualizar.");
       return (result.data ?? []) as Flow[];
     }),
-    publisherRequest<CampaignReport>("campaign_report").catch(() => null),
+    publisherRequest<CampaignReport>("campaign_report", { summary: true }).catch(() => null),
     loadFollowerCounts(userId),
   ]);
   if (prefs.error)
@@ -200,6 +201,10 @@ export async function loadFlowData(userId: string) {
     report,
     followers,
   };
+}
+/** Which videos each account already published or has queued. Large: load it only to show it. */
+export async function loadMediaUsage() {
+  return (await publisherRequest<CampaignReport>("campaign_report")).usage ?? [];
 }
 export type UploadItemState = {
   index: number;

@@ -38,6 +38,28 @@ beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ da
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); });
 
 describe("Avança — controles dos fluxos existentes", () => {
+  it("mostra a fila de cada conta com o total do servidor, não com a lista curta", async () => {
+    const totals = { scheduled: 209, scheduled_today: 6, queued_accounts: 1, published: 40, published_today: 5, failed: 2, cancelled: 0 };
+    mocks.counts.mockResolvedValue({ ...totals, accounts: { a: { scheduled: 209, published_today: 5, published_month: 40, failed: 2, last_published_at: new Date().toISOString() } } });
+    const now = new Date().toISOString();
+    const job: Post = { id: "j", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "scheduled", created_at: now, updated_at: now, source: "job" };
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([job, { ...job, id: "d", source: "draft" }]);
+    show("instagram");
+    // 209 jobs in the server plus the scheduled draft, which is not a job.
+    expect(await screen.findByText("210 na fila")).toBeInTheDocument();
+  });
+  it("mostra em Agendamentos o total da fila, não o tamanho da lista carregada", async () => {
+    mocks.counts.mockResolvedValue({ scheduled: 17350, scheduled_today: 498, queued_accounts: 83, published: 0, published_today: 0, failed: 0, cancelled: 0 });
+    show("scheduled");
+    expect(await screen.findByText("17350")).toBeInTheDocument();
+  });
+  it("conta pela lista enquanto o servidor ainda não informa os totais por conta", async () => {
+    mocks.counts.mockResolvedValue({ scheduled: 1, scheduled_today: 1, queued_accounts: 1, published: 0, published_today: 0, failed: 0, cancelled: 0 });
+    const now = new Date().toISOString();
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([{ id: "j", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "scheduled", created_at: now, updated_at: now, source: "job" }]);
+    show("instagram");
+    expect(await screen.findByText("1 na fila")).toBeInTheDocument();
+  });
   it("usa o total de Reels do Instagram, independentemente da lista de publicações do site", async () => {
     mocks.publishedToday.mockReturnValue({ data: { count: 27, partial: false } });
     show("dashboard");

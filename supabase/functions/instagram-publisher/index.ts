@@ -2158,8 +2158,9 @@ Deno.serve(async (req) => {
       return reply({ ok: true });
     }
     if (body.action === "campaign_report") {
+      // The open screen repeats this: only the panel of each video asks for the whole report.
       return reply(
-        checked(await db.rpc("ig_campaign_report", { p_user: user.id })),
+        checked(await db.rpc(body.summary === true ? "ig_campaign_totals" : "ig_campaign_report", { p_user: user.id })),
       );
     }
     if (body.action === "schedule") {

@@ -55,6 +55,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   addMedia,
   loadFlowData,
+  loadMediaUsage,
   savePrefs,
   renameFolder,
   setMedia,
@@ -288,6 +289,12 @@ export default function Flows({
   const prefs = query.data?.prefs;
   const flows = useMemo(() => query.data?.flows ?? [], [query.data?.flows]);
   const report = query.data?.report;
+  const usageQuery = useQuery({
+    queryKey: [...key, "usage"],
+    queryFn: loadMediaUsage,
+    enabled: !!user && showAccountHistory,
+    staleTime: 30_000,
+  });
   // Contas já usadas em outro fluxo continuam selecionáveis; o marcador serve
   // apenas para o usuário saber que o perfil está compartilhado entre fluxos.
   const occupiedAccountIds = new Set(
@@ -371,10 +378,10 @@ export default function Flows({
     const item = mediaById.get(id);
     return item && item.kind === kind && (!isTrialFlow || /\.mp4$/i.test(item.url)) ? [item] : [];
   });
-  const selectedUsage = new Map<string, CampaignReport["usage"]>();
-  if (showAccountHistory && report) {
+  const selectedUsage = new Map<string, NonNullable<CampaignReport["usage"]>>();
+  if (showAccountHistory && usageQuery.data) {
     const mediaIds = new Set(picked.map(item => item.id));
-    for (const row of report.usage) {
+    for (const row of usageQuery.data) {
       if (!mediaIds.has(row.media_id)) continue;
       const usage = selectedUsage.get(row.account_id) ?? [];
       usage.push(row);
@@ -2507,7 +2514,15 @@ export default function Flows({
                   </p>
                 )}
 
-                {showAccountHistory && accountIds.length > 0 && report && (
+                {showAccountHistory && accountIds.length > 0 && !usageQuery.data && (
+                  <p role="status" className="text-[11px] text-muted-foreground">
+                    {usageQuery.isError ? "Não foi possível carregar o histórico das contas." : "Carregando o histórico das contas…"}{" "}
+                    {usageQuery.isError && (
+                      <button type="button" className="ig-ghost-action" onClick={() => void usageQuery.refetch()}>Tentar novamente</button>
+                    )}
+                  </p>
+                )}
+                {showAccountHistory && accountIds.length > 0 && usageQuery.data && (
                   <div className="ig-table-scroll">
                     <table className="ig-table">
                       <thead>
