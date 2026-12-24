@@ -4,13 +4,14 @@ import type { Post } from "./model";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
-import { listPosts } from "./api";
+import { listQueuePosts } from "./api";
 import { unlockAudio, playConfirmation } from "./sound";
 export function PublicationFeedback() {
   const { user } = useAuth();
   const query = useQuery({
     queryKey: ["instagram-publisher", user?.id],
-    queryFn: () => listPosts(user!.id),
+    // Every page mounts this, and the workspace shares the key: the same short list for both.
+    queryFn: () => listQueuePosts(user!.id),
     enabled: !!user,
     refetchInterval: 30000,
   });

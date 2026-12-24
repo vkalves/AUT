@@ -859,7 +859,11 @@ export default function Agonia() {
 
   const organizerAccounts = useMemo<OrganizerAccount[]>(() => {
     const queued = new Map<string, number>();
+    const server = countsQuery.data?.accounts;
+    for (const [id, counts] of Object.entries(server ?? {})) queued.set(id, counts.scheduled);
     for (const post of posts) {
+      // The server already counted the jobs; drafts are not jobs.
+      if (server && post.source !== "draft") continue;
       if (post.status === "scheduled" || post.status === "processing") queued.set(post.account_id, (queued.get(post.account_id) ?? 0) + 1);
     }
     const alerted = new Set(activeAlerts.map((alert) => alert.account_id));
@@ -882,7 +886,7 @@ export default function Agonia() {
         avatarUrl: photoMap.get(acc.id) || acc.avatar_url,
       };
     });
-  }, [accounts, posts, linkMap, healthMap, activeAlerts, accountMeta, photoMap]);
+  }, [accounts, posts, countsQuery.data?.accounts, linkMap, healthMap, activeAlerts, accountMeta, photoMap]);
 
   async function setAccountsPaused(ids: string[], paused: boolean) {
     if (!ids.length) return;
@@ -909,10 +913,18 @@ export default function Agonia() {
     if (!acc) return null;
     const link = linkMap.get(acc.id);
     const accPosts = posts.filter((p) => p.account_id === acc.id);
-    const todayCount = accPosts.filter((p) => p.status === "published" && isToday(p.published_at || p.created_at)).length;
-    const days30Count = accPosts.filter((p) => p.status === "published" && isWithinDays(p.published_at || p.created_at, 30)).length;
-    const failedCount = accPosts.filter((p) => p.status === "failed" || p.status === "uncertain").length;
-    const lastPublished = accPosts.find((p) => p.status === "published");
+    // The loaded list is short: an account missing from the server totals has no job at all.
+    const serverAccounts = countsQuery.data?.accounts;
+    const server = serverAccounts
+      ? serverAccounts[acc.id] ?? { published_today: 0, published_month: 0, failed: 0, last_published_at: null }
+      : null;
+    const todayCount = server?.published_today ??
+      accPosts.filter((p) => p.status === "published" && isToday(p.published_at || p.created_at)).length;
+    const days30Count = server?.published_month ??
+      accPosts.filter((p) => p.status === "published" && isWithinDays(p.published_at || p.created_at, 30)).length;
+    const failedCount = server?.failed ??
+      accPosts.filter((p) => p.status === "failed" || p.status === "uncertain").length;
+    const lastPublishedAt = server ? server.last_published_at : accPosts.find((p) => p.status === "published")?.published_at;
     const customName = nameDrafts[acc.id] ?? accountMeta[acc.id]?.customName ?? "";
     const currentFolder = accountMeta[acc.id]?.folder || "";
     const activeDays = getAccountActiveDays(acc);
@@ -941,7 +953,7 @@ export default function Agonia() {
           <span title="Dias de operação da conta na ferramenta"><strong>{activeDays}</strong> {activeDays === 1 ? "dia de operação" : "dias de operação"}</span>
         </div>
         <div className="ig-account-details-footer">
-          <span>Última publicação: {lastPublished?.published_at ? new Date(lastPublished.published_at).toLocaleDateString("pt-BR") : "nenhuma"}{checkedAt ? ` · Verificação: ${new Date(checkedAt).toLocaleString("pt-BR")}` : ""}</span>
+          <span>Última publicação: {lastPublishedAt ? new Date(lastPublishedAt).toLocaleDateString("pt-BR") : "nenhuma"}{checkedAt ? ` · Verificação: ${new Date(checkedAt).toLocaleString("pt-BR")}` : ""}</span>
           <button type="button" className="ig-accounts-text-button" onClick={async () => {
             try {
               await publisherRequest("pause", { account_id: acc.id, paused: !link?.paused });
@@ -2794,9 +2806,9 @@ export default function Agonia() {
                 <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", marginBottom: 16 }}>
                   <div className="stat-card">
                     <div className="label">Na fila</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : allActive.length}</div>
+                    <div className="value">{postsQuery.isLoading ? "…" : totals.scheduled}</div>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      {processingCount > 0 ? `${processingCount} publicando agora` : "Próximos até 300 envios"}
+                      {processingCount > 0 ? `${processingCount} publicando agora` : "A lista abaixo traz os próximos 300"}
                     </div>
                   </div>
                   <div className="stat-card">
