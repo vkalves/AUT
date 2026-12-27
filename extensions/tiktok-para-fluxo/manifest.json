@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Avança — TikTok e Instagram para o Fluxo",
-  "version": "1.3.0",
-  "description": "Salva do TikTok e do Instagram, um ou vários, na biblioteca do Modo Fluxo, com os metadados limpos.",
+  "version": "1.4.0",
+  "description": "Salva do TikTok e do Instagram na biblioteca do Modo Fluxo e mostra os vídeos em alta de um perfil.",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
   "action": { "default_title": "Enviar ao Modo Fluxo" },
   "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
