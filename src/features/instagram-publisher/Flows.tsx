@@ -1366,7 +1366,7 @@ export default function Flows({
           </button>
         </div>
 
-        <Button size="sm" variant="outline" onClick={() => setSharing("join")}>Participar com código</Button>
+        <Button size="sm" variant="outline" className="ig-flows-join" onClick={() => setSharing("join")}>Participar com código</Button>
 
         {workspace === "composer" ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -2407,7 +2407,7 @@ export default function Flows({
                 )}
 
                 {eligibleAccounts.length > 0 ? (
-                  <div className="space-y-2.5">
+                  <div className="ig-flow-accounts space-y-2.5">
                     {eligibleFolderGroups.map((group) => {
                       const activeInGroup = group.accounts
                         .filter((a) => {
@@ -3239,7 +3239,7 @@ export default function Flows({
             </div>
 
             {/* SEÇÃO 5: Resumo Enxuto + Ação Principal Única */}
-            <div className="ig-composer-section space-y-2.5 pt-3">
+            <div className="ig-composer-section ig-composer-submit space-y-2.5 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-foreground tabular-nums">
                   {available.length} conta(s) · {picked.length} mídia(s) →{" "}

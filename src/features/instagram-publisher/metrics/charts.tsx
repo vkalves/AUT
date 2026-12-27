@@ -89,7 +89,8 @@ export function TrendChart({ labels, titles, series, label, baseline = "zero", h
 
   function move(event: PointerEvent<SVGSVGElement>) {
     const box = event.currentTarget.getBoundingClientRect();
-    const position = event.clientX - box.left - left;
+    // The page may be scaled on large screens: go from screen pixels to the drawing's.
+    const position = (event.clientX - box.left) * (box.width ? width / box.width : 1) - left;
     const index = count < 2 ? 0 : Math.round((position / plotWidth) * (count - 1));
     setActive(Math.max(0, Math.min(count - 1, index)));
   }

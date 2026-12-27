@@ -111,7 +111,7 @@ export function ContentFeedDiscovery({
   return (
     <section
       aria-label="Descoberta de conteúdo via RSS e RSSHub"
-      className="space-y-4 rounded-xl border bg-card p-4 sm:p-6"
+      className="space-y-4 ws-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">

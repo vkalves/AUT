@@ -490,7 +490,7 @@ export function AccountsOrganizer({
                                 <GripVertical size={14} className="ig-account-grip" aria-hidden="true" />
                                 <InstagramAccountAvatar username={account.username} name={account.name || undefined} url={account.avatarUrl} />
                                 <div>
-                                  <strong>{account.name || `@${account.username}`}</strong>
+                                  <strong title={account.name || `@${account.username}`}>{account.name || `@${account.username}`}</strong>
                                   {account.name && <small>@{account.username}</small>}
                                 </div>
                               </div>

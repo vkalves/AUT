@@ -1541,45 +1541,49 @@ export default function Agonia() {
             <ConnectAccount onConnected={refreshAll} />
           </header>
 
-          <Suspense fallback={<p role="status">Consultando limite de contas…</p>}><ConnectionAccessSummary /></Suspense>
-          <Link to="/avanca/integracao" className="panel flex items-center justify-between gap-4 p-5"><div><strong>Verificar a mesma conta e integrar ao fluxo</strong><p className="panel-copy">Confira o @ na Meta e confirme a associação a um fluxo ativo existente.</p></div><ArrowRight size={16} aria-hidden="true" /></Link>
-
-          <Link to="/avanca/meta-developer" className="panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "17px 21px" }}>
-            <div><strong>Precisa de ajuda com a Meta?</strong><p className="panel-copy">Guia com exemplos para conectar sua conta ou configurar um app.</p></div>
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </Link>
-
-          <section className="panel" aria-label="Aviso sobre API e autorização da conta">
-            <h2 className="panel-title">API própria é opcional</h2>
-            <p className="panel-copy mt-2">
-              Use a conexão da plataforma. Se seu perfil precisar de liberação, peça ao responsável pelo aplicativo que envie o convite. Para ter autonomia, você pode cadastrar sua própria API em <Link to="/avanca/meta-developer" className="underline">Meta Developer</Link>.
-            </p>
-            <p className="panel-copy mt-2">Convites gerados por outra pessoa vinculam o perfil ao usuário que enviou o link.</p>
-          </section>
-
-          <section className="panel">
-            <div className="panel-header"><h2 className="panel-title">Como conectar sua conta</h2></div>
-            <div className="wizard-grid">
-              <div className="wizard-step">
-                <span className="step-number">1</span>
-                <div><h3>Use uma conta profissional</h3><p>No Instagram, mude o perfil para <strong>Criador de Conteúdo ou Empresa</strong>.</p></div>
-              </div>
-              <div className="wizard-step">
-                <span className="step-number">2</span>
-                <div>
-                  <h3>Aceite o convite, se solicitado</h3>
-                  <p>Depois que o responsável enviar, aceite pelo <strong>computador ou navegador em modo desktop</strong>: Instagram → Configurações → Apps e sites → Convites. O app do celular pode não mostrar esse convite.</p>
+          <div className="ws-split ws-fill">
+            <div className="ws-stack">
+              <section className="panel">
+                <div className="panel-header"><h2 className="panel-title">Como conectar sua conta</h2></div>
+                <div className="wizard-grid">
+                  <div className="wizard-step">
+                    <span className="step-number">1</span>
+                    <div><h3>Use uma conta profissional</h3><p>No Instagram, mude o perfil para <strong>Criador de Conteúdo ou Empresa</strong>.</p></div>
+                  </div>
+                  <div className="wizard-step">
+                    <span className="step-number">2</span>
+                    <div>
+                      <h3>Aceite o convite, se solicitado</h3>
+                      <p>Depois que o responsável enviar, aceite pelo <strong>computador ou navegador em modo desktop</strong>: Instagram → Configurações → Apps e sites → Convites. O app do celular pode não mostrar esse convite.</p>
+                    </div>
+                  </div>
+                  <div className="wizard-step">
+                    <span className="step-number">3</span>
+                    <div>
+                      <h3>Conecte no Avança</h3>
+                      <p>Volte aqui, clique em <strong>Conectar conta</strong> e escolha navegador, link ou QR Code. Autorize na Meta e volte ao Avança para confirmar a conexão.</p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="wizard-step">
-                <span className="step-number">3</span>
-                <div>
-                  <h3>Conecte no Avança</h3>
-                  <p>Volte aqui, clique em <strong>Conectar conta</strong> e escolha navegador, link ou QR Code. Autorize na Meta e volte ao Avança para confirmar a conexão.</p>
-                </div>
-              </div>
+              </section>
+              <section className="panel" aria-label="Aviso sobre API e autorização da conta">
+                <h2 className="panel-title">API própria é opcional</h2>
+                <p className="panel-copy mt-2">
+                  Use a conexão da plataforma. Se seu perfil precisar de liberação, peça ao responsável pelo aplicativo que envie o convite. Para ter autonomia, você pode cadastrar sua própria API em <Link to="/avanca/meta-developer" className="underline">Meta Developer</Link>.
+                </p>
+                <p className="panel-copy mt-2">Convites gerados por outra pessoa vinculam o perfil ao usuário que enviou o link.</p>
+              </section>
             </div>
-          </section>
+            <aside className="ws-stack">
+              <Suspense fallback={<p role="status">Consultando limite de contas…</p>}><ConnectionAccessSummary /></Suspense>
+              <Link to="/avanca/integracao" className="panel ws-link-card"><div><strong>Verificar a mesma conta e integrar ao fluxo</strong><p className="panel-copy">Confira o @ na Meta e confirme a associação a um fluxo ativo existente.</p></div><ArrowRight size={16} aria-hidden="true" /></Link>
+
+              <Link to="/avanca/meta-developer" className="panel ws-link-card">
+                <div><strong>Precisa de ajuda com a Meta?</strong><p className="panel-copy">Guia com exemplos para conectar sua conta ou configurar um app.</p></div>
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </Link>
+            </aside>
+          </div>
         </>
       )}
 
@@ -2089,7 +2093,7 @@ export default function Agonia() {
                     {accounts.length === 0 ? (
                       <div className="empty">Nenhuma conta conectada.</div>
                     ) : (
-                      <div className="account-list space-y-3">
+                      <div className="account-folders">
                         {accountFolderGroups.map((group) => {
                           const groupIds = group.accounts.map((a) => a.id);
                           const selectedInGroup = groupIds.filter((id) =>
@@ -2100,7 +2104,7 @@ export default function Agonia() {
                           return (
                             <div
                               key={group.folder || "__no_folder__"}
-                              className="rounded-lg border border-white/10 bg-white/[0.02] p-2.5 space-y-2"
+                              className="account-folder"
                             >
                               <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
                                 <span className="flex items-center gap-1.5 text-xs font-medium text-white/90">
@@ -2127,7 +2131,7 @@ export default function Agonia() {
                                     : "Selecionar pasta"}
                                 </button>
                               </div>
-                              <div className="space-y-1.5">
+                              <div className="account-folder-list">
                                 {group.accounts.map((acc) => {
                                   const checked = reelAccountIds.includes(acc.id);
                                   const model =
@@ -2314,8 +2318,7 @@ export default function Agonia() {
                           <div className="empty">Nenhuma conta conectada.</div>
                         ) : (
                           <div
-                            className="account-list space-y-3"
-                            style={{ padding: 10 }}
+                            className="account-folders"
                           >
                             {accountFolderGroups.map((group) => {
                               const groupIds = group.accounts.map((a) => a.id);
@@ -2327,7 +2330,7 @@ export default function Agonia() {
                               return (
                                 <div
                                   key={group.folder || "__no_folder__"}
-                                  className="rounded-lg border border-white/10 bg-white/[0.02] p-2.5 space-y-2"
+                                  className="account-folder"
                                 >
                                   <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
                                     <span className="flex items-center gap-1.5 text-xs font-medium text-white/90">
@@ -2354,7 +2357,7 @@ export default function Agonia() {
                                         : "Selecionar pasta"}
                                     </button>
                                   </div>
-                                  <div className="space-y-1.5">
+                                  <div className="account-folder-list">
                                     {group.accounts.map((acc) => (
                                       <label key={acc.id} className="account-option">
                                         <input
@@ -2667,7 +2670,7 @@ export default function Agonia() {
 
             return (
               <>
-                <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", marginBottom: 16 }}>
+                <div className="stats-grid ws-stats">
                   <div className="stat-card">
                     <div className="label">Na fila</div>
                     <div className="value">{postsQuery.isLoading ? "…" : totals.scheduled}</div>
@@ -3056,7 +3059,7 @@ export default function Agonia() {
 
             return (
               <>
-                <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", marginBottom: 16 }}>
+                <div className="stats-grid ws-stats">
                   <button
                     type="button"
                     className="stat-card"
@@ -3116,7 +3119,7 @@ export default function Agonia() {
                 </div>
 
                 <section className="panel">
-                  <div className="toolbar flex flex-wrap items-center justify-between gap-3">
+                  <div className="toolbar ws-toolbar">
                     <div className="filter-tabs">
                       {(
                         [
@@ -3140,12 +3143,11 @@ export default function Agonia() {
                         </button>
                       ))}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="ws-filters">
                       <input
                         type="text"
                         aria-label="Buscar publicações"
                         className="ops-filter"
-                        style={{ minWidth: 190 }}
                         placeholder="Buscar @conta, legenda, erro…"
                         value={pubSearch}
                         onChange={(e) => {
@@ -3497,7 +3499,7 @@ export default function Agonia() {
             </div>
           </header>
 
-          <div className="settings-stack">
+          <div className="settings-stack ws-even ws-fill">
             <div className="panel">
               <div className="panel-header">
                 <div>
@@ -3677,8 +3679,8 @@ export default function Agonia() {
             </div>
           </header>
 
-          <div className="panel profile-form">
-            <div className="profile-preview-wrap">
+          <div className="ws-split ws-split-reverse ws-fill profile-form">
+            <div className="panel profile-preview-wrap">
               <div className="profile-preview">
                 {profile.avatarDataUrl ? (
                   <img
@@ -3691,10 +3693,11 @@ export default function Agonia() {
                   profile.username.slice(0, 2).toUpperCase()
                 )}
               </div>
-              <span className="profile-preview-label">Pré-visualização</span>
+              <strong className="profile-preview-name">{profile.username || "Sem nome"}</strong>
+              <span className="profile-preview-label">{user?.email || "Pré-visualização"}</span>
             </div>
 
-            <div className="profile-fields">
+            <div className="panel profile-fields">
               <div className="profile-form-heading">
                 <div>
                   <h2>Dados do perfil</h2>

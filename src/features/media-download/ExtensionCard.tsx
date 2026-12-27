@@ -5,7 +5,7 @@ import { EXTENSION_VERSION } from "./extension";
 export function ExtensionCard() {
   // Extensões só funcionam no navegador do computador.
   return (
-    <section aria-labelledby="extension-title" className="hidden space-y-3 rounded-xl border bg-card p-4 sm:p-6 md:block">
+    <section aria-labelledby="extension-title" className="hidden space-y-3 ws-card md:block">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <h2 id="extension-title" className="flex items-center gap-2 text-sm font-medium"><Puzzle size={16}/>Extensão para computador · v{EXTENSION_VERSION}</h2>

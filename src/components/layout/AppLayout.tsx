@@ -32,6 +32,7 @@ import { AppLayoutContext } from "@/contexts/AppLayoutContext";
 import { loadAgoniaProfile } from "@/features/agonia/schedule";
 import { SilverBrand } from "./SilverBrand";
 import "./app-shell.css";
+import "./workspace-pages.css";
 
 type NavIcon = LucideIcon | ((props: SVGProps<SVGSVGElement>) => JSX.Element);
 
@@ -274,6 +275,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const currentPage = useMemo(() => {
     if (location.pathname === "/avanca/alertas") return "Alertas de contas";
+    if (location.pathname === "/avanca/integracao") return "Integração";
     if (location.pathname === "/avanca/reels-new") return "Criar publicação";
     if (location.pathname === "/avanca/stories") return "Stories";
     if (location.pathname === "/avanca/admin") return "Administração";
