@@ -27,6 +27,8 @@ import type { Post } from "@/features/instagram-publisher/model";
 import { loadFlowData } from "@/features/instagram-publisher/flows-api";
 import type { FlowInput } from "../../supabase/functions/instagram-publisher/flow";
 
+type FlowData = Awaited<ReturnType<typeof loadFlowData>>;
+
 const clients: QueryClient[] = [];
 function show(section: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -58,6 +60,25 @@ describe("Avança — controles dos fluxos existentes", () => {
       state: "reconnect", until: null, pending: 3, posted_day: 0, failed_day: 0, last_at: now, last_base: now, next_base: now }] } } : {});
     show("dashboard");
     expect(await screen.findByRole("group", { name: "Saúde do fluxo Principal" })).toHaveTextContent("Parado: nenhuma conta consegue postar");
+  });
+  it.each([["Cancelar", "cancel_flow", "não pode ser retomado"], ["Apagar", "delete_flow", "Não é possível desfazer"]])("%s um fluxo no Dashboard só depois de confirmar", async (verb, action, warning) => {
+    const now = new Date().toISOString();
+    vi.mocked(loadFlowData).mockResolvedValueOnce({ media: [], prefs: { user_id: "visual-qa", folders: [], captions: [] }, followers: {},
+      report: { flows: [{ id: "f", published: 791, pending: 18461 }], usage: [] } as unknown as FlowData["report"],
+      flows: [{ id: "f", name: "Principal", state: "active", cycle: 1, created_at: now, settings: { accountIds: ["a"], gapMinutes: 60, repeat: "loop", schedule: "gap" } as unknown as FlowInput }] });
+    const sent = () => mocks.request.mock.calls.filter(([name]) => name === "cancel_flow" || name === "delete_flow");
+    show("dashboard");
+    fireEvent.click(await screen.findByRole("button", { name: `${verb} fluxo` }));
+    const first = await screen.findByRole("alertdialog", { name: `${verb} o fluxo “Principal”?` });
+    expect(first).toHaveTextContent("18.461 envio(s) na fila serão cancelados");
+    expect(first).toHaveTextContent(warning);
+    fireEvent.click(within(first).getByRole("button", { name: "Voltar" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(sent()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: `${verb} fluxo` }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: `${verb} fluxo` }));
+    await waitFor(() => expect(sent()).toEqual([[action, { id: "f" }]]));
   });
   it("mostra em Agendamentos o total da fila, não o tamanho da lista carregada", async () => {
     mocks.counts.mockResolvedValue({ scheduled: 17350, scheduled_today: 498, queued_accounts: 83, published: 0, published_today: 0, failed: 0, cancelled: 0 });
