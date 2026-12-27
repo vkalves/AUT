@@ -15,6 +15,8 @@ vi.mock("./api", () => ({
   saveAccountsFolderBatch: api.saveAccounts,
   renameFolderOnAccounts: api.rename,
 }));
+const disconnect = vi.hoisted(() => vi.fn());
+vi.mock("./account-api", () => ({ disconnectAccount: disconnect }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 import { toast } from "sonner";
@@ -28,6 +30,7 @@ let server: { exists: boolean; folders: string[] };
 let rows: PublisherAccount[];
 const onSetPaused = vi.fn().mockResolvedValue(undefined);
 const onPublish = vi.fn();
+const onRemoved = vi.fn();
 
 const row = (id: string, folder: string): PublisherAccount => ({ id, user_id: "u", username: id, folder });
 const NONE: PublisherAccount[] = [];
@@ -60,6 +63,7 @@ function Harness() {
       onMove={organization.moveAccounts}
       onPublish={onPublish}
       onSetPaused={onSetPaused}
+      onRemoved={async (ids) => { onRemoved(ids); await query.refetch(); }}
       renderDetails={(id) => <p>detalhes de {id}</p>}
     />
   );
@@ -94,6 +98,7 @@ function transfer() {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  disconnect.mockImplementation(async (id: string) => { rows = rows.filter((item) => item.id !== id); });
   server = { exists: true, folders: ["Moda", "Fitness"] };
   rows = [row("ana", "Moda"), row("bia", "Moda"), row("carla", "")];
   api.load.mockImplementation(async () => ({ ...server, folders: [...server.folders] }));
@@ -196,6 +201,55 @@ describe("organização das contas conectadas", () => {
     await waitFor(() => expect(onSetPaused).toHaveBeenCalledWith(["bia"], false));
     fireEvent.click(screen.getByRole("button", { name: "Publicar nas selecionadas" }));
     expect(onPublish).toHaveBeenCalledWith(["ana", "bia", "carla"]);
+  });
+
+  it("removes the selected accounts after one confirmation", async () => {
+    await show();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Selecionar @ana" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Selecionar @carla" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remover" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Remover 2 contas da Avança?" });
+    expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["@ana", "@carla"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    expect(disconnect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remover" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remover 2 contas" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(disconnect.mock.calls.map(([id]) => id)).toEqual(["ana", "carla"]);
+    expect(onRemoved.mock.calls).toEqual([[["ana", "carla"]]]);
+    expect(screen.queryByText("@ana")).not.toBeInTheDocument();
+    expect(screen.getByText("@bia")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Ações das contas selecionadas" })).not.toBeInTheDocument();
+  });
+
+  it("removes a whole folder and tries again only what failed", async () => {
+    disconnect.mockImplementationOnce(async () => { throw new Error("Há uma publicação em andamento nesta conta."); });
+    await show();
+    openMenu("Moda", "Remover contas da pasta");
+    fireEvent.click(screen.getByRole("button", { name: "Remover 2 contas" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "1 conta não pôde ser removida" });
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("@ana Há uma publicação em andamento nesta conta.");
+    expect(onRemoved).toHaveBeenLastCalledWith(["bia"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(disconnect.mock.calls.map(([id]) => id)).toEqual(["ana", "bia", "ana"]);
+    expect(rows.map((item) => item.id)).toEqual(["carla"]);
+  });
+
+  it("stops in the middle and keeps the accounts that were not reached", async () => {
+    rows = Array.from({ length: 10 }, (_, index) => row(`perfil${index}`, "Moda"));
+    const release: Array<() => void> = [];
+    disconnect.mockImplementation((id: string) => new Promise<void>((resolve) => release.push(() => { rows = rows.filter((item) => item.id !== id); resolve(); })));
+    await show();
+    openMenu("Moda", "Remover contas da pasta");
+    fireEvent.click(screen.getByRole("button", { name: "Remover 10 contas" }));
+    await waitFor(() => expect(release).toHaveLength(3));
+    expect(screen.getByRole("status")).toHaveTextContent("Removendo 0 de 10…");
+    fireEvent.click(screen.getByRole("button", { name: "Parar" }));
+    release.forEach((done) => done());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(disconnect).toHaveBeenCalledTimes(3);
+    expect(rows).toHaveLength(7);
   });
 
   it("filters by folder, status and search, and remembers collapsed folders", async () => {
