@@ -5,7 +5,7 @@
 .workspace-shell .app-page-frame:has(.home) { padding: 0 14px 32px; }
 @media (min-width: 640px) { .workspace-shell .app-page-frame:has(.home) { padding: 0 24px 40px; } }
 @media (min-width: 1024px) {
-  .workspace-shell .app-page-frame:has(.home) { padding: 0 calc(24 * var(--u)) calc(19 * var(--u)) calc(40 * var(--u)); }
+  .workspace-shell .app-page-frame:has(.home) { padding: 0 var(--page-x) calc(19 * var(--u)); }
 }
 
 .home {

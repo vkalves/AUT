@@ -133,15 +133,20 @@ function Downloader({ userId }: { userId: string }) {
   }
 
   const single = found.length === 1 ? found[0] : undefined;
+  /** A aba aberta pela extensão mostra a fila de envios primeiro. */
+  const fromExtension = window.location.hash === "#extensao";
+  const queue = <div className="ws-stack"><SendQueue userId={userId} /></div>;
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-10" aria-label="Baixar mídias">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Baixar mídias</h1>
-        <p className="text-sm text-muted-foreground">TikTok e Instagram (Reels, fotos e carrosséis). A busca usa só o link público, sem compartilhar suas credenciais nem usar a sua conta do Instagram.</p>
+    <section className="ws-page" aria-label="Baixar mídias">
+      <header className="ws-head">
+        <h1>Baixar mídias</h1>
+        <p>TikTok e Instagram (Reels, fotos e carrosséis). A busca usa só o link público, sem compartilhar suas credenciais nem usar a sua conta do Instagram.</p>
       </header>
-      {window.location.hash === "#extensao" && <SendQueue userId={userId} />}
-      <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void prepare(); }}>
+      <div className="ws-even ws-fill">
+      {fromExtension && queue}
+      <div className="ws-stack">
+      <form className="ws-card space-y-4" onSubmit={event => { event.preventDefault(); void prepare(); }}>
         <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok ou do Instagram</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input id="tiktok-link" value={input} inputMode="url" autoComplete="off" maxLength={4096}
@@ -168,7 +173,7 @@ function Downloader({ userId }: { userId: string }) {
       </form>
 
       {!found.length && error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
-      {found.length > 0 && <div ref={preview} className="grid scroll-mb-24 gap-5 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:p-6">
+      {found.length > 0 && <div ref={preview} className="ws-card grid scroll-mb-24 gap-5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         {single ? <Preview file={single.file} url={single.url} className="max-h-56 sm:max-h-96 w-full self-center rounded-lg bg-black object-contain" />
           : <ul aria-label="Arquivos da publicação" className="grid max-h-96 grid-cols-3 content-start gap-2 overflow-y-auto sm:grid-cols-2">
             {found.map((item, index) => <li key={item.url} className="relative">
@@ -221,8 +226,10 @@ function Downloader({ userId }: { userId: string }) {
       </div>}
       {found.length > 0 && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {message && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin"/>{message}</p>}
-      {window.location.hash !== "#extensao" && <SendQueue userId={userId} />}
       <ExtensionCard />
+      </div>
+      {!fromExtension && queue}
+      </div>
       <ContentFeedDiscovery userId={userId} onPickTikTokUrl={(picked) => changeLink(picked)} />
     </section>
   );
