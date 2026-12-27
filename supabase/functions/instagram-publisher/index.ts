@@ -2160,6 +2160,17 @@ Deno.serve(async (req) => {
     if (body.action === "flow_health") {
       return reply(checked(await db.rpc("ig_flow_health", { p_user: user.id })));
     }
+    if (body.action === "dashboard_activity") {
+      const timezone = typeof body.timezone === "string" ? body.timezone : "America/Sao_Paulo";
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+      } catch {
+        return reply({ error: "invalid_timezone" }, 400);
+      }
+      return reply(
+        checked(await db.rpc("ig_dashboard_activity", { p_user: user.id, p_timezone: timezone })),
+      );
+    }
     if (body.action === "campaign_report") {
       // The open screen repeats this: only the panel of each video asks for the whole report.
       return reply(

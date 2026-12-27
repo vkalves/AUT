@@ -12,8 +12,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Ban,
-  BarChart3,
   CalendarClock,
   CheckCircle2,
   Copy,
@@ -61,7 +59,6 @@ import { RemoveInstagramAccount } from "@/features/instagram-publisher/RemoveIns
 import type { PublisherAccount } from "@/features/instagram-publisher/api";
 import { ConnectAccount } from "@/features/instagram-publisher/ConnectAccount";
 import Flows from "@/features/instagram-publisher/Flows";
-import { FlowHealthPanel } from "@/features/instagram-publisher/FlowHealthPanel";
 import { useFlowHealth } from "@/features/instagram-publisher/flow-health";
 import { AgoniaAlerts } from "@/components/agonia/AgoniaAlerts";
 import { useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
@@ -111,7 +108,8 @@ import { AccountsOrganizer } from "@/features/instagram-publisher/AccountsOrgani
 import { useAccountOrganization } from "@/features/instagram-publisher/useAccountOrganization";
 import type { OrganizerAccount } from "@/features/instagram-publisher/account-organization";
 import "@/features/agonia/agonia.css";
-import { DashboardOverview, DashboardSchedule, DashboardViewsChart, type DashboardPeriod } from "@/features/agonia/DashboardOverview";
+import { DashboardNext, DashboardNow, DashboardPublications, DashboardRecent, DashboardViewsChart } from "@/features/agonia/DashboardOverview";
+import { useDashboardActivity } from "@/features/agonia/dashboard-activity";
 import "@/features/agonia/dashboard.css";
 
 const Administration = lazy(() => import("@/features/administration/Administration"));
@@ -605,25 +603,25 @@ export default function Agonia() {
   );
 
   const stats = useMemo(() => {
-    const scheduled = posts.filter(
-      (p) => p.status === "scheduled" || p.status === "processing",
-    );
     return {
       connected: accounts.length,
       scheduled: totals.scheduled,
       failed: totals.failed,
-      nextPosts: [...scheduled]
-        .sort(
-          (a, b) =>
-            Date.parse(a.scheduled_at || a.created_at) -
-            Date.parse(b.scheduled_at || b.created_at),
-        )
-        .slice(0, 6),
     };
-  }, [accounts.length, posts, totals]);
+  }, [accounts.length, totals]);
 
-  const [dashPeriod, setDashPeriod] = useState<DashboardPeriod>("today");
-  const dashPeriodLabel = { today: "Hoje", yesterday: "Ontem", "7d": "7 dias" }[dashPeriod];
+  const activityQuery = useDashboardActivity(user?.id, section === "dashboard", settings.timezone);
+  const flowNames = useMemo(() => new Map((flowsQuery.data?.flows ?? []).map((flow) => [flow.id, flow.name])), [flowsQuery.data?.flows]);
+  const inviteToConnect = firstConnectionVisit && postsQuery.isSuccess && !posts.length && !accountsQuery.isPending && !accountsQuery.isError && accounts.length === 0;
+  const flowCards = activeFlows.slice(0, 3).map((flow) => {
+    const summary = flowsQuery.data?.report?.flows.find((item) => item.id === flow.id);
+    const jobs = posts.filter((p) => p.flow_id === flow.id);
+    return {
+      flow,
+      published: summary?.published ?? jobs.filter((p) => p.status === "published").length,
+      pending: summary?.pending ?? jobs.filter((p) => p.status === "scheduled").length,
+    };
+  });
 
   // Filtro por modelo e por pasta no Ranking de Contas
   const MODEL_OPTIONS = [
@@ -661,7 +659,14 @@ export default function Agonia() {
     return "Olá! Seu espaço está pronto.";
   }, [dashHour]);
 
-  const { report: viewsReport, loadingMore: viewsLoadingMore, loadMore: loadMoreViews, refreshMetrics: refreshViews } = useInstagramAnalytics(user?.id, section === "dashboard", 300_000);
+  const { report: viewsReport, loadingMore: viewsLoadingMore, loadMore: loadMoreViews, refreshMetrics: refreshViews } = useInstagramAnalytics(user?.id, section === "dashboard", 300_000, { progressive: true });
+  // With many accounts the first reading takes a while: what already arrived is shown.
+  const loadingViews = useMemo(() => new Set((viewsReport.data?.accounts ?? []).filter((account) => account.loading).map((account) => account.account_id)), [viewsReport.data]);
+  const viewsNote = (metric: { value: number | null; partial: boolean }) => viewsReport.isError ? "Falha ao atualizar"
+    : viewsReport.isPending ? "Consultando Instagram…"
+      : loadingViews.size ? `Consultando: ${viewsReport.data!.accounts.length - loadingViews.size} de ${viewsReport.data!.accounts.length} contas`
+        : metric.value === null ? "Métrica indisponível"
+          : metric.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada 5 min";
   const publishedToday = usePublishedReelsToday(user?.id, section === "dashboard", settings.timezone);
   const dashboardAccounts = useMemo(() => {
     const byId = new Map<string, { id: string; username: string; shared: boolean }>();
@@ -1203,52 +1208,53 @@ export default function Agonia() {
               <p>Sua operação, em um só lugar.</p>
             </div>
             <div className="home-hero-actions">
+              <Link className="home-btn" to="/avanca/reels-new">
+                <Film className="h-4 w-4" /> Novo Reel
+              </Link>
               <Link className="home-btn is-primary" to="/avanca/fluxos">
                 <Layers className="h-4 w-4" /> Modo Fluxo
               </Link>
-
             </div>
           </header>
 
-          {firstConnectionVisit && postsQuery.isSuccess && !posts.length && !accountsQuery.isPending && !accountsQuery.isError && accounts.length === 0 && <Link to="/avanca/meta-developer" className="home-card home-connect">
+          {inviteToConnect && <Link to="/avanca/meta-developer" className="home-card home-connect">
             <img src="/branding/painel/brilho-faixa.png" alt="" />
             <span className="home-connect-icon"><Instagram aria-hidden="true" /></span>
             <div><strong>Primeiro acesso? Conecte seu Instagram</strong><p>Abra o guia Meta Developer e siga um passo de cada vez.</p></div>
             <span className="home-connect-arrow"><ArrowRight aria-hidden="true" /></span>
           </Link>}
 
-          {/* 1. MÉTRICAS NO TOPO */}
-          <div className="home-section-head">
-            <div className="home-section-label">
-              <BarChart3 className="h-3.5 w-3.5" /> Métricas
-              <span className="font-normal opacity-70">· {dashPeriodLabel}</span>
-            </div>
-            <div className="home-tabs" role="tablist" aria-label="Período do resumo e do fluxo de publicação">
-              {([["today", "Hoje"], ["yesterday", "Ontem"], ["7d", "7 dias"]] as const).map(([k, l]) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="tab"
-                  aria-selected={dashPeriod === k}
-                  className={dashPeriod === k ? "is-active" : ""}
-                  onClick={() => setDashPeriod(k)}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* 1. SITUAÇÃO DOS FLUXOS */}
+          {!inviteToConnect && (
+            <DashboardNow
+              flows={flowCards}
+              more={activeFlows.length - flowCards.length}
+              state={flowsQuery.data ? "ready" : flowsQuery.isError ? "error" : "pending"}
+              onRetry={() => void flowsQuery.refetch()}
+              health={flowHealthQuery.data}
+              healthFailed={flowHealthQuery.isError}
+              onRetryHealth={() => void flowHealthQuery.refetch()}
+              accounts={accounts}
+              accountsReady={accountsQuery.isSuccess}
+              queued={stats.scheduled}
+              ending={endingFlow}
+              onEnd={({ flow, pending }, action) => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action })}
+            />
+          )}
 
+          {/* 2. NÚMEROS */}
           <section className="home-metrics">
             <Link to="/avanca/instagram" className="home-metric">
               <span className="home-metric-icon"><Instagram className="h-4 w-4" /></span>
               <div className="home-metric-label">Contas conectadas</div>
-              <div className="home-metric-value">{stats.connected}</div>
+              <div className="home-metric-value">{stats.connected.toLocaleString("pt-BR")}</div>
+              {countsQuery.data && <span className="home-metric-note">{countsQuery.data.queued_accounts?.toLocaleString("pt-BR") ?? 0} com vídeos na fila</span>}
             </Link>
             <Link to="/avanca/scheduled" className="home-metric">
               <span className="home-metric-icon"><CalendarClock className="h-4 w-4" /></span>
               <div className="home-metric-label">Publicações na fila</div>
-              <div className="home-metric-value">{stats.scheduled}</div>
+              <div className="home-metric-value">{stats.scheduled.toLocaleString("pt-BR")}</div>
+              {activityQuery.data && <span className="home-metric-note">{(activityQuery.data.days.find((row) => row.day === activityQuery.data.today)?.scheduled ?? 0).toLocaleString("pt-BR")} ainda hoje</span>}
             </Link>
             <div className="home-metric">
               <span className="home-metric-icon"><Play className="h-4 w-4" /></span>
@@ -1256,7 +1262,7 @@ export default function Agonia() {
               <div className="home-metric-value" aria-label="Visualizações de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada 5 minutos; use Atualizar métricas para consultar o histórico.">
                 {viewsReport.isPending ? "…" : reels.views.value?.toLocaleString("pt-BR") ?? "—"}
               </div>
-              <span className="home-metric-note">{viewsReport.isError ? "Falha ao atualizar" : viewsReport.isPending ? "Consultando Instagram…" : reels.views.value === null ? "Métrica indisponível" : reels.views.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada 5 min"}</span>
+              <span className="home-metric-note">{viewsNote(reels.views)}</span>
             </div>
             <div className="home-metric">
               <span className="home-metric-icon"><Heart className="h-4 w-4" /></span>
@@ -1264,7 +1270,7 @@ export default function Agonia() {
               <div className="home-metric-value" aria-label="Curtidas de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada 5 minutos; use Atualizar métricas para consultar o histórico.">
                 {viewsReport.isPending ? "…" : reels.likes.value?.toLocaleString("pt-BR") ?? "—"}
               </div>
-              <span className="home-metric-note">{viewsReport.isError ? "Falha ao atualizar" : viewsReport.isPending ? "Consultando Instagram…" : reels.likes.value === null ? "Métrica indisponível" : reels.likes.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada 5 min"}</span>
+              <span className="home-metric-note">{viewsNote(reels.likes)}</span>
             </div>
             <div className="home-metric">
               <span className="home-metric-icon"><CheckCircle2 className="h-4 w-4" /></span>
@@ -1272,18 +1278,25 @@ export default function Agonia() {
               <div className="home-metric-value" aria-label="Reels publicados hoje" title={`Reels publicados em todas as contas do Instagram, de 00:00 a 00:00 no fuso ${settings.timezone}`}>
                 {publishedToday.isPending ? "…" : publishedToday.data?.count == null ? "—" : `${publishedToday.data.count.toLocaleString("pt-BR")}${publishedToday.data.partial ? "+" : ""}`}
               </div>
-              <span className="home-metric-note">{publishedToday.isError ? "Falha ao atualizar" : publishedToday.isPending ? "Consultando Instagram…" : publishedToday.data?.count == null ? "Consulta indisponível" : publishedToday.data.partial ? "Total parcial · consulta incompleta" : "Reels · 00h até 00h"}</span>
+              <span className="home-metric-note">{publishedToday.isError ? "Falha ao atualizar" : publishedToday.isPending ? "Consultando Instagram…" : publishedToday.data?.count == null ? "Consulta indisponível" : publishedToday.data.partial ? "Total parcial · consulta incompleta" : "Reels · no Instagram"}</span>
             </div>
             <Link to="/avanca/alertas" className="home-metric is-alert">
               <span className="home-metric-icon"><AlertTriangle className="h-4 w-4" /></span>
               <div className="home-metric-label">Alertas de contas</div>
               <div className={`home-metric-value ${(activeAlerts.length || degradedAccounts.length) > 0 ? "text-rose-400 font-semibold" : ""}`}>
-                {Math.max(activeAlerts.length, degradedAccounts.length)}
+                {Math.max(activeAlerts.length, degradedAccounts.length).toLocaleString("pt-BR")}
               </div>
+              {monitor.data && <span className="home-metric-note">{activeAlerts.length || degradedAccounts.length ? "Ver o que fazer" : "Nenhum problema"}</span>}
             </Link>
           </section>
 
-          {/* 2. RANKING DE CONTAS POR VISUALIZAÇÃO TOTAL DE REELS */}
+          {/* 3. O QUE SAIU E O QUE VEM */}
+          <div className="home-main">
+            <DashboardPublications data={activityQuery.data} failed={activityQuery.isError} onRetry={() => void activityQuery.refetch()} timezone={settings.timezone} />
+            <DashboardNext data={activityQuery.data} waiting={activityQuery.isPending} posts={posts} flowNames={flowNames} accounts={accountNames} timezone={settings.timezone} pending={postsQuery.isPending} error={postsQuery.isError} />
+          </div>
+
+          {/* 4. RANKING DE CONTAS POR VISUALIZAÇÃO TOTAL DE REELS */}
           <div className="home-main">
           <section className="home-card home-ranking analytics-ranking">
             <div className="home-ranking-head">
@@ -1342,7 +1355,7 @@ export default function Agonia() {
                         )}
                       </div>
                       <strong>
-                        {row.views?.toLocaleString("pt-BR") ?? (viewsReport.isPending ? "Aguardando" : "Indisponível")}{" "}
+                        {row.views?.toLocaleString("pt-BR") ?? (viewsReport.isPending || loadingViews.has(row.id) ? "Aguardando" : "Indisponível")}{" "}
                         <span className="text-[10px] font-normal text-muted-foreground">{row.views !== null ? (row.partial ? "visualizações · parcial" : "visualizações") : ""}</span>
                       </strong>
                     </div>
@@ -1472,145 +1485,8 @@ export default function Agonia() {
             </details>
 
           </section>
-          <DashboardSchedule posts={stats.nextPosts} accounts={accountNames} pending={postsQuery.isPending} error={postsQuery.isError} />
+          <DashboardRecent posts={posts} alerts={activeAlerts} accounts={accountNames} pending={postsQuery.isPending} error={postsQuery.isError} />
           </div>
-
-          <DashboardOverview posts={posts} alerts={activeAlerts} period={dashPeriod} periodLabel={dashPeriodLabel} pending={postsQuery.isPending} error={postsQuery.isError} />
-
-          {/* 3. AÇÕES RÁPIDAS (Minimalista) */}
-          <section className="home-actions">
-            <span className="home-actions-label">Ações rápidas</span>
-            <div className="home-actions-row">
-              <Link className="home-action" to="/avanca/fluxos">
-                <Layers className="h-4 w-4" />
-                <span>Modo Fluxo Automático</span>
-                <ArrowRight className="h-3 w-3 opacity-60" />
-              </Link>
-              <Link className="home-action" to="/avanca/reels-new">
-                <Film className="h-4 w-4" />
-                <span>Publicar Novo Reel</span>
-                <ArrowRight className="h-3 w-3 opacity-60" />
-              </Link>
-              <Link className="home-action" to="/avanca/conectar">
-                <Instagram className="h-4 w-4" />
-                <span>Conectar Instagram</span>
-                <ArrowRight className="h-3 w-3 opacity-60" />
-              </Link>
-            </div>
-          </section>
-
-          {/* Fluxos em Andamento widget */}
-          {activeFlows.length > 0 && (
-            <section className="panel home-flows" aria-label="Fluxos em Andamento">
-              <div className="panel-header">
-                <div>
-                  <h2 className="panel-title flex items-center gap-2">
-                    <Layers className="h-5 w-5 text-indigo-400" /> Fluxos de Publicação em Execução
-                  </h2>
-                  <p className="panel-copy">
-                    Campanhas automáticas ativas rodando em segundo plano nas suas contas.
-                  </p>
-                </div>
-                <Link className="link" to="/avanca/fluxos">
-                  Gerenciar Modo Fluxo <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-
-              <div className="grid gap-3">
-                {activeFlows.slice(0, 3).map((flow) => {
-                  const summary = flowsQuery.data?.report?.flows.find(
-                    (item) => item.id === flow.id,
-                  );
-                  const jobs = posts.filter((p) => p.flow_id === flow.id);
-                  const done =
-                    summary?.published ??
-                    jobs.filter((p) => p.status === "published").length;
-                  const pending =
-                    summary?.pending ??
-                    jobs.filter((p) => p.status === "scheduled").length;
-                  const totalJobs = done + pending || 1;
-                  const pct = Math.min(100, Math.round((done / totalJobs) * 100));
-
-                  return (
-                    <div
-                      key={flow.id}
-                      className="rounded-2xl border border-white/10 bg-white/[0.02] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                    >
-                      <div className="space-y-1.5 flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <strong className="text-white text-base">
-                            {flow.name || "Fluxo sem nome"}
-                          </strong>
-                          <span
-                            className={`badge ${flow.state === "paused" ? "badge-yellow" : "badge-green"}`}
-                          >
-                            {flow.state === "paused" ? "Pausada" : "Ativa"}
-                          </span>
-                          {flow.settings.repeat === "loop" && (
-                            <span className="badge badge-gray text-[10px]">
-                              Loop · Ciclo {flow.cycle || 1}
-                            </span>
-                          )}
-                          <span className="text-xs text-muted-foreground">
-                            {flow.settings.schedule === "slots"
-                              ? `${flow.settings.slots?.length || 0} horários/dia`
-                              : `GAP: ${flow.settings.gapMinutes || 60}m`}
-                          </span>
-                        </div>
-
-                        <div className="w-full max-w-lg bg-white/10 rounded-full h-2 overflow-hidden mt-2">
-                          <div
-                            className="bg-emerald-400 h-2 rounded-full transition-all duration-300"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-
-                        <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                          <span className="text-emerald-400 font-medium">
-                            {done} post(s) publicado(s) ({pct}%)
-                          </span>
-                          <span>{pending} agendado(s) na fila</span>
-                        </div>
-                        {flowHealthQuery.data && (
-                          <FlowHealthPanel
-                            compact
-                            flow={flow}
-                            rows={flowHealthQuery.data.flows[flow.id] ?? []}
-                            accounts={accounts}
-                          />
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <Link
-                          to="/avanca/fluxos"
-                          className="button button-secondary text-xs py-2 px-3"
-                        >
-                          Acompanhar Campanha
-                        </Link>
-                        <button
-                          type="button"
-                          className="button button-secondary text-xs py-2 px-3 flex items-center gap-1.5 text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                          disabled={endingFlow}
-                          onClick={() => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action: "cancel" })}
-                        >
-                          <Ban className="h-3.5 w-3.5" /> Cancelar fluxo
-                        </button>
-                        <button
-                          type="button"
-                          className="button button-secondary text-xs py-2 px-3 flex items-center gap-1.5 text-red-400 border-red-500/30 hover:bg-red-500/10"
-                          disabled={endingFlow}
-                          onClick={() => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action: "delete" })}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" /> Apagar fluxo
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
         </div>
       )}
 
