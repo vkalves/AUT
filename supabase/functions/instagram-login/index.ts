@@ -132,6 +132,29 @@ async function enrichCompletedResult(userId: string, result: unknown) {
   const context = await loadAccountFolderContext(userId, username);
   return { ...(result as Record<string, unknown>), ...context };
 }
+/** An open choice also tells which profiles are already connected and the folders to pick from. */
+async function describeChoice(userId: string, result: unknown) {
+  if (!result || typeof result !== "object" || !("selection" in result)) return result;
+  const choice = result as { selection: string; accounts: Profile[] };
+  try {
+    const [connections, context] = await Promise.all([
+      db.from("ig_publisher_connections").select("graph_id").eq("user_id", userId),
+      loadAccountFolderContext(userId, ""),
+    ]);
+    const connected = new Set(((connections.data || []) as { graph_id: string }[]).map((row) => row.graph_id));
+    return {
+      ...choice,
+      accounts: choice.accounts.map((account) => connected.has(account.id) ? { ...account, connected: true } : account),
+      folders: context.folders ?? [],
+    };
+  } catch {
+    return choice;
+  }
+}
+function saveError(message: string) {
+  const safe=["account_mismatch","account_already_connected","provider_conflict","app_not_found","account_connection_disabled","account_limit_reached","invalid_state","invalid_selection","account_not_approved"];
+  return new Error(safe.includes(message)?message:"database_error");
+}
 async function saveAccount(row: RecoveryRow, grant: Grant, profile: Profile) {
   assertExpectedIdentity(row,profile);
   const result=await db.rpc("ig_complete_login",{
@@ -139,10 +162,7 @@ async function saveAccount(row: RecoveryRow, grant: Grant, profile: Profile) {
     p_token:grant.token,p_business:grant.businessId||null,p_expires:grant.expiresAt,
     p_app_client_id:grant.metaAppClientId||null,p_config_id:grant.metaAppConfigId||null,
   });
-  if(result.error) {
-    const safe=["account_mismatch","account_already_connected","provider_conflict","app_not_found","account_connection_disabled","account_limit_reached","invalid_state","account_not_approved"];
-    throw new Error(safe.includes(result.error.message)?result.error.message:"database_error");
-  }
+  if(result.error) throw saveError(result.error.message);
   return await enrichCompletedResult(row.user_id, result.data);
 }
 async function json(url: string, init?: RequestInit) {
@@ -293,7 +313,8 @@ Deno.serve(async (req) => {
           result: await enrichCompletedResult(row.user_id, recovered.result),
         });
       }
-      return reply(recovered);
+      return reply(recovered.status === "selection_required"
+        ? { ...recovered, result: await describeChoice(row.user_id, recovered.result) } : recovered);
     }
     if (b.action === "assign_folder") {
       const row = await recoveryRow(b.state, b.selection, b.verifier);
@@ -368,11 +389,38 @@ Deno.serve(async (req) => {
         return reply(await saveAccount(row,grant,profile));
       } catch(error) { await restart(row); throw error; }
     }
+    // One request per account: the page shows the progress and one refusal does not stop the others.
+    if(b.action==="connect_account") {
+      const row=await recoveryRow(undefined,b.selection,b.verifier);
+      if(typeof b.account_id!=="string"||!/^\d{5,30}$/.test(b.account_id))throw new Error("invalid_selection");
+      if(row.operation_status!=="selection_required")throw new Error("authorization_restart_required");
+      const folder=normalizeFolderName(b.folder);
+      const grant=await openGrant(row,serviceKey);
+      const profile=grant.accounts.find(a=>a.id===b.account_id);
+      if(!profile)throw new Error("invalid_selection");
+      assertExpectedIdentity(row,profile);
+      await verifyPublishingAccess(await loginConfigFor(row.user_id,row.meta_app_id),grant,profile.id,json);
+      const saved=await db.rpc("ig_connect_chosen_account",{
+        p_state:row.state_hash,p_proof:row.verifier_hash,p_graph:profile.id,p_username:profile.username,
+        p_token:grant.token,p_business:grant.businessId||null,p_expires:grant.expiresAt,
+        p_app_client_id:grant.metaAppClientId||null,p_config_id:grant.metaAppConfigId||null,
+      });
+      if(saved.error)throw saveError(saved.error.message);
+      // The account is connected even if the folder cannot be saved; it can be moved later.
+      if(folder)await db.from("instagram_accounts").update({folder}).eq("id",saved.data).eq("user_id",row.user_id);
+      return reply({ok:true,account_id:saved.data,username:profile.username});
+    }
+    if(b.action==="finish_selection") {
+      const row=await recoveryRow(undefined,b.selection,b.verifier);
+      checked(await db.from("ig_login_states").update({operation_status:"restart_required",operation_updated_at:new Date().toISOString(),pending_grant:null})
+        .eq("state_hash",row.state_hash).eq("verifier_hash",row.verifier_hash).eq("operation_status","selection_required"));
+      return reply({ok:true});
+    }
     if(b.action==="finish") {
       let row=await recoveryRow(b.state,undefined,b.verifier);
       const done=completedResult(row);
       if(done)return reply(await enrichCompletedResult(row.user_id, done));
-      if(row.operation_status==="selection_required")return reply(publicRecovery(row).result);
+      if(row.operation_status==="selection_required")return reply(await describeChoice(row.user_id,publicRecovery(row).result));
       if(row.operation_status!=="pending")throw new Error(row.operation_status==="processing"?"operation_in_progress":"authorization_restart_required");
       if(typeof b.code!=="string"||b.code.length<1||b.code.length>4096)throw new Error("invalid_state");
       row=await claim(row,"pending");
@@ -394,10 +442,10 @@ Deno.serve(async (req) => {
           if(b.allow_selection!==true)throw new Error("multiple_instagram_accounts");
           const nonce=hex(crypto.getRandomValues(new Uint8Array(32)));
           const result={selection:nonce,accounts:candidates.map(({id,username})=>({id,username}))};
-          const rows=checked(await db.from("ig_login_states").update({pending_grant:row.pending_grant,operation_status:"selection_required",operation_result:result,selection_hash:await digest("selection:"+nonce),operation_updated_at:new Date().toISOString()})
+          const rows=checked(await db.from("ig_login_states").update({pending_grant:row.pending_grant,operation_status:"selection_required",expires_at:new Date(Date.now()+20*60_000).toISOString(),operation_result:result,selection_hash:await digest("selection:"+nonce),operation_updated_at:new Date().toISOString()})
             .eq("state_hash",row.state_hash).eq("verifier_hash",row.verifier_hash).eq("operation_status","processing").select("state_hash"));
           if(rows.length!==1)throw new Error("authorization_restart_required");
-          return reply(result);
+          return reply(await describeChoice(row.user_id,result));
         }
         const savedGrant=checked(await db.from("ig_login_states").update({pending_grant:row.pending_grant,selected_graph_id:candidates[0].id,operation_updated_at:new Date().toISOString()})
           .eq("state_hash",row.state_hash).eq("verifier_hash",row.verifier_hash).eq("operation_status","processing").select("state_hash"));

@@ -17,7 +17,7 @@ Os callbacks dos dois caminhos usam a mesma Edge Function, no endereço exibido 
 
 ## Preservação de conexões
 
-O app escolhido fica vinculado ao convite, ao estado de autorização e à conta final. Estados têm prova de navegador, expiração e consumo único. A seleção de múltiplos perfis no Login Unificado mantém as credenciais cifradas no servidor. Conexões existentes e convites emitidos antes da mudança continuam com suas credenciais e provedor; não se atribuem automaticamente credenciais globais a usuários.
+O app escolhido fica vinculado ao convite, ao estado de autorização e à conta final. Estados têm prova de navegador, expiração e consumo único. A seleção de múltiplos perfis no Login Unificado mantém as credenciais cifradas no servidor. Escolher um perfil usa `select_account`; escolher vários usa `connect_account`, uma chamada por perfil, e `finish_selection` descarta a credencial da escolha no fim. Conexões existentes e convites emitidos antes da mudança continuam com suas credenciais e provedor; não se atribuem automaticamente credenciais globais a usuários.
 
 O publicador, monitor e carregador de fotos existentes já escolhem `graph.instagram.com` ou `graph.facebook.com` pelo provedor da conexão. A conexão pelo Instagram Login grava o provedor `instagram` e a expiração real do token. Se a autorização expirar ou for revogada, reconecte pelo app correspondente.
 
