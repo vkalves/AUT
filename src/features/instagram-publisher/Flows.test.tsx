@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   usage: vi.fn(),
+  health: vi.fn(),
   create: vi.fn(),
   save: vi.fn(),
   add: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("@/contexts/AuthContext", () => ({
 vi.mock("./flows-api", () => ({
   loadFlowData: mocks.load,
   loadMediaUsage: mocks.usage,
+  loadFlowHealth: mocks.health,
   createFlow: mocks.create,
   addFlowAccounts: mocks.sync,
   addFlowMedia: mocks.append,
@@ -73,6 +75,21 @@ function show(accounts = [{ id: "a", username: "perfil" }]) {
   );
 }
 describe("Fluxos interface", () => {
+  it("mostra a saúde do fluxo aberto em Campanhas e não a pede enquanto a pessoa cria um fluxo", async () => {
+    mocks.load.mockResolvedValue({ media: [media], prefs: { user_id: "u", folders: [], captions: [] }, report: { flows: [] }, flows: ["active", "stopped"].map(state => ({
+      id: state, name: `Fluxo ${state}`, state, cycle: 1, created_at: new Date().toISOString(),
+      settings: { accountIds: ["a"], mediaIds: ["m"], kind: "posts", gapMinutes: 60, repeat: "loop", schedule: "gap" } })) });
+    mocks.health.mockResolvedValue({ checked_at: new Date().toISOString(), flows: { active: [{ account_id: "a", shared: false, username: null, state: "ready", until: null,
+      pending: 3, posted_day: 4, failed_day: 0, last_at: new Date().toISOString(), last_base: new Date().toISOString(), next_base: new Date(Date.now() + 3_600_000).toISOString() }] } });
+    show();
+    const campaigns = await screen.findByRole("button", { name: /Campanhas \(2\)/ });
+    expect(mocks.health).not.toHaveBeenCalled();
+    fireEvent.click(campaigns);
+    const panel = await screen.findByRole("region", { name: "Saúde do fluxo Fluxo active" });
+    expect(await within(panel).findByText("Tudo certo")).toBeInTheDocument();
+    expect(within(panel).getByText("4 publicados")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Saúde do fluxo Fluxo stopped" })).not.toBeInTheDocument();
+  });
   it("só pede o histórico de cada vídeo por conta quando a pessoa abre o painel", async () => {
     mocks.load.mockResolvedValue({ media: [media], prefs: { user_id: "u", folders: [], captions: [] }, flows: [], report: { flows: [] } });
     mocks.usage.mockRejectedValueOnce(new Error("network_error"))

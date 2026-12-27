@@ -2157,6 +2157,9 @@ Deno.serve(async (req) => {
       );
       return reply({ ok: true });
     }
+    if (body.action === "flow_health") {
+      return reply(checked(await db.rpc("ig_flow_health", { p_user: user.id })));
+    }
     if (body.action === "campaign_report") {
       // The open screen repeats this: only the panel of each video asks for the whole report.
       return reply(

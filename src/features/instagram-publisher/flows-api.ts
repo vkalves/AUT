@@ -2,6 +2,7 @@ import { readPages } from "../../../supabase/functions/instagram-publisher/queue
 import { storage } from '@/lib/storage';
 import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
 import { publisherRequest, uploadMedia } from "./api";
+import type { FlowHealthReport } from "./flow-health";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
 export type Media = {
   id: string;
@@ -205,6 +206,12 @@ export async function loadFlowData(userId: string) {
 /** Which videos each account already published or has queued. Large: load it only to show it. */
 export async function loadMediaUsage() {
   return (await publisherRequest<CampaignReport>("campaign_report")).usage ?? [];
+}
+/** Situation of each account in the open flows, by the same rules the robot uses. */
+export async function loadFlowHealth() {
+  const report = await publisherRequest<FlowHealthReport>("flow_health");
+  if (!report?.flows) throw new Error("flow_health_unavailable");
+  return report;
 }
 export type UploadItemState = {
   index: number;
