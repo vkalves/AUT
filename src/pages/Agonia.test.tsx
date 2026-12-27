@@ -59,7 +59,8 @@ describe("Avança — controles dos fluxos existentes", () => {
     mocks.request.mockImplementation(async (action: string) => action === "flow_health" ? { checked_at: now, flows: { f: [{ account_id: "a", shared: false, username: null,
       state: "reconnect", until: null, pending: 3, posted_day: 0, failed_day: 0, last_at: now, last_base: now, next_base: now }] } } : {});
     show("dashboard");
-    expect(await screen.findByRole("group", { name: "Saúde do fluxo Principal" })).toHaveTextContent("Parado: nenhuma conta consegue postar");
+    const health = await screen.findByRole("region", { name: "Saúde do fluxo Principal" });
+    await waitFor(() => expect(health).toHaveTextContent("Parado: nenhuma conta consegue postar"));
   });
   it.each([["Cancelar", "cancel_flow", "não pode ser retomado"], ["Apagar", "delete_flow", "Não é possível desfazer"]])("%s um fluxo no Dashboard só depois de confirmar", async (verb, action, warning) => {
     const now = new Date().toISOString();
@@ -113,27 +114,59 @@ describe("Avança — controles dos fluxos existentes", () => {
     await waitFor(() => expect(screen.getByLabelText("Visualizações de Reels")).toHaveTextContent("1.234"));
     expect(screen.getByLabelText("Curtidas de Reels")).toHaveTextContent("56");
     expect(document.querySelectorAll(".home-metrics .home-metric")).toHaveLength(6);
-    expect(mocks.analytics).toHaveBeenCalledWith("visual-qa", true, 300_000);
+    expect(mocks.analytics).toHaveBeenCalledWith("visual-qa", true, 300_000, { progressive: true });
   });
-  it("exibe a fila real e altera o resumo de publicações ao selecionar o período", async () => {
-    const now = new Date();
-    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12).toISOString();
-    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12).toISOString();
-    const post: Post = {
-      id: "published", user_id: "visual-qa", account_id: "a", caption: "Publicação anterior",
-      format: "Reel", media_urls: [], scheduled_at: null, status: "published",
-      created_at: yesterday, updated_at: yesterday, published_at: yesterday,
-    };
-    vi.mocked(listQueuePosts).mockResolvedValueOnce([post, {
-      ...post, id: "queued", caption: "Reel agendado para amanhã", status: "scheduled", published_at: null, scheduled_at: tomorrow,
-    }]);
+  it("conta as publicações pelo servidor, conforme o período, e não pela lista curta da tela", async () => {
+    const day = (by: number) => new Date(Date.now() + by * 86_400_000).toISOString().slice(0, 10);
+    const now = new Date().toISOString();
+    const post: Post = { id: "p", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "published", created_at: now, updated_at: now, published_at: now, source: "job" };
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([post]);
+    mocks.request.mockImplementation(async (action: string) => action !== "dashboard_activity" ? {} : {
+      checked_at: now, today: day(0), hours: [], before: { today: 400, yesterday: 0, "7d": 0 }, next: [],
+      days: [{ day: day(-1), published: 1498, stories: 0, failed: 3, scheduled: 0 }, { day: day(0), published: 437, stories: 0, failed: 0, scheduled: 249 }],
+    });
     show("dashboard");
-    expect(await screen.findByText("Reel agendado para amanhã")).toBeInTheDocument();
-    expect(screen.getByText("Publicações concluídas · Hoje")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Ontem" }));
-    const summary = screen.getByRole("heading", { name: "Resumo de desempenho" }).closest("section")!;
-    expect(within(summary).getByText("Publicações concluídas · Ontem")).toBeInTheDocument();
-    expect(within(summary).getAllByText("1")).toHaveLength(2);
+    const panel = within((await screen.findByRole("heading", { name: "Publicações pelo site" })).closest("section")!);
+    expect(await panel.findByText("437")).toBeInTheDocument();
+    expect(panel.getByText("37 a mais que ontem até esta hora")).toBeInTheDocument();
+    expect(panel.getByText("249")).toBeInTheDocument();
+    fireEvent.click(panel.getByRole("tab", { name: "Ontem" }));
+    expect(panel.getByText("1.498")).toBeInTheDocument();
+    expect(panel.queryByText(/a mais que/)).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole("tab", { name: "7 dias" }));
+    expect(panel.getByText("1.935")).toBeInTheDocument();
+  });
+  it("mostra a fila mesmo sem os totais do servidor, e não inventa o total", async () => {
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([{ id: "queued", user_id: "visual-qa", account_id: "a", caption: "Reel agendado para amanhã", format: "Reel",
+      media_urls: [], scheduled_at: tomorrow, status: "scheduled", created_at: tomorrow, updated_at: tomorrow, source: "job" }]);
+    show("dashboard");
+    expect(await screen.findByText("Reel agendado para amanhã", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText(/Não foi possível contar as publicações agora/)).toBeInTheDocument();
+  });
+  it("avisa quando nenhum fluxo está ativo, só depois de confirmar", async () => {
+    let finish: (data: FlowData) => void = () => {};
+    vi.mocked(loadFlowData).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    show("dashboard");
+    const now = within(await screen.findByRole("region", { name: "Situação dos fluxos" }));
+    expect(now.getByText("Verificando seus fluxos…")).toBeInTheDocument();
+    finish({ media: [], prefs: { user_id: "visual-qa", folders: [], captions: [] }, report: null, followers: {}, flows: [] });
+    expect(await now.findByRole("heading", { name: "Nenhum fluxo ativo" })).toBeInTheDocument();
+    expect(now.getByRole("link", { name: "Criar fluxo" })).toHaveAttribute("href", "/avanca/fluxos");
+  });
+  it("não diz que falta fluxo quando a consulta dos fluxos falhou", async () => {
+    vi.mocked(loadFlowData).mockRejectedValueOnce(new Error("sem rede"));
+    show("dashboard");
+    expect(await screen.findByText(/Não foi possível carregar seus fluxos agora/)).toBeInTheDocument();
+    expect(screen.queryByText("Nenhum fluxo ativo")).not.toBeInTheDocument();
+  });
+  it("mostra as métricas que já chegaram enquanto as outras contas respondem", async () => {
+    const reel = { id: "r", account_id: "a", media_product_type: "REELS", views: 1234, likes: 56, timestamp: "2026-11-01" };
+    mocks.analytics.mockReturnValue({ report: { data: { accounts: [{ account_id: "a", complete: true, unavailable: false, videos: [reel] },
+      { account_id: "b", complete: false, unavailable: false, videos: [], loading: true }] } }, loadingMore: false, loadMore: vi.fn() });
+    show("dashboard");
+    expect(await screen.findAllByText("Consultando: 1 de 2 contas")).toHaveLength(2);
+    expect(screen.getByLabelText("Visualizações de Reels")).toHaveTextContent("1.234");
   });
   it("envia mídia, legenda, conta e horário revisados ao contrato de agendamento", async () => {
     show("reels-new");

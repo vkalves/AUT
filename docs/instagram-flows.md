@@ -25,6 +25,14 @@ A importação aceita Reels públicos de perfis não conectados ao site. Não us
 
 O endpoint `instagram-reel-import` exige JWT válido e conta aprovada. URLs de entrada ficam restritas ao formato de Reel nos domínios do Instagram; arquivos e redirecionamentos só podem vir por HTTPS dos CDNs da Meta. O download tem limite de tamanho e tempo, não retorna URLs de CDN ou dados de sessão ao navegador e não salva o original. Publicar a função antes da interface, mantendo a validação interna de autenticação e `verify_jwt = false`.
 
+## Dashboard
+
+A situação do fluxo aparece no topo. Sem fluxo ativo nem pausado, a tela diz isso e leva a criar um.
+
+- Publicadas, falhas, o que ainda sai hoje e as próximas rodadas vêm de `ig_dashboard_activity` (ação `dashboard_activity`), no fuso das configurações. As listas da tela só trazem as primeiras linhas e não servem para contar.
+- As próximas rodadas e o "ainda hoje" ignoram fluxos pausados e contas pausadas ou a reconectar.
+- "Publicados hoje" conta os Reels no Instagram, inclusive os feitos fora do site. "Publicações pelo site" conta só os envios daqui.
+
 ## Saúde do fluxo
 
 Em **Campanhas**, cada fluxo ativo ou pausado mostra se está tudo certo, quantas contas estão prontas, a última rodada, a próxima postagem e o total das últimas 24 horas. O Dashboard repete o resumo em uma linha.
