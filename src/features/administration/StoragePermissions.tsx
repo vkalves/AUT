@@ -23,11 +23,10 @@ export function StoragePermissions({ user, onSaved }: { user: ManagedUser; onSav
   }
   const overLimit = user.storage_limit_bytes !== null && user.storage_used_bytes > user.storage_limit_bytes;
   return <section className="admin-storage" aria-label={`Armazenamento de ${user.email || user.display_name}`}>
-    <h3><HardDrive size={16} aria-hidden="true" /> Armazenamento de mídias</h3>
-    <p className="admin-usage">Em uso e envios reservados: <strong>{formatBytes(user.storage_used_bytes)}</strong> · Limite: <strong>{user.storage_limit_bytes === null ? "Sem limite" : formatBytes(user.storage_limit_bytes)}</strong></p>
-    {user.is_admin ? <p className="admin-note">Administradores têm armazenamento sem limite.</p> : <form className="admin-permissions" onSubmit={submit} aria-label={`Limite de armazenamento de ${user.email || user.display_name}`}>
+    <p className="admin-usage" title="Em uso e envios reservados"><HardDrive size={15} aria-hidden="true" /> <strong>{formatBytes(user.storage_used_bytes)}</strong> de <strong>{user.storage_limit_bytes === null ? "sem limite" : formatBytes(user.storage_limit_bytes)}</strong></p>
+    {user.is_admin ? <p className="sr-only">Administradores têm armazenamento sem limite.</p> : <form className="admin-permissions" onSubmit={submit} aria-label={`Limite de armazenamento de ${user.email || user.display_name}`}>
       <label className="admin-limit">Espaço permitido (GB)<input type="number" min="0" max="10000" step="0.01" required value={space} onChange={event => setSpace(event.target.value)} disabled={save.isPending} /></label>
-      <button className="button button-primary" type="submit" disabled={!valid || save.isPending}>{save.isPending ? "Salvando espaço…" : "Salvar armazenamento"}</button>
+      <button className="button button-secondary" type="submit" aria-label="Salvar armazenamento" disabled={!valid || save.isPending}>{save.isPending ? "Salvando…" : "Salvar"}</button>
     </form>}
     {overLimit && <p className="admin-note">Acima do limite. As mídias existentes são preservadas; novos envios ficam bloqueados até haver espaço.</p>}
     {save.isError && <p role="alert" className="admin-error">{save.error.message}</p>}

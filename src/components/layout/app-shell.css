@@ -44,11 +44,11 @@
   gap: 10px;
   height: var(--workspace-header-space);
   padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--shell-line);
+  border-bottom: 1px solid transparent;
   background: transparent;
-  transition: background-color 150ms;
+  transition: background-color 150ms, border-color 150ms;
 }
-.workspace-shell .app-header.is-scrolled { background: #09090a; }
+.workspace-shell .app-header.is-scrolled { border-color: var(--shell-line); background: #09090a; }
 .workspace-shell .shell-icon-button {
   display: inline-flex;
   flex-shrink: 0;
@@ -70,7 +70,11 @@
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+  opacity: 0;
+  transition: opacity 150ms;
 }
+/* O título já está na tela: o nome só aparece aqui quando ele sai de vista. */
+.app-header.is-scrolled .shell-current-page { opacity: 1; }
 .shell-header-space { flex: 1; }
 .shell-header-tools { display: flex; align-items: center; gap: 4px; }
 
@@ -284,7 +288,7 @@
 @media (min-width: 1024px) {
   .workspace-shell {
     --u: clamp(.765px, min(calc(100vw / 1672), calc(100vh / 941)), 1.15px);
-    --header-h: max(46px, calc(57 * var(--u)));
+    --header-h: max(44px, calc(50 * var(--u)));
   }
   .workspace-shell .app-header {
     left: var(--sidebar-w);

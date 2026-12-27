@@ -10,6 +10,7 @@ import {
   loadSettings,
   type AccountMetaMap,
 } from "@/features/agonia/schedule";
+import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { listAccounts } from "./api";
 import { InsightsPermissionNotice } from "./InsightsPermissionNotice";
@@ -222,7 +223,7 @@ export function InstagramAnalytics() {
       <div className="mx-toolbar">
         <div className="mx-filters">
           <label>
-            Vídeos publicados
+            <span className="sr-only">Vídeos publicados</span>
             <select className="mx-input" value={period} onChange={(event) => setPeriod(event.target.value as Period)}>
               <option value="all">Todo o histórico</option>
               <option value="7">Últimos 7 dias</option>
@@ -231,7 +232,7 @@ export function InstagramAnalytics() {
             </select>
           </label>
           <label>
-            Pasta
+            <span className="sr-only">Pasta</span>
             <select
               className="mx-input"
               value={folder}
@@ -247,7 +248,7 @@ export function InstagramAnalytics() {
             </select>
           </label>
           <label>
-            Conta
+            <span className="sr-only">Conta</span>
             <select
               className="mx-input"
               value={account}
@@ -270,27 +271,29 @@ export function InstagramAnalytics() {
 
         <div className="mx-toolbar-actions">
           {report.data && (
-            <span>
-              Atualização automática (5 min) ·{" "}
+            <span title="Atualiza sozinho a cada 5 minutos">
+              Atualizado às{" "}
               {new Date(report.data.checked_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
             </span>
           )}
           {report.data?.accounts.some((item) => item.nextCursor) && (
             <Button size="sm" variant="outline" disabled={loadingMore || report.isFetching} onClick={() => void loadMore()}>
-              {loadingMore ? "Consultando…" : "Carregar mais vídeos de todas as contas"}
+              {loadingMore ? "Consultando…" : "Carregar mais vídeos"}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
+          <button
+            type="button"
+            className="ig-accounts-icon-button"
+            aria-label="Atualizar métricas"
+            title="Atualizar métricas"
             disabled={report.isFetching || loadingMore}
             onClick={() => {
               void names.refetch();
               void refreshMetrics();
             }}
           >
-            {report.isFetching ? "Atualizando…" : "Atualizar métricas"}
-          </Button>
+            <RefreshCw size={16} aria-hidden="true" className={report.isFetching ? "animate-spin" : undefined} />
+          </button>
         </div>
       </div>
 

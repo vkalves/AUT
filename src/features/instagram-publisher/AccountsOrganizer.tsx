@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import {
-  ChevronDown, ChevronRight, Film, Folder, FolderPlus, GripVertical, Inbox, Instagram,
-  LayoutGrid, MoreHorizontal, Pause, Play, Search, TriangleAlert, X,
+  ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Film, Folder, FolderPlus, Inbox, Instagram,
+  LayoutGrid, MoreHorizontal, Pause, Play, Search, Send, TriangleAlert, X,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -204,6 +204,10 @@ export function AccountsOrganizer({
   }
 
   const totalAttention = accounts.filter(needsAttention).length;
+  const foldersOpen = groups.some((group) => !preferences.collapsed.includes(group.folder));
+  const statusFilters = STATUS_FILTERS
+    .map((option) => ({ ...option, count: inView.filter((account) => matchesStatus(account, option.id)).length }))
+    .filter((option) => option.id === "ALL" || option.id === status || option.count > 0);
 
   function folderButton(folder: string | null, label: string, icon: ReactNode) {
     const entry = folder === null
@@ -308,6 +312,15 @@ export function AccountsOrganizer({
 
       <div className="ig-org-main">
         <div className="ig-org-filters">
+          <label className="ig-accounts-select-all" title="Selecionar todas">
+            <input
+              type="checkbox"
+              aria-label="Selecionar contas visíveis"
+              disabled={!visibleIds.length}
+              checked={allVisibleSelected}
+              onChange={(event) => select(visibleIds, event.target.checked)}
+            />
+          </label>
           <label className="ig-accounts-search">
             <Search size={16} aria-hidden="true" />
             <input aria-label="Buscar conta" placeholder="Buscar por @ ou nome" value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -320,50 +333,33 @@ export function AccountsOrganizer({
           >
             {SORT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
           </select>
-        </div>
-
-        <div className="ig-org-status" role="group" aria-label="Filtrar por status">
-          {STATUS_FILTERS.map((option) => {
-            const count = inView.filter((account) => matchesStatus(account, option.id)).length;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={status === option.id}
-                className={option.id === "REAUTH_REQUIRED" || option.id === "ATTENTION" ? (count ? "has-problem" : "") : ""}
-                onClick={() => setStatus(option.id)}
-              >
-                {option.label} <span>{count}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="ig-accounts-list-toolbar">
-          <label className="ig-accounts-select-all">
-            <input
-              type="checkbox"
-              aria-label="Selecionar contas visíveis"
-              disabled={!visibleIds.length}
-              checked={allVisibleSelected}
-              onChange={(event) => select(visibleIds, event.target.checked)}
-            />
-            Selecionar todas
-          </label>
-          <span className="ig-accounts-result-count">{plural(visible.length, "conta", "contas")}</span>
           {showHeaders && view === null && groups.length > 1 && !search && (
             <button
               type="button"
-              className="ig-accounts-text-button ig-org-collapse-all"
-              onClick={() => {
-                const open = groups.some((group) => !preferences.collapsed.includes(group.folder));
-                updatePreferences({ ...preferences, collapsed: open ? groups.map((group) => group.folder) : [] });
-              }}
+              className="ig-accounts-icon-button"
+              aria-label={foldersOpen ? "Recolher pastas" : "Expandir pastas"}
+              title={foldersOpen ? "Recolher pastas" : "Expandir pastas"}
+              onClick={() => updatePreferences({ ...preferences, collapsed: foldersOpen ? groups.map((group) => group.folder) : [] })}
             >
-              {groups.some((group) => !preferences.collapsed.includes(group.folder)) ? "Recolher pastas" : "Expandir pastas"}
+              {foldersOpen ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />}
             </button>
           )}
         </div>
+
+        {/* Only the situations that exist: with every account fine there is nothing to filter. */}
+        {statusFilters.length > 2 && <div className="ig-org-status" role="group" aria-label="Filtrar por status">
+          {statusFilters.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={status === option.id}
+              className={option.id === "REAUTH_REQUIRED" || option.id === "ATTENTION" ? "has-problem" : ""}
+              onClick={() => setStatus(option.id)}
+            >
+              {option.label} <span>{option.count}</span>
+            </button>
+          ))}
+        </div>}
 
         {selectedIds.length > 0 && (
           <div className="ig-accounts-bulk" role="group" aria-label="Ações das contas selecionadas">
@@ -462,7 +458,7 @@ export function AccountsOrganizer({
                         aria-label={`${allInGroup ? "Desmarcar pasta" : "Selecionar pasta"} ${group.label}`}
                         onClick={() => select(ids, !allInGroup)}
                       >
-                        {allInGroup ? "Desmarcar pasta" : "Selecionar pasta"}
+                        {allInGroup ? "Desmarcar" : "Selecionar"}
                       </button>
                     </header>
                   )}
@@ -487,28 +483,28 @@ export function AccountsOrganizer({
                                 onDragStart={(event) => startDrag(event, account.id)}
                                 onDragEnd={() => setDropTarget(null)}
                               >
-                                <GripVertical size={14} className="ig-account-grip" aria-hidden="true" />
                                 <InstagramAccountAvatar username={account.username} name={account.name || undefined} url={account.avatarUrl} />
                                 <div>
                                   <strong title={account.name || `@${account.username}`}>{account.name || `@${account.username}`}</strong>
-                                  {account.name && <small>@{account.username}</small>}
+                                  <small>
+                                    {(needsAttention(account) || account.paused) && <span className={`ig-account-status ${needsAttention(account) ? "needs-attention" : ""}`}>{account.statusLabel}</span>}
+                                    {account.name && <span>@{account.username}</span>}
+                                    <span className="ig-account-queue">{account.queue} na fila</span>
+                                  </small>
                                 </div>
                               </div>
-                              <div className="ig-account-state">
-                                <span className={`ig-account-status ${needsAttention(account) ? "needs-attention" : ""}`}>{account.statusLabel}</span>
-                                <span className="ig-account-queue">{account.queue} na fila</span>
-                              </div>
                               <div className="ig-account-actions">
-                                <button type="button" className="ig-accounts-text-button" onClick={() => onPublish([account.id])}>Publicar</button>
+                                <button type="button" className="ig-accounts-icon-button" aria-label={`Publicar em @${account.username}`} title="Publicar" onClick={() => onPublish([account.id])}><Send size={15} /></button>
                                 <button
                                   type="button"
-                                  className="ig-accounts-manage"
+                                  className="ig-accounts-icon-button"
+                                  title="Gerenciar"
                                   aria-label={`Gerenciar @${account.username}`}
                                   aria-expanded={isOpen}
                                   aria-controls={`ig-account-${account.id}`}
                                   onClick={() => setExpanded(isOpen ? null : account.id)}
                                 >
-                                  Gerenciar <ChevronDown size={14} className={isOpen ? "is-expanded" : ""} />
+                                  <ChevronDown size={16} className={isOpen ? "is-expanded" : ""} />
                                 </button>
                               </div>
                             </div>

@@ -27,10 +27,11 @@ export function DeltaChip({ change, title, points }: {
   );
 }
 
-export function Kpi({ label, value, hint, change, changeTitle, changeInPoints, testId, children }: {
+export function Kpi({ label, value, hint, title, change, changeTitle, changeInPoints, testId, children }: {
   label: string;
   value: string;
   hint?: string;
+  title?: string;
   change?: Change | null;
   changeTitle?: string;
   changeInPoints?: boolean;
@@ -38,7 +39,7 @@ export function Kpi({ label, value, hint, change, changeTitle, changeInPoints, t
   children?: ReactNode;
 }) {
   return (
-    <div className="mx-kpi" data-testid={testId}>
+    <div className="mx-kpi" data-testid={testId} title={title}>
       <span>{label}</span>
       <div className="mx-kpi-value">
         <strong>{value}</strong>

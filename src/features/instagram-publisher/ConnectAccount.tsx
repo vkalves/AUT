@@ -222,15 +222,15 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
       {view === "menu" ? (
         <div>
           {/* Header */}
-          <div className="flex items-center gap-3.5 mb-6">
+          <div className="flex items-center gap-3 mb-4">
             <div
-              className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-[0_0_24px_rgba(221,42,123,0.45)]"
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
               style={{
                 background: "linear-gradient(135deg, #f58529 0%, #dd2a7b 50%, #8134af 100%)",
               }}
             >
               <svg
-                className="w-6 h-6 text-white"
+                className="w-5 h-5 text-white"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -243,12 +243,7 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
                 <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
               </svg>
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-white tracking-tight leading-tight">
-                Conectar Instagram
-              </h2>
-              <p className="text-xs text-neutral-400 mt-0.5">Escolha como deseja autorizar</p>
-            </div>
+            <h2 className="text-lg font-bold text-white tracking-tight leading-tight">Conectar Instagram</h2>
           </div>
 
           {/* Warning if server not configured */}
@@ -263,7 +258,7 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
               <label className="mb-4 block text-xs text-neutral-300">
                 App para esta conexão
                 <select
-                  className="mt-2 w-full rounded-lg border border-white/15 bg-[#161922] p-3"
+                  className="mt-2 w-full rounded-lg border border-white/15 bg-[#161616] p-3"
                   value={selectedApp}
                   onChange={(event) => setSelectedApp(event.target.value)}
                   disabled={busyAction !== null}
@@ -294,7 +289,7 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
           <label className="mb-4 block text-xs text-neutral-300">
             Instagram esperado (opcional)
             <input
-              className="mt-2 w-full rounded-lg border border-white/15 bg-[#161922] p-3"
+              className="mt-2 w-full rounded-lg border border-white/15 bg-[#161616] p-3"
               aria-label="Instagram esperado (opcional)"
               value={expectedUsername}
               onChange={event => setExpectedUsername(event.target.value)}
@@ -304,21 +299,21 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
               autoComplete="off"
               spellCheck={false}
             />
-            <span className="mt-2 block text-neutral-400">Informe o mesmo @ do aplicativo Android e do Chrome para impedir a conexão de outro perfil.</span>
+            <span className="mt-2 block text-neutral-400">Impede conectar outro perfil por engano.</span>
           </label>
-          <p role="note" className="mb-4 rounded-xl border border-amber-500/30 bg-amber-950/30 p-3 text-xs leading-relaxed text-amber-200">
-            <strong>Convite pendente?</strong> Aceite no Instagram pelo computador ou navegador em modo desktop antes de conectar. O app do celular pode não mostrar o convite.
+          <p role="note" className="mb-4 text-xs leading-relaxed text-amber-200">
+            <strong>Convite pendente?</strong> Aceite antes, no Instagram pelo computador. O app do celular pode não mostrar.
           </p>
           {/* Options List */}
-          <div className="space-y-3">
+          <div className="space-y-2">
             {/* 1. Popup neste navegador */}
             <button
               type="button"
               disabled={busyAction !== null || ready !== true}
               onClick={() => void handleOpenPopup()}
-              className="w-full text-left rounded-xl p-4 flex items-start gap-3.5 bg-[#161922] hover:bg-[#1c212c] border border-white/10 hover:border-white/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group active:scale-[0.99]"
+              className="w-full text-left rounded-xl px-3 py-2.5 flex items-center gap-3 bg-[#161616] hover:bg-[#1f1f1f] border border-white/10 hover:border-white/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group active:scale-[0.99]"
             >
-              <div className="p-1 text-sky-400 shrink-0 mt-0.5 group-hover:text-sky-300">
+              <div className="p-1 text-neutral-300 shrink-0 group-hover:text-white">
                 {busyAction === "popup" ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : (
@@ -329,8 +324,8 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
                 <div className="text-[14px] font-semibold text-white leading-tight">
                   Continuar neste navegador
                 </div>
-                <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                  No celular, a autorização continua nesta mesma aba. Na Meta, escolha o perfil que deseja conectar.
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Na Meta, escolha o perfil que deseja conectar.
                 </p>
               </div>
             </button>
@@ -340,9 +335,9 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
               type="button"
               disabled={busyAction !== null || ready !== true}
               onClick={() => void handleCopyLink()}
-              className="w-full text-left rounded-xl p-4 flex items-start gap-3.5 bg-[#161922] hover:bg-[#1c212c] border border-white/10 hover:border-white/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group active:scale-[0.99]"
+              className="w-full text-left rounded-xl px-3 py-2.5 flex items-center gap-3 bg-[#161616] hover:bg-[#1f1f1f] border border-white/10 hover:border-white/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group active:scale-[0.99]"
             >
-              <div className="p-1 text-sky-400 shrink-0 mt-0.5 group-hover:text-sky-300">
+              <div className="p-1 text-neutral-300 shrink-0 group-hover:text-white">
                 {busyAction === "copy" ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : copied ? (
@@ -360,9 +355,8 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                  Gera link pra colar em Multilogin / AdsPower / Dolphin / outro perfil. Ideal pra
-                  conectar conta IG de cliente sem mexer no seu login.
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Para Multilogin, AdsPower, Dolphin ou o navegador de um cliente.
                 </p>
               </div>
             </button>
@@ -372,9 +366,9 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
               type="button"
               disabled={busyAction !== null || ready !== true}
               onClick={() => void handleOpenQr()}
-              className="w-full text-left rounded-xl p-4 flex items-start gap-3.5 bg-[#161922] hover:bg-[#1c212c] border border-white/10 hover:border-white/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group active:scale-[0.99]"
+              className="w-full text-left rounded-xl px-3 py-2.5 flex items-center gap-3 bg-[#161616] hover:bg-[#1f1f1f] border border-white/10 hover:border-white/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group active:scale-[0.99]"
             >
-              <div className="p-1 text-sky-400 shrink-0 mt-0.5 group-hover:text-sky-300">
+              <div className="p-1 text-neutral-300 shrink-0 group-hover:text-white">
                 {busyAction === "qr" ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : (
@@ -385,8 +379,8 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
                 <div className="text-[14px] font-semibold text-white leading-tight">
                   Abrir no celular (QR Code)
                 </div>
-                <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                  Autorize pelo navegador do celular. Se houver convite pendente, aceite antes pelo computador ou em modo desktop.
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Autorize pelo navegador do celular.
                 </p>
               </div>
             </button>
@@ -407,7 +401,7 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
             <button
               type="button"
               onClick={onClose}
-              className="text-xs font-medium text-neutral-300 bg-[#161922] hover:bg-[#1e2330] border border-white/10 px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+              className="text-xs font-medium text-neutral-300 bg-[#161616] hover:bg-[#1f1f1f] border border-white/10 px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
             >
               Cancelar
             </button>
@@ -446,7 +440,7 @@ function ConnectAccountModalContent({ onClose, appId }: { onClose: () => void; a
             <button
               type="button"
               onClick={() => setView("menu")}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 bg-[#161922] hover:bg-[#1e2330] border border-white/10 px-4 py-2 rounded-xl transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 bg-[#161616] hover:bg-[#1f1f1f] border border-white/10 px-4 py-2 rounded-xl transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Voltar para opções

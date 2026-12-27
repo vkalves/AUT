@@ -98,7 +98,7 @@ export function ContentTab({ userId, videos, allVideoIds, timezone, username }: 
       <Panel
         title="Vídeos"
         label="Vídeos publicados no período"
-        description={`${number(rows.length)} ${rows.length === 1 ? "vídeo" : "vídeos"}. Clique no título de uma coluna para ordenar.`}
+        description={`${number(rows.length)} ${rows.length === 1 ? "vídeo" : "vídeos"}`}
         actions={
           <>
             <input
@@ -112,7 +112,7 @@ export function ContentTab({ userId, videos, allVideoIds, timezone, username }: 
                 setVisibleCount(PAGE);
               }}
             />
-            <Button type="button" size="sm" variant="outline" disabled={!rows.length} onClick={exportRows}>
+            <Button type="button" size="sm" variant="ghost" disabled={!rows.length} onClick={exportRows}>
               <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />Exportar CSV
             </Button>
           </>
@@ -172,7 +172,7 @@ export function ContentTab({ userId, videos, allVideoIds, timezone, username }: 
       <Panel
         testId="top-media-ranking"
         title="Mídias com mais visualizações"
-        description="Total de visualizações, curtidas e postagens da mesma mídia somadas em todas as contas filtradas."
+        description="Soma de todas as contas filtradas."
         actions={topMedia.length > 10 && (
           <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setShowAllTopMedia((value) => !value)}>
             {showAllTopMedia ? "Mostrar top 10" : `Ver todas (${topMedia.length})`}

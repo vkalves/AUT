@@ -69,7 +69,11 @@ describe("Avança — controles dos fluxos existentes", () => {
       flows: [{ id: "f", name: "Principal", state: "active", cycle: 1, created_at: now, settings: { accountIds: ["a"], gapMinutes: 60, repeat: "loop", schedule: "gap" } as unknown as FlowInput }] });
     const sent = () => mocks.request.mock.calls.filter(([name]) => name === "cancel_flow" || name === "delete_flow");
     show("dashboard");
-    fireEvent.click(await screen.findByRole("button", { name: `${verb} fluxo` }));
+    const open = async () => {
+      fireEvent.keyDown(await screen.findByRole("button", { name: "Mais ações de Principal" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: `${verb} fluxo` }));
+    };
+    await open();
     const first = await screen.findByRole("alertdialog", { name: `${verb} o fluxo “Principal”?` });
     expect(first).toHaveTextContent("18.461 envio(s) na fila serão cancelados");
     expect(first).toHaveTextContent(warning);
@@ -77,14 +81,14 @@ describe("Avança — controles dos fluxos existentes", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(sent()).toEqual([]);
 
-    fireEvent.click(screen.getByRole("button", { name: `${verb} fluxo` }));
+    await open();
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: `${verb} fluxo` }));
     await waitFor(() => expect(sent()).toEqual([[action, { id: "f" }]]));
   });
   it("mostra em Agendamentos o total da fila, não o tamanho da lista carregada", async () => {
     mocks.counts.mockResolvedValue({ scheduled: 17350, scheduled_today: 498, queued_accounts: 83, published: 0, published_today: 0, failed: 0, cancelled: 0 });
     show("scheduled");
-    expect(await screen.findByText("17350")).toBeInTheDocument();
+    expect(await screen.findByText("17.350")).toBeInTheDocument();
   });
   it("conta pela lista enquanto o servidor ainda não informa os totais por conta", async () => {
     mocks.counts.mockResolvedValue({ scheduled: 1, scheduled_today: 1, queued_accounts: 1, published: 0, published_today: 0, failed: 0, cancelled: 0 });
@@ -172,7 +176,7 @@ describe("Avança — controles dos fluxos existentes", () => {
     show("reels-new");
     await screen.findByText("@conta_teste");
     const file = new File(["test media"], "teste.mp4", { type: "video/mp4" });
-    fireEvent.change(screen.getByLabelText(/Vídeos obrigatório/), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText(/^Vídeos/), { target: { files: [file] } });
     fireEvent.change(screen.getByLabelText(/Legenda principal/), { target: { value: "Publicação de teste" } });
     fireEvent.change(screen.getByLabelText("Quando publicar"), { target: { value: "schedule" } });
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "America/Sao_Paulo" } });
@@ -206,22 +210,23 @@ describe("Avança — controles dos fluxos existentes", () => {
   it("mantém filtros da fila, ações de criação e estado vazio", async () => {
     show("scheduled");
     await waitFor(() => expect(within(screen.getByLabelText("Conta")).getAllByRole("option")).toHaveLength(2));
-    expect(screen.getByLabelText("App Meta")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Conta"), { target: { value: "a" } });
     expect(screen.getByLabelText("Conta")).toHaveValue("a");
     expect(screen.getByRole("link", { name: "Novo Reel" })).toHaveAttribute("href", "/avanca/reels-new");
     expect(screen.getByRole("link", { name: "Novo Story" })).toHaveAttribute("href", "/avanca/stories");
-    expect(screen.getByRole("button", { name: "Apagar registros" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Mais opções da fila" }), { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "Apagar registros" })).toHaveAttribute("aria-disabled", "true");
   });
   it("mostra os totais do servidor e só cancela a fila inteira depois de confirmar", async () => {
     mocks.counts.mockResolvedValue({ scheduled: 1840, published: 5200, published_today: 310, failed: 4, cancelled: 2 });
     mocks.cancelAll.mockResolvedValue(1840);
     show("scheduled");
-    const button = screen.getByRole("button", { name: "Apagar registros" });
-    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.keyDown(screen.getByRole("button", { name: "Mais opções da fila" }), { key: "Enter" });
+    const button = await screen.findByRole("menuitem", { name: "Apagar registros" });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
     fireEvent.click(button);
-    const dialog = screen.getByRole("alertdialog");
-    expect(within(dialog).getByText("Cancelar os 1840 agendamentos da fila?")).toBeInTheDocument();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Cancelar os 1.840 agendamentos da fila?")).toBeInTheDocument();
     expect(mocks.cancelAll).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar agendamentos" }));
     await waitFor(() => expect(mocks.cancelAll).toHaveBeenCalledWith([], "visual-qa"));

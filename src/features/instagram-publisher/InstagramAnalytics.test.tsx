@@ -105,7 +105,7 @@ it("sums available views across accounts, omits Top 10 videos clutter, and merge
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Carregar mais vídeos de todas as contas",
+      name: "Carregar mais vídeos",
     }),
   );
 
@@ -493,7 +493,7 @@ describe("Views, likes, followers and folder organization", () => {
     const card = await screen.findByTestId("kpi-reels-posted");
     expect(card).toHaveTextContent("Reels postados");
     expect(card).toHaveTextContent("3");
-    expect(card).toHaveTextContent("No histórico carregado");
+    expect(screen.getByLabelText("Vídeos publicados")).toHaveDisplayValue("Todo o histórico");
 
     await openTab("Contas");
     const table = screen.getByRole("table");
@@ -509,7 +509,7 @@ describe("Views, likes, followers and folder organization", () => {
     });
     await openTab("Visão geral");
     expect(kpi("reels-posted")).toHaveTextContent("2");
-    expect(kpi("reels-posted")).toHaveTextContent("Nos últimos 7 dias");
+    expect(screen.getByLabelText("Vídeos publicados")).toHaveValue("7");
   });
 
   it("displays metrics and Compartilhada badge for accounts participating in shared flows", async () => {
@@ -688,7 +688,7 @@ describe("recursos das abas de métricas", () => {
     request.mockResolvedValue(report());
     renderAnalytics();
     expect(await screen.findByTestId("kpi-views")).toHaveTextContent("400");
-    expect(screen.getByText(/Escolha um período/)).toBeInTheDocument();
+    expect(screen.queryByText("Período anterior")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Vídeos publicados"), { target: { value: "7" } });
     expect(kpi("views")).toHaveTextContent("300");

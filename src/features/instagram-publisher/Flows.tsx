@@ -16,7 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -163,11 +163,14 @@ function summarizeFlows(flows: Flow[], counts: Map<string, FlowCounts>) {
 }
 
 export default function Flows({
+  title,
   accounts,
   connections,
   posts,
   onCreated,
 }: {
+  /** The page heading: it shares the line with the tabs. */
+  title?: ReactNode;
   accounts: { id: string; username: string }[];
   connections: Connection[];
   posts: Post[];
@@ -455,6 +458,8 @@ export default function Flows({
     () => summarizeFlows(typedFlows, counts),
     [typedFlows, counts],
   );
+  const cancellable = typedStats.active > 0 || typedStats.paused > 0 || typedStats.totalPending > 0;
+  const runningFlows = flows.filter((flow) => ["active", "paused"].includes(flow.state || "active"));
 
   const filteredFlows = useMemo(() => {
     const term = campaignSearch.trim().toLowerCase();
@@ -1015,6 +1020,49 @@ export default function Flows({
     </Button>;
   }
 
+  function flowMenu(flow: Flow) {
+    const state = flow.state || "active", name = flow.name || "Campanha sem nome";
+    const pending = (counts.get(flow.id) ?? emptyCounts).pending;
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon" variant="ghost" disabled={busy} className="h-8 w-8" aria-label={`Mais ações de ${name}`} title="Mais ações">
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {["active", "paused"].includes(state) && (
+            <DropdownMenuItem disabled={state !== "active"} onSelect={() => { setSyncFlowId(flow.id); setSyncAccountIds([]); void onCreated(); }}>
+              <Plus size={14} aria-hidden="true" />
+              {state === "active" ? "Conectar conta ao fluxo" : "Retome para conectar uma conta"}
+            </DropdownMenuItem>
+          )}
+          {state === "active" && (
+            <DropdownMenuItem onSelect={() => setSharing({ id: flow.id, name })}>
+              <Link2 size={14} aria-hidden="true" />
+              Compartilhar fluxo
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => reuseFlow(flow)}>
+            <Copy size={14} aria-hidden="true" />
+            Reusar
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {(pending > 0 || state === "active" || state === "paused") && (
+            <DropdownMenuItem onSelect={() => handleCancelFlow(flow.id)}>
+              <Ban size={14} aria-hidden="true" />
+              Cancelar fluxo
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => handleDeleteFlow(flow.id)}>
+            <Trash2 size={14} aria-hidden="true" />
+            Apagar fluxo
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
+
   const customFolderEmpty =
     folder !== "*" &&
     folder !== "" &&
@@ -1341,6 +1389,7 @@ export default function Flows({
 
       {/* BARRA SUPERIOR DE CONTEXTO: Separa Criação vs. Monitoramento */}
       <div className="ig-flows-topbar">
+        {title}
         <div className="ig-segmented-tabs" aria-label="Área do Modo Fluxo">
           <button
             type="button"
@@ -1366,7 +1415,7 @@ export default function Flows({
           </button>
         </div>
 
-        <Button size="sm" variant="outline" className="ig-flows-join" onClick={() => setSharing("join")}>Participar com código</Button>
+        <Button size="sm" variant="ghost" className="ig-flows-join text-muted-foreground" onClick={() => setSharing("join")}>Participar com código</Button>
 
         {workspace === "composer" ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -1500,8 +1549,6 @@ export default function Flows({
             <div className="ig-panel-head">
               <div className="flex flex-wrap items-baseline gap-2">
                 <h2 id="ig-library-heading">Biblioteca de mídias</h2>
-                <Button size="sm" variant="outline" onClick={() => setLibrarySharing(true)}>Compartilhar por @</Button>
-                <details className="avanca-secondary-actions"><summary>Organizar</summary><div className="avanca-secondary-menu"><Button size="sm" variant="outline" disabled={busy || uploadInProgress} onClick={() => setDuplicateCleanup(true)}>Remover repetidos</Button></div></details>
                 {duplicateCleanup && user && <DuplicateMediaDialog userId={user.id} onClose={() => setDuplicateCleanup(false)} onDeleted={(ids) => {
                   const deleted = new Set(ids);
                   cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(key, previous => previous ? { ...previous, media: previous.media.filter(item => !deleted.has(item.id)) } : previous);
@@ -1671,6 +1718,15 @@ export default function Flows({
                     <Pencil size={13} />
                   </button>
                 )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground" aria-label="Mais opções da biblioteca" title="Mais opções"><MoreHorizontal size={16} aria-hidden="true" /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setLibrarySharing(true)}>Compartilhar por @</DropdownMenuItem>
+                    <DropdownMenuItem disabled={busy || uploadInProgress} onSelect={() => setDuplicateCleanup(true)}>Remover repetidos</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
 
@@ -1767,7 +1823,7 @@ export default function Flows({
 
             <LocalMediaPreviews files={chosenFiles} />
 
-            {/* Espaço das pastas agora ocupado pelo botão amplo de envio com opção de arrastar vídeos */}
+            <div className="ig-upload-row">
             <label
               className={`ig-upload-dropzone ${dragOver ? "is-dragover" : ""} ${busy ? "is-disabled" : ""}`}
               onDragOver={(e) => {
@@ -1806,7 +1862,7 @@ export default function Flows({
               />
               <div className="ig-upload-dropzone-inner">
                 <div className="ig-upload-dropzone-icon">
-                  <Upload size={18} />
+                  <Upload size={16} />
                 </div>
                 <div className="ig-upload-dropzone-content">
                   <span className="ig-upload-dropzone-title">
@@ -1814,20 +1870,21 @@ export default function Flows({
                       ? "Adicione mais arquivos à fila"
                       : dragOver
                         ? "Solte as mídias aqui para enviar"
-                        : "Arraste arquivos ou clique para selecionar vários"}
+                        : "Adicionar mídias"}
                   </span>
                   <span className="ig-upload-dropzone-subtitle">
                     {isTrialFlow
-                      ? "Apenas vídeos MP4 (Reels Teste) · até 100 MB por arquivo"
-                      : "JPG, PNG ou MP4 · até 100 MB por arquivo"}
+                      ? "Vídeos MP4 até 100 MB"
+                      : "JPG, PNG ou MP4 até 100 MB"}
                   </span>
                 </div>
               </div>
             </label>
 
-            <Button type="button" size="sm" variant="ghost" className="h-8 justify-start gap-2 text-xs text-muted-foreground" disabled={busy} onClick={() => { setReelError(""); setReelImportOpen(true); }}>
-              <Link2 size={14} aria-hidden="true" /> Importar Reel por link
+            <Button type="button" size="sm" variant="ghost" aria-label="Importar Reel por link" title="Importar um Reel do Instagram pelo link" className="h-auto gap-2 text-xs text-muted-foreground" disabled={busy} onClick={() => { setReelError(""); setReelImportOpen(true); }}>
+              <Link2 size={14} aria-hidden="true" /> Por link
             </Button>
+            </div>
             <Dialog open={reelImportOpen} onOpenChange={setReelImportOpen}>
               <DialogContent className="max-w-md">
                 <DialogHeader>
@@ -2217,8 +2274,8 @@ export default function Flows({
                 </span>
                 <span className="text-[11px] text-muted-foreground">
                   {isTrialFlow
-                    ? "Arraste vídeos MP4 aqui ou clique para enviar"
-                    : "Arraste arquivos JPG, PNG ou MP4 aqui ou clique para enviar"}
+                    ? "Arraste vídeos MP4 ou clique aqui"
+                    : "Arraste arquivos ou clique aqui"}
                 </span>
                 <input
                   type="file"
@@ -2259,16 +2316,13 @@ export default function Flows({
                   </p>
                 )}
               </div>
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {picked.length} mídia(s) · {available.length} conta(s)
-              </span>
             </div>
 
             {/* SEÇÃO 1: Nome, Modo de Reels Teste & Contas */}
             <div className="ig-composer-section space-y-3">
               {kind === "posts" && (
                 <fieldset className="space-y-2 border-0 p-0 m-0">
-                  <legend className="ig-section-label">Modo do fluxo</legend>
+                  <legend className="sr-only">Modo do fluxo</legend>
                   <div className="ig-segmented-full">
                     <button
                       type="button"
@@ -2300,9 +2354,7 @@ export default function Flows({
                   {trialReels && (
                     <div className="rounded-lg border border-border bg-background/50 p-2.5 space-y-2">
                       <p className="text-[11px] text-muted-foreground">
-                        Todos os vídeos deste fluxo serão enviados exclusivamente como{" "}
-                        <strong className="text-foreground">Reels de Teste</strong> no Instagram
-                        (entregues para não-seguidores, fora da grade do perfil).
+                        Os vídeos saem como Reels de Teste: só para não-seguidores, fora da grade do perfil.
                       </p>
                       <div className="ig-segmented-full">
                         <button
@@ -2426,14 +2478,14 @@ export default function Flows({
                       return (
                         <div
                           key={group.folder || "__unassigned__"}
-                          className="space-y-1.5 rounded-lg border border-border/60 p-2.5"
+                          className="space-y-1"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="flex items-center gap-1.5 font-medium text-foreground">
                               <Folder size={13} aria-hidden="true" />
                               <span>{group.label}</span>
                               <span className="text-muted-foreground">
-                                ({selectedInGroup}/{activeInGroup.length})
+                                {selectedInGroup}/{activeInGroup.length}
                               </span>
                             </span>
                             {activeInGroup.length > 0 && (
@@ -2457,8 +2509,8 @@ export default function Flows({
                                 }
                               >
                                 {allGroupSelected
-                                  ? "Desmarcar pasta"
-                                  : "Selecionar pasta"}
+                                  ? "Desmarcar"
+                                  : "Selecionar"}
                               </button>
                             )}
                           </div>
@@ -2474,6 +2526,7 @@ export default function Flows({
                                 <label
                                   key={a.id}
                                   className={checked ? "is-checked" : undefined}
+                                  title={!disabled && occupiedAccountIds.has(a.id) ? "Já está em outro fluxo" : undefined}
                                 >
                                   <input
                                     type="checkbox"
@@ -2492,12 +2545,9 @@ export default function Flows({
                                     {isTrialFlow
                                       ? followerLabel(followerCounts?.[a.id])
                                       : ""}
-                                    {disabled
-                                      ? " · pausada"
-                                      : occupiedAccountIds.has(a.id)
-                                      ? " · em outro fluxo"
-                                      : ""}
+                                    {disabled ? " · pausada" : ""}
                                   </span>
+                                  {!disabled && occupiedAccountIds.has(a.id) && <i className="ig-busy-dot"><span className="sr-only"> · em outro fluxo</span></i>}
                                 </label>
                               );
                             })}
@@ -2734,9 +2784,7 @@ export default function Flows({
               )}
 
               <p className="text-xs text-muted-foreground">
-                Cada postagem recebe um atraso de 1 a 15 minutos. A fila mantém a ordem dos vídeos e
-                respeita o intervalo do fluxo e o mínimo de 3 minutos por conta entre fluxos.
-                Vídeos que perderem a janela passam para os próximos horários disponíveis.
+                Cada postagem sai de 1 a 15 minutos depois. Se perder a janela, vai para o próximo horário.
               </p>
             </div>
 
@@ -2834,7 +2882,7 @@ export default function Flows({
                   <input
                     type="checkbox"
                     checked={avoidReuse}
-                    aria-describedby="flow-reuse-help"
+                    aria-describedby={avoidReuse ? "flow-reuse-help" : undefined}
                     disabled={busy}
                     onChange={(e) => setAvoidReuse(e.target.checked)}
                   />
@@ -2843,11 +2891,7 @@ export default function Flows({
                   </span>
                 </label>
 
-                <p id="flow-reuse-help" className="pl-6 text-[11px] text-muted-foreground">
-                  {avoidReuse
-                    ? "Mídias já publicadas ou reservadas nessas contas serão bloqueadas. Desmarque para reutilizá-las neste fluxo."
-                    : "Você pode reutilizar neste fluxo mídias já publicadas nas mesmas contas."}
-                </p>
+                {avoidReuse && <p id="flow-reuse-help" className="pl-3 text-[11px] text-muted-foreground">Desmarque para reutilizá-las neste fluxo.</p>}
 
                 <label className="ig-check-row">
                   <input
@@ -3289,103 +3333,30 @@ export default function Flows({
         </div>
       )}
 
-      {/* LISTA DIRETA DE FLUXOS NO MODO COMPOSER (Cancelar / Apagar sem precisar trocar de aba) */}
-      {workspace === "composer" && flows.length > 0 && (
-        <section
-          className="operation-panel ig-panel space-y-3"
-          aria-label="Fluxos criados"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-foreground">
-                Fluxos criados ({flows.length})
-              </h2>
-              <span className="text-xs text-muted-foreground">
-                · {campaignStats.totalPending} envio(s) na fila
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setWorkspace("campaigns")}
-              className="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-2"
-            >
-              Ver painel completo de campanhas
-            </button>
-          </div>
-
-          <div className="divide-y divide-border border-t border-border">
-            {flows.map((flow) => {
-              const { published: done, pending } = counts.get(flow.id) ?? emptyCounts;
-              const state = flow.state || "active";
-              const stateLabel = {
-                active: "Ativa",
-                paused: "Pausada",
-                stopped: "Cancelada",
-                completed: "Concluída",
-              }[state];
-              const canCancel =
-                pending > 0 || state === "active" || state === "paused";
-
-              return (
-                <div
-                  key={flow.id}
-                  className="ig-campaign-row"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`ig-state-dot is-${state}`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {flow.name || "Campanha sem nome"}
-                      </span>
-                      <span className="chip">{stateLabel}</span>
-                      {flow.settings.trialReels && (
-                        <span className="chip">Reels Teste</span>
-                      )}
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {done} publicado(s) · {pending} na fila
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    {appendButton(flow)}
-                    {state === "active" && (
-                      <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs"
-                        onClick={() => setSharing({ id: flow.id, name: flow.name || "Campanha sem nome" })}>
-                        <Link2 size={13} className="mr-1.5" />
-                        Compartilhar fluxo
-                      </Button>
-                    )}
-                    {canCancel && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        className="h-8 text-xs text-amber-400 border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-300"
-                        onClick={() => handleCancelFlow(flow.id)}
-                      >
-                        <Ban size={13} className="mr-1.5" />
-                        Cancelar fluxo
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={() => handleDeleteFlow(flow.id)}
-                    >
-                      <Trash2 size={13} className="mr-1.5" />
-                      Apagar fluxo
-                    </Button>
-                  </div>
+      {/* Os fluxos que estão rodando, em uma linha cada; o resto fica em Campanhas. */}
+      {workspace === "composer" && runningFlows.length > 0 && (
+        <section className="ig-running" aria-label="Fluxos criados">
+          {runningFlows.map((flow) => {
+            const { published: done, pending } = counts.get(flow.id) ?? emptyCounts;
+            const name = flow.name || "Campanha sem nome";
+            return (
+              <div key={flow.id} className="ig-campaign-row">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className={`ig-state-dot is-${flow.state || "active"}`} aria-hidden="true" />
+                  <span className="truncate text-sm font-medium text-foreground">{name}</span>
+                  {flow.state === "paused" && <span className="chip">Pausada</span>}
+                  {flow.settings.trialReels && <span className="chip">Reels Teste</span>}
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {done.toLocaleString("pt-BR")} publicados · {pending.toLocaleString("pt-BR")} na fila
+                  </span>
                 </div>
-              );
-            })}
-          </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {appendButton(flow)}
+                  {flowMenu(flow)}
+                </div>
+              </div>
+            );
+          })}
         </section>
       )}
 
@@ -3399,15 +3370,9 @@ export default function Flows({
           aria-label="Campanhas criadas"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-              <strong className="font-semibold text-foreground">
-                {typedFlows.length} campanha(s)
-              </strong>
-              <span>·</span>
-              <span className="tabular-nums">
-                {typedStats.totalPending} envio(s) na fila
-              </span>
-            </div>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {typedStats.totalPending.toLocaleString("pt-BR")} envio(s) na fila
+            </span>
 
             <div className="flex flex-wrap items-center gap-2">
               {typedFlows.length > 2 && (
@@ -3419,64 +3384,41 @@ export default function Flows({
                   className="h-8 w-48 text-xs"
                 />
               )}
-              {(typedStats.active > 0 ||
-                typedStats.paused > 0 ||
-                typedStats.totalPending > 0) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  className="h-8 text-xs text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                  onClick={() => {
-                    const activeTargets = typedFlows.filter(
-                      (f) =>
-                        !f.state ||
-                        f.state === "active" ||
-                        f.state === "paused",
-                    );
-                    setConfirmation({
-                      title: `Cancelar ${activeTargets.length} fluxo(s) ativo(s)?`,
-                      description: "Os envios pendentes de todos eles serão interrompidos e fluxos cancelados não podem ser retomados.",
-                      label: "Cancelar fluxos",
-                      run: () => void perform(() => updateCampaigns(activeTargets, "cancel")),
-                    });
-                  }}
-                >
-                  <Ban size={13} className="mr-1.5" />
-                  Cancelar todos ativos
-                </Button>
+              {(cancellable || typedStats.done > 0) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" variant="ghost" disabled={busy} className="h-8 w-8" aria-label="Mais ações das campanhas" title="Mais ações"><MoreHorizontal size={16} aria-hidden="true" /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {cancellable && <DropdownMenuItem onSelect={() => {
+                      const activeTargets = typedFlows.filter(
+                        (f) =>
+                          !f.state ||
+                          f.state === "active" ||
+                          f.state === "paused",
+                      );
+                      setConfirmation({
+                        title: `Cancelar ${activeTargets.length} fluxo(s) ativo(s)?`,
+                        description: "Os envios pendentes de todos eles serão interrompidos e fluxos cancelados não podem ser retomados.",
+                        label: "Cancelar fluxos",
+                        run: () => void perform(() => updateCampaigns(activeTargets, "cancel")),
+                      });
+                    }}><Ban size={14} aria-hidden="true" /> Cancelar todos ativos</DropdownMenuItem>}
+                    {typedStats.done > 0 && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => {
+                      const doneTargets = typedFlows.filter(
+                        (f) =>
+                          f.state === "stopped" || f.state === "completed",
+                      );
+                      setConfirmation({
+                        title: `Apagar ${doneTargets.length} fluxo(s) encerrado(s)?`,
+                        description: "Eles saem da lista, junto com o histórico mostrado aqui. Não é possível desfazer.",
+                        label: "Apagar fluxos",
+                        run: () => void perform(() => updateCampaigns(doneTargets, "delete")),
+                      });
+                    }}><Trash2 size={14} aria-hidden="true" /> Apagar encerrados</DropdownMenuItem>}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
-              {typedStats.done > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => {
-                    const doneTargets = typedFlows.filter(
-                      (f) =>
-                        f.state === "stopped" || f.state === "completed",
-                    );
-                    setConfirmation({
-                      title: `Apagar ${doneTargets.length} fluxo(s) encerrado(s)?`,
-                      description: "Eles saem da lista, junto com o histórico mostrado aqui. Não é possível desfazer.",
-                      label: "Apagar fluxos",
-                      run: () => void perform(() => updateCampaigns(doneTargets, "delete")),
-                    });
-                  }}
-                >
-                  <Trash2 size={13} className="mr-1.5" />
-                  Apagar encerrados
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 text-xs"
-                onClick={() => setWorkspace("composer")}
-              >
-                <Plus size={13} className="mr-1" /> Novo fluxo
-              </Button>
             </div>
           </div>
 
@@ -3566,10 +3508,7 @@ export default function Flows({
                         <strong className="truncate text-sm font-medium text-foreground">
                           {flow.name || "Campanha sem nome"}
                         </strong>
-                        <span className="chip">{stateLabel}</span>
-                        {flow.settings.trialReels && (
-                          <span className="chip">Reels Teste</span>
-                        )}
+                        {state === "active" ? <span className="sr-only">{stateLabel}</span> : <span className="chip">{stateLabel}</span>}
                         <span className="text-xs text-muted-foreground">
                           {flow.settings.kind === "stories"
                             ? "Stories"
@@ -3585,15 +3524,6 @@ export default function Flows({
                         </span>
                       </div>
 
-                      {["active", "paused"].includes(state) && <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <span className="text-xs text-muted-foreground">{flow.settings.accountIds.length} conta(s) neste fluxo</span>
-                        <Button size="sm" variant="outline" disabled={busy || state !== "active"} className="h-8 text-xs" onClick={() => {
-                          setSyncFlowId(flow.id);
-                          setSyncAccountIds([]);
-                          void onCreated();
-                        }}><Plus size={13} className="mr-1.5" />Conectar conta ao fluxo</Button>
-                        {state === "paused" && <span className="text-xs text-muted-foreground">Retome a campanha para conectar uma conta.</span>}
-                      </div>}
                       {flow.last_error && (
                         <p role="status" className="text-xs text-warning">
                           {flow.last_error === "no_available_accounts"
@@ -3604,10 +3534,12 @@ export default function Flows({
                         </p>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                        <span>{flow.settings.accountIds.length} conta(s)</span>
+                        <span>·</span>
                         <span>{done} publicado(s)</span>
                         <span>·</span>
-                        <span>{pending} na fila</span>
+                        <span>{pending.toLocaleString("pt-BR")} na fila</span>
                         {review > 0 && (
                           <>
                             <span>·</span>
@@ -3639,13 +3571,6 @@ export default function Flows({
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {appendButton(flow)}
-                      {state === "active" && (
-                        <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs"
-                          onClick={() => setSharing({ id: flow.id, name: flow.name || "Campanha sem nome" })}>
-                          <Link2 size={13} className="mr-1.5" />
-                          Compartilhar fluxo
-                        </Button>
-                      )}
                       {["active", "paused"].includes(state) && (
                         <Button
                           size="sm"
@@ -3668,40 +3593,7 @@ export default function Flows({
                         </Button>
                       )}
 
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            disabled={busy}
-                            className="h-8 w-8"
-                            aria-label={`Mais ações de ${flow.name || "Campanha sem nome"}`}
-                            title="Mais ações"
-                          >
-                            <MoreHorizontal size={16} aria-hidden="true" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => reuseFlow(flow)}>
-                            <Copy size={14} aria-hidden="true" />
-                            Reusar
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          {(pending > 0 || state === "active" || state === "paused") && (
-                            <DropdownMenuItem onSelect={() => handleCancelFlow(flow.id)}>
-                              <Ban size={14} aria-hidden="true" />
-                              Cancelar fluxo
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            className="text-destructive focus:text-destructive"
-                            onSelect={() => handleDeleteFlow(flow.id)}
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
-                            Apagar fluxo
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      {flowMenu(flow)}
                     </div>
                     {["active", "paused"].includes(state) && (
                       <FlowHealthPanel

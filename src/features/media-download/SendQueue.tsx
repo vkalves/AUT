@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Clock, ListPlus, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { loadFlowFolders } from "@/features/instagram-publisher/flows-api";
@@ -42,17 +42,17 @@ export function SendQueue({ userId }: { userId: string }) {
   return (
     <section aria-labelledby="batch-title" className="space-y-4 ws-card">
       <div className="space-y-1">
-        <h2 id="batch-title" className="flex items-center gap-2 text-sm font-medium"><ListPlus size={16}/>Vários de uma vez</h2>
-        <p className="text-xs text-muted-foreground">Vídeos e fotos vão direto para a biblioteca do Modo Fluxo, com os metadados limpos. A categoria e a pasta valem também para a extensão.</p>
+        <h2 id="batch-title" className="text-sm font-medium">Vários de uma vez</h2>
+        <p className="text-xs text-muted-foreground" title="A categoria e a pasta valem também para a extensão">Vão direto para a biblioteca do Modo Fluxo, sem metadados.</p>
       </div>
       <div className="grid grid-cols-2 gap-3 text-xs">
-        <label className="min-w-0">Categoria dos envios
+        <label className="min-w-0">Categoria<span className="sr-only"> dos envios</span>
           <select className={select} value={destination.kind}
             onChange={event => change({ ...destination, kind: event.target.value === "stories" ? "stories" : "posts" })}>
             <option value="posts">Posts e Reels</option><option value="stories">Stories</option>
           </select>
         </label>
-        <label className="min-w-0">Pasta dos envios
+        <label className="min-w-0">Pasta<span className="sr-only"> dos envios</span>
           <select className={select} disabled={folders.isPending}
             value={names.includes(destination.folder) ? destination.folder : ""}
             onChange={event => change({ ...destination, folder: event.target.value })}>
@@ -66,7 +66,7 @@ export function SendQueue({ userId }: { userId: string }) {
         enqueue(userId, cache, links.map(link => ({ link })));
         setText("");
       }}>
-        <Textarea aria-label="Vários links" rows={3} value={text} placeholder="Cole vários links do TikTok ou do Instagram, um por linha"
+        <Textarea aria-label="Vários links" rows={3} value={text} placeholder="Cole os links, um por linha"
           onChange={event => setText(event.target.value)} />
         <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={!links.length}>
           {links.length > 1 ? `Enviar ${links.length} links` : links.length ? "Enviar 1 link" : "Enviar links"}

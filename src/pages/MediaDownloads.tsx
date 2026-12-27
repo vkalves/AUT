@@ -141,16 +141,15 @@ function Downloader({ userId }: { userId: string }) {
     <section className="ws-page" aria-label="Baixar mídias">
       <header className="ws-head">
         <h1>Baixar mídias</h1>
-        <p>TikTok e Instagram (Reels, fotos e carrosséis). A busca usa só o link público, sem compartilhar suas credenciais nem usar a sua conta do Instagram.</p>
       </header>
       <div className="ws-even ws-fill">
       {fromExtension && queue}
       <div className="ws-stack">
       <form className="ws-card space-y-4" onSubmit={event => { event.preventDefault(); void prepare(); }}>
-        <label htmlFor="tiktok-link" className="flex items-center gap-2 text-sm font-medium"><Link2 size={16}/>Link do TikTok ou do Instagram</label>
+        <label htmlFor="tiktok-link" className="text-sm font-medium">Link do TikTok ou do Instagram</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input id="tiktok-link" value={input} inputMode="url" autoComplete="off" maxLength={4096}
-            placeholder="Link de um vídeo do TikTok ou de uma publicação do Instagram" disabled={!!stage}
+            placeholder="Cole o link do vídeo, foto ou carrossel" disabled={!!stage}
             onChange={event => changeLink(event.target.value)} />
           {found.length ? <Button type="button" variant="outline" disabled={!!stage} onClick={() => changeLink("")}>
             <X className="mr-2 h-4 w-4"/>Novo link
@@ -161,7 +160,7 @@ function Downloader({ userId }: { userId: string }) {
             </Button>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>Até 100 MB por arquivo · Use apenas o que você tem autorização para baixar.</span>
+          <span>Só o que você tem autorização para baixar · até 100 MB.</span>
           {!found.length && !stage && navigator.clipboard?.readText && <button type="button" className="flex items-center gap-1 text-foreground hover:underline"
             onClick={async () => {
               try {
@@ -219,7 +218,7 @@ function Downloader({ userId }: { userId: string }) {
               <Button className="w-full" variant="outline" onClick={saveToFlow} disabled={!!stage || folders.isPending}>
                 <FolderInput className="mr-2 h-4 w-4"/>Enviar ao Fluxo
               </Button>
-              <p className="text-xs text-muted-foreground">O envio salva a mídia na biblioteca sem agendar uma publicação.</p>
+              <p className="text-xs text-muted-foreground">Só salva na biblioteca, sem agendar.</p>
             </>}
           </div>
         </div>

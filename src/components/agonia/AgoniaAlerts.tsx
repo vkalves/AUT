@@ -300,13 +300,9 @@ export function AgoniaAlerts(
             <p className="milestone-card-text">
               {username
                 ? `@${username} alcançou 200 seguidores.`
-                : "A conta alcançou 200 seguidores."}{" "}
-              {closed
-                ? "Meta registrada e aviso encerrado."
-                : "Marque como lido para encerrar este aviso."}
+                : "A conta alcançou 200 seguidores."}
             </p>
           </div>
-          {!closed && <span className="milestone-chip">Nova meta</span>}
         </div>
         <div className="milestone-card-footer">
           <span>Gerado em {date(alert.created_at)}</span>
@@ -332,18 +328,13 @@ export function AgoniaAlerts(
   return (
     <div className="agonia-alerts-view space-y-6">
       <header className="topbar">
-        <div>
-          <h1 className="page-title">Alertas de contas</h1>
-          <p className="page-subtitle">
-            Monitoramento em tempo real de todas as suas contas conectadas com a
-            Meta (verificação contínua a cada 1 minuto).
-          </p>
-        </div>
+        <h1 className="page-title">Alertas de contas</h1>
         <div className="action-row">
-          <Button
-            variant="outline"
-            size="sm"
-            className="button button-secondary"
+          <button
+            type="button"
+            className="ig-accounts-icon-button"
+            aria-label="Atualizar lista"
+            title={monitor.dataUpdatedAt ? `Atualizar lista · última em ${date(new Date(monitor.dataUpdatedAt).toISOString())}` : "Atualizar lista"}
             disabled={!!busy || monitor.isFetching}
             onClick={() => void reload()}
           >
@@ -351,9 +342,8 @@ export function AgoniaAlerts(
               className={`h-4 w-4 ${
                 monitor.isFetching || busy === "reload" ? "animate-spin" : ""
               }`}
-            />{" "}
-            Atualizar lista
-          </Button>
+            />
+          </button>
           {!!unread.length && (
             <Button
               variant="outline"
@@ -377,9 +367,8 @@ export function AgoniaAlerts(
         >
           <strong>Não foi possível atualizar o monitoramento.</strong>
           <p className="text-muted-foreground">
-            Os dados anteriores podem estar desatualizados. Isso não confirma
-            que as contas estão saudáveis ou desconectadas. Use Atualizar lista
-            para tentar novamente.
+            Os dados podem estar desatualizados. Use o botão de atualizar para
+            tentar novamente.
           </p>
         </div>
       )}
@@ -389,67 +378,28 @@ export function AgoniaAlerts(
           {
             label: "Contas conectadas",
             value: accountsPending || accountsError ? "—" : accounts.length,
-            hint: "Perfis adicionados ao site",
           },
           {
             label: "Conexão verificada",
             value: uncertain ? "—" : healthy,
-            hint: "Resposta recente da Meta",
           },
           {
             label: "Precisam de atenção",
             value: uncertain ? "—" : degraded.length,
-            hint: "Consulte o diagnóstico abaixo",
-          },
-          {
-            label: "Alertas de saúde",
-            value: monitor.isPending || monitor.isError ? "—" : unread.length,
-            hint: "Avisos de conta e API",
+            warning: !uncertain && degraded.length > 0,
           },
         ].map((stat) => (
-          <div className="stat-card" key={stat.label}>
+          <div className={`stat-card${stat.warning ? " is-warning" : ""}`} key={stat.label}>
             <div className="label">{stat.label}</div>
             <div className="value">{stat.value}</div>
-            <div className="hint">{stat.hint}</div>
           </div>
         ))}
       </section>
 
-      <div className="text-sm text-muted-foreground space-y-1" role="status">
-        <p>
-          {monitor.dataUpdatedAt
-            ? `Lista atualizada em ${
-              date(new Date(monitor.dataUpdatedAt).toISOString())
-            }. Cada conta tem sua própria data de verificação.`
-            : "Aguardando os dados do monitoramento."}
+      {!uncertain && waiting > 0 && (
+        <p className="text-sm text-muted-foreground" role="status">
+          {waiting} conta(s) aguardando verificação.
         </p>
-        {!uncertain && waiting > 0 && (
-          <p>
-            {waiting}{" "}
-            conta(s) aguardando verificação, confirmação de falha ou uma
-            checagem recente.
-          </p>
-        )}
-        <p>
-          A conexão ativa não garante todas as permissões de publicação. Alertas
-          de saúde continuam pendentes mesmo depois de lidos, até o diagnóstico
-          mudar. As metas de seguidores ficam em um espaço próprio e são
-          encerradas quando você marca como lidas.
-        </p>
-      </div>
-
-      {!uncertain && degraded.length > 0 && (
-        <div className="rounded-xl border border-border bg-card p-4 flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 shrink-0" />
-          <div>
-            <strong>{degraded.length} conta(s) precisam de atenção</strong>
-            <p className="text-sm text-muted-foreground mt-1">
-              As causas podem ser acesso expirado, permissões ou falhas da API.
-              Consulte Saúde das contas para ver a ação adequada para cada
-              perfil.
-            </p>
-          </div>
-        </div>
       )}
 
       {!uncertain && milestones.length > 0 && (
@@ -466,10 +416,6 @@ export function AgoniaAlerts(
                 <Sparkles className="h-4 w-4" aria-hidden="true" /> Metas
                 alcançadas
               </h2>
-              <p className="milestone-panel-subtitle">
-                Boas notícias separadas dos alertas de saúde. Cada meta
-                desaparece quando você marca como lida.
-              </p>
             </div>
             <span className="milestone-count">
               {openMilestones.length > 0
@@ -543,7 +489,7 @@ export function AgoniaAlerts(
             onChange={(e) => setFolderFilter(e.target.value)}
             className="rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground"
           >
-            <option value="*">Pastas: todas</option>
+            <option value="*">Todas as pastas</option>
             <option value="">Sem pasta</option>
             {availableFolders.map((folder) => (
               <option key={folder} value={folder}>
@@ -631,9 +577,9 @@ export function AgoniaAlerts(
                                   ? "unknown"
                                   : state}
                               />
-                              <p className="mt-2 text-xs text-muted-foreground">
+                              {state !== "healthy" && <p className="mt-2 text-xs text-muted-foreground">
                                 {healthDetails[state]}
-                              </p>
+                              </p>}
                               {awaitingConfirmation && (
                                 <p className="text-xs mt-2">
                                   Falha em confirmação; aguardando verificações
@@ -666,7 +612,7 @@ export function AgoniaAlerts(
                               <div className="flex flex-wrap gap-2 min-w-[160px]">
                                 <Button
                                   size="sm"
-                                  variant="outline"
+                                  variant="ghost"
                                   disabled={!!busy || unavailable}
                                   onClick={() => void verify(account.id)}
                                 >
@@ -733,13 +679,11 @@ export function AgoniaAlerts(
                       ? "Nenhum resultado para a busca"
                       : "Nenhum alerta nesta categoria"}
                   </h2>
-                  <p className="text-sm text-muted-foreground">
+                  {(unavailable || !accounts.length) && <p className="text-sm text-muted-foreground">
                     {unavailable
                       ? "Tente atualizar a lista para consultar os diagnósticos."
-                      : accounts.length
-                      ? "Confira a data de verificação de cada perfil em Saúde das contas."
                       : "Conecte uma conta para iniciar o monitoramento."}
-                  </p>
+                  </p>}
                 </div>
               )
               : displayed.map((alert) => {
@@ -752,29 +696,25 @@ export function AgoniaAlerts(
                 return (
                   <article
                     key={alert.id}
-                    className="rounded-2xl border border-border bg-card p-5 space-y-4"
+                    className="rounded-2xl border border-border bg-card p-4 space-y-2"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Instagram className="h-4 w-4" />
                       <strong>
                         {username
                           ? `@${username}`
                           : "Conta não disponível na lista"}
                       </strong>
-                      <StateBadge state={alert.state} resolved={closed} />
-                      <span className="text-xs text-muted-foreground">
-                        {closed
-                          ? "Histórico"
-                          : alert.read_at
-                          ? "Lido · ainda pendente"
-                          : "Não lido"}
-                      </span>
-                    </div>
-                    <div>
-                      <h2 className="section-title">
+                      <h2 className="alert-state">
                         {healthLabels[alert.state]}
                       </h2>
-                      <p className="mt-2 text-sm text-muted-foreground">
+                      {(closed || alert.read_at) && (
+                        <span className="text-xs text-muted-foreground">
+                          {closed ? "Encerrado" : "Lido · ainda pendente"}
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">
                         {closed
                           ? alert.state === "followers"
                             ? "Aviso de 200 seguidores encerrado após a leitura."
@@ -783,10 +723,7 @@ export function AgoniaAlerts(
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                      <span>Gerado em {date(alert.created_at)}</span>
-                      {alert.read_at && (
-                        <span>Lido em {date(alert.read_at)}</span>
-                      )}
+                      <span title={alert.read_at ? `Lido em ${date(alert.read_at)}` : undefined}>{date(alert.created_at)}</span>
                       {closed && (
                         <span>Encerrado em {date(alert.resolved_at)}</span>
                       )}
@@ -846,9 +783,7 @@ export function AgoniaAlerts(
               })}
             {(tab === "all" || tab === "resolved") && (
               <p className="text-xs text-muted-foreground">
-                Histórico dos últimos {monitor.data?.history_limit ?? 100}{" "}
-                alertas encerrados. Todos os alertas ativos são mantidos na
-                lista.
+                Mostra os últimos {monitor.data?.history_limit ?? 100} encerrados.
               </p>
             )}
           </section>

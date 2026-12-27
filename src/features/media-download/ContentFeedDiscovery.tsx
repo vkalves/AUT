@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, ExternalLink, Plus, RefreshCw, Rss, Trash2, Video } from "lucide-react";
+import { Copy, ExternalLink, Plus, RefreshCw, Trash2, Video } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,7 @@ export function ContentFeedDiscovery({
   onPickTikTokUrl: (url: string) => void;
 }) {
   const [feeds, setFeeds] = useState<ContentFeedSource[]>(() => loadSavedFeeds(userId));
+  const [openAtStart] = useState(() => loadSavedFeeds(userId).length > 0);
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
   const [entries, setEntries] = useState<FeedEntry[]>([]);
@@ -109,20 +110,13 @@ export function ContentFeedDiscovery({
   }
 
   return (
-    <section
+    <details
       aria-label="Descoberta de conteúdo via RSS e RSSHub"
-      className="space-y-4 ws-card"
+      className="ws-card ws-fold"
+      open={openAtStart}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="flex items-center gap-2 text-base font-semibold">
-            <Rss className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            Descoberta de conteúdo (RSS / RSSHub)
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Monitore fontes RSS, canais do YouTube ou rotas do RSSHub para encontrar ideias e links sem sair da Avança.
-          </p>
-        </div>
+      <summary>Descobrir conteúdo por RSS</summary>
+      <div className="space-y-4">
         {feeds.length > 0 && (
           <Button
             type="button"
@@ -135,7 +129,6 @@ export function ContentFeedDiscovery({
             {loading ? "Atualizando…" : "Atualizar feeds"}
           </Button>
         )}
-      </div>
 
       <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]" onSubmit={handleAddFeed}>
         <Input
@@ -237,6 +230,7 @@ export function ContentFeedDiscovery({
           ))}
         </ul>
       )}
-    </section>
+      </div>
+    </details>
   );
 }

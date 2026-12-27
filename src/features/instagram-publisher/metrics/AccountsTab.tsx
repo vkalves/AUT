@@ -245,9 +245,8 @@ export function AccountsTab({ accounts, allAccounts, known, controls, name, onOp
 
       <Panel
         title="Métricas por conta"
-        description={`${accounts.length} conta(s). Clique na conta para ver os detalhes.`}
         actions={
-          <Button type="button" size="sm" variant="outline" disabled={!rows.length} onClick={exportRows}>
+          <Button type="button" size="sm" variant="ghost" disabled={!rows.length} onClick={exportRows}>
             <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />Exportar CSV
           </Button>
         }
