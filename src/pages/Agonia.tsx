@@ -921,6 +921,15 @@ export default function Agonia() {
     else toast.success(`${done} conta(s) ${paused ? "pausada(s)" : "retomada(s)"}.`);
   }
 
+  async function forgetRemovedAccounts(ids: string[]) {
+    setReelAccountIds((current) => current.filter((id) => !ids.includes(id)));
+    setStoryAccountIds((current) => current.filter((id) => !ids.includes(id)));
+    setDiagAccountId((current) => ids.includes(current) ? "" : current);
+    queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", user?.id], (current) => current?.filter((item) => !ids.includes(item.id)));
+    await refreshAll();
+    if (ids.length) toast.success(ids.length === 1 ? "Conta removida da Avança." : `${ids.length} contas removidas da Avança.`);
+  }
+
   function renderAccountDetails(id: string) {
     const acc = accounts.find((item) => item.id === id);
     if (!acc) return null;
@@ -974,14 +983,7 @@ export default function Agonia() {
               toast.success(link?.paused ? `Conta @${acc.username} retomada.` : `Conta @${acc.username} pausada.`);
             } catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao alterar pausa."); }
           }}>{link?.paused ? "Retomar publicações" : "Pausar publicações"}</button>
-          <RemoveInstagramAccount account={acc} onRemoved={async (id) => {
-            setReelAccountIds((current) => current.filter((value) => value !== id));
-            setStoryAccountIds((current) => current.filter((value) => value !== id));
-            setDiagAccountId((current) => current === id ? "" : current);
-            queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", user?.id], (current) => current?.filter((item) => item.id !== id));
-            await refreshAll();
-            toast.success("Conta removida da Avança.");
-          }} />
+          <RemoveInstagramAccount account={acc} onRemoved={(id) => forgetRemovedAccounts([id])} />
         </div>
         {link?.reconnect_required && <Link className="ig-accounts-text-button" to="/avanca/conectar">Reconectar esta conta <ArrowRight size={14} /></Link>}
       </>
@@ -1671,6 +1673,7 @@ export default function Agonia() {
             }}
             onPublish={(ids) => { setReelAccountIds(ids); navigate("/avanca/reels-new"); }}
             onSetPaused={setAccountsPaused}
+            onRemoved={forgetRemovedAccounts}
             renderDetails={renderAccountDetails}
           />
         </section>

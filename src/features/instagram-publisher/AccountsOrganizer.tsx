@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import {
   ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Film, Folder, FolderPlus, Inbox, Instagram,
-  LayoutGrid, MoreHorizontal, Pause, Play, Search, Send, TriangleAlert, X,
+  LayoutGrid, MoreHorizontal, Pause, Play, Search, Send, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -11,6 +11,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InstagramAccountAvatar } from "./InstagramAccountAvatar";
+import { RemoveAccountsDialog } from "./RemoveAccountsDialog";
 import {
   FOLDER_NAME_MAX,
   SORT_OPTIONS,
@@ -58,12 +59,14 @@ export interface AccountsOrganizerProps {
   onMove: (ids: string[], folder: string) => void;
   onPublish: (ids: string[]) => void;
   onSetPaused: (ids: string[], paused: boolean) => Promise<void>;
+  /** The server already removed these accounts. */
+  onRemoved: (ids: string[]) => Promise<void>;
   renderDetails: (id: string) => ReactNode;
 }
 
 export function AccountsOrganizer({
   userId, accounts, folders, loading, failed, onRetry, onCreateFolder, onRenameFolder,
-  onDeleteFolder, onReorderFolder, onMove, onPublish, onSetPaused, renderDetails,
+  onDeleteFolder, onReorderFolder, onMove, onPublish, onSetPaused, onRemoved, renderDetails,
 }: AccountsOrganizerProps) {
   const preferencesKey = `agonia:account-view:${userId ?? ""}`;
   const [preferences, setPreferences] = useState<Preferences>(() => loadPreferences(preferencesKey));
@@ -82,6 +85,7 @@ export function AccountsOrganizer({
   const [formError, setFormError] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [pausing, setPausing] = useState(false);
+  const [removing, setRemoving] = useState<OrganizerAccount[] | null>(null);
   const keepMenuFocus = useRef(false);
 
   useEffect(() => setPreferences(loadPreferences(preferencesKey)), [preferencesKey]);
@@ -292,6 +296,13 @@ export function AccountsOrganizer({
                       <DropdownMenuItem className="ig-accounts-remove" onSelect={() => { keepMenuFocus.current = true; setDeleting(folder); }}>
                         Excluir pasta
                       </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="ig-accounts-remove"
+                        disabled={!counts.get(folder)?.total}
+                        onSelect={() => { keepMenuFocus.current = true; setRemoving(accounts.filter((account) => account.folder === folder)); }}
+                      >
+                        Remover contas da pasta
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </>
@@ -390,6 +401,9 @@ export function AccountsOrganizer({
             </button>
             <button type="button" className="ig-accounts-text-button" disabled={pausing || !selectedAccounts.some((account) => account.paused)} onClick={() => void setPaused(false)}>
               <Play size={14} aria-hidden="true" /> Retomar
+            </button>
+            <button type="button" className="ig-accounts-text-button ig-accounts-remove" onClick={() => setRemoving(selectedAccounts)}>
+              <Trash2 size={14} aria-hidden="true" /> Remover
             </button>
             <button type="button" className="ig-accounts-text-button" onClick={() => setSelected([])}>Limpar seleção</button>
             {bulkCreating && nameForm({
@@ -524,6 +538,8 @@ export function AccountsOrganizer({
           </div>
         )}
       </div>
+
+      <RemoveAccountsDialog accounts={removing} onClose={() => setRemoving(null)} onRemoved={onRemoved} />
 
       <AlertDialog open={deleting !== null} onOpenChange={(open) => { if (!open) setDeleting(null); }}>
         <AlertDialogContent>
