@@ -299,6 +299,8 @@ export default function Agonia() {
   }, [countsQuery.data, posts]);
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [cancellingAll, setCancellingAll] = useState(false);
+  const [flowToEnd, setFlowToEnd] = useState<{ id: string; name: string; paused: boolean; pending: number; action: "cancel" | "delete" } | null>(null);
+  const [endingFlow, setEndingFlow] = useState(false);
 
   const photoQueryKey = ["instagram-account-photos", user?.id, accounts.map((a) => a.id).join(",")];
   const [photoRefreshBusy, setPhotoRefreshBusy] = useState(false);
@@ -1589,42 +1591,16 @@ export default function Agonia() {
                         <button
                           type="button"
                           className="button button-secondary text-xs py-2 px-3 flex items-center gap-1.5 text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                          onClick={async () => {
-                            try {
-                              await cancelFlow(flow.id);
-                              await refreshAll();
-                              await flowsQuery.refetch();
-                              toast.success(
-                                "Fluxo cancelado e envios pendentes interrompidos.",
-                              );
-                            } catch (err) {
-                              toast.error(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Não foi possível cancelar o fluxo.",
-                              );
-                            }
-                          }}
+                          disabled={endingFlow}
+                          onClick={() => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action: "cancel" })}
                         >
                           <Ban className="h-3.5 w-3.5" /> Cancelar fluxo
                         </button>
                         <button
                           type="button"
                           className="button button-secondary text-xs py-2 px-3 flex items-center gap-1.5 text-red-400 border-red-500/30 hover:bg-red-500/10"
-                          onClick={async () => {
-                            try {
-                              await deleteFlow(flow.id);
-                              await refreshAll();
-                              await flowsQuery.refetch();
-                              toast.success("Fluxo apagado com sucesso.");
-                            } catch (err) {
-                              toast.error(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Não foi possível apagar o fluxo.",
-                              );
-                            }
-                          }}
+                          disabled={endingFlow}
+                          onClick={() => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action: "delete" })}
                         >
                           <Trash2 className="h-3.5 w-3.5" /> Apagar fluxo
                         </button>
@@ -3928,6 +3904,58 @@ export default function Agonia() {
             </div>
           </div>
         </>
+      )}
+
+      {flowToEnd && (
+        <AlertDialog open onOpenChange={(open) => !open && setFlowToEnd(null)}>
+          <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {flowToEnd.action === "delete" ? "Apagar" : "Cancelar"} {flowToEnd.name ? `o fluxo “${flowToEnd.name}”` : "este fluxo"}?
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {flowToEnd.pending > 0
+                  ? `${flowToEnd.pending.toLocaleString("pt-BR")} envio(s) na fila serão cancelados e as contas param de postar por ele. `
+                  : "As contas param de postar por ele. "}
+                {flowToEnd.action === "delete"
+                  ? "Não é possível desfazer."
+                  : "Um fluxo cancelado não pode ser retomado."}{" "}
+                O que já foi publicado continua no Instagram.
+                {!flowToEnd.paused && " Para só dar um tempo, use “Pausar campanha” no Modo Fluxo."}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Voltar</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={async () => {
+                  const { id, action } = flowToEnd;
+                  setEndingFlow(true);
+                  try {
+                    await (action === "delete" ? deleteFlow(id) : cancelFlow(id));
+                    await refreshAll();
+                    await flowsQuery.refetch();
+                    toast.success(
+                      action === "delete"
+                        ? "Fluxo apagado com sucesso."
+                        : "Fluxo cancelado e envios pendentes interrompidos.",
+                    );
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error
+                        ? error.message
+                        : `Não foi possível ${action === "delete" ? "apagar" : "cancelar"} o fluxo.`,
+                    );
+                  } finally {
+                    setEndingFlow(false);
+                  }
+                }}
+              >
+                {flowToEnd.action === "delete" ? "Apagar fluxo" : "Cancelar fluxo"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
 
       <AlertDialog open={confirmCancelAll} onOpenChange={setConfirmCancelAll}>
