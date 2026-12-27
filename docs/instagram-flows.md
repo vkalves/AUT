@@ -25,6 +25,15 @@ A importação aceita Reels públicos de perfis não conectados ao site. Não us
 
 O endpoint `instagram-reel-import` exige JWT válido e conta aprovada. URLs de entrada ficam restritas ao formato de Reel nos domínios do Instagram; arquivos e redirecionamentos só podem vir por HTTPS dos CDNs da Meta. O download tem limite de tamanho e tempo, não retorna URLs de CDN ou dados de sessão ao navegador e não salva o original. Publicar a função antes da interface, mantendo a validação interna de autenticação e `verify_jwt = false`.
 
+## Saúde do fluxo
+
+Em **Campanhas**, cada fluxo ativo ou pausado mostra se está tudo certo, quantas contas estão prontas, a última rodada, a próxima postagem e o total das últimas 24 horas. O Dashboard repete o resumo em uma linha.
+
+- A situação de cada conta vem de `ig_flow_health` (ação `flow_health`) e segue `ig_flow_destination_ready`, a regra que o robô usa antes de postar.
+- Uma conta aparece como atrasada quando passa 45 minutos do horário seguinte ao da última postagem dela (somando o descanso entre lotes).
+- De contas compartilhadas por outras pessoas, o dono do fluxo vê só se podem postar, nunca o motivo.
+- A ação só faz leitura e é repetida a cada 60 segundos enquanto a tela está aberta.
+
 ## Limpeza e armazenamento
 
 Na biblioteca do Modo Fluxo, selecione mídias individualmente ou use **Selecionar todas** na pasta aberta e clique em **Excluir selecionadas**. A confirmação informa quantos arquivos serão removidos permanentemente. A exclusão verifica cada item e preserva mídias em uso em fluxos, postagens ou rascunhos. Falhas não interrompem o restante do lote; os itens que não foram excluídos permanecem na biblioteca e selecionados para tentar novamente. O botão **Limpar seleção** apenas desmarca os itens.

@@ -71,6 +71,8 @@ import {
   type Media,
   type UploadItemState,
 } from "./flows-api";
+import { FlowHealthPanel } from "./FlowHealthPanel";
+import { useFlowHealth } from "./flow-health";
 import type { Connection } from "./api";
 import type { Post } from "./model";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
@@ -289,6 +291,8 @@ export default function Flows({
   const prefs = query.data?.prefs;
   const flows = useMemo(() => query.data?.flows ?? [], [query.data?.flows]);
   const report = query.data?.report;
+  const healthQuery = useFlowHealth(user?.id, workspace === "campaigns"
+    && flows.some(flow => ["active", "paused"].includes(flow.state ?? "active")));
   const usageQuery = useQuery({
     queryKey: [...key, "usage"],
     queryFn: loadMediaUsage,
@@ -3699,6 +3703,16 @@ export default function Flows({
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
+                    {["active", "paused"].includes(state) && (
+                      <FlowHealthPanel
+                        flow={flow}
+                        rows={healthQuery.data && (healthQuery.data.flows[flow.id] ?? [])}
+                        accounts={accounts}
+                        checkedAt={healthQuery.data?.checked_at}
+                        failed={healthQuery.isError}
+                        onRetry={() => void healthQuery.refetch()}
+                      />
+                    )}
                   </article>
                 );
               })}

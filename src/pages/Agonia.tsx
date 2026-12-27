@@ -61,6 +61,8 @@ import { RemoveInstagramAccount } from "@/features/instagram-publisher/RemoveIns
 import type { PublisherAccount } from "@/features/instagram-publisher/api";
 import { ConnectAccount } from "@/features/instagram-publisher/ConnectAccount";
 import Flows from "@/features/instagram-publisher/Flows";
+import { FlowHealthPanel } from "@/features/instagram-publisher/FlowHealthPanel";
+import { useFlowHealth } from "@/features/instagram-publisher/flow-health";
 import { AgoniaAlerts } from "@/components/agonia/AgoniaAlerts";
 import { useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
 import { accountHealthState, healthLabels, monitorRequest } from "@/features/instagram-publisher/monitor";
@@ -358,6 +360,8 @@ export default function Agonia() {
       ) ?? [],
     [flowsQuery.data?.flows],
   );
+
+  const flowHealthQuery = useFlowHealth(user?.id, section === "dashboard" && activeFlows.length > 0);
 
   // Settings & Local Persistence
   const [settings, setSettings] = useState(() => loadSettings(user?.id));
@@ -1565,6 +1569,14 @@ export default function Agonia() {
                           </span>
                           <span>{pending} agendado(s) na fila</span>
                         </div>
+                        {flowHealthQuery.data && (
+                          <FlowHealthPanel
+                            compact
+                            flow={flow}
+                            rows={flowHealthQuery.data.flows[flow.id] ?? []}
+                            accounts={accounts}
+                          />
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
