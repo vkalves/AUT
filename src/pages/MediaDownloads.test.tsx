@@ -169,7 +169,7 @@ it("prepara o limpador de vídeo assim que a aba de envio abre", async () => {
 
 it("oferece o download da extensão e guarda a pasta escolhida", async () => {
   start();
-  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.3.0");
+  expect(screen.getByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.4.0");
   await screen.findAllByRole("option", { name: "Loja" });
   fireEvent.change(screen.getByLabelText("Pasta dos envios"), { target: { value: "Loja" } });
   expect(JSON.parse(localStorage.getItem("avanca:extensao-destino:owner")!)).toEqual({ kind: "posts", folder: "Loja" });

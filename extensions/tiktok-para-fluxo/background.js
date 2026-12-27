@@ -5,6 +5,8 @@ const SITES = ["https://xn--avana-1ra.online", "https://www.xn--avana-1ra.online
 const PAGE = "/avanca/baixar-midias#extensao";
 // Perfil, busca e afins mostram uma grade: ali o clique abre a marcação de vários.
 const GRID_PAGE = /^https:\/\/(www\.)?(tiktok\.com\/(@[\w.-]+\/?([?#]|$)|@[\w.-]+\/(collection|playlist)\/|search|explore|tag\/|music\/)|instagram\.com\/(explore\/|(?!(p|reel|reels|stories|direct|accounts)\/)[\w.]+\/?((reels|tagged)\/?)?([?#]|$)))/;
+// Só num perfil dá para saber o normal dele e, com isso, o que está em alta.
+const PROFILE_PAGE = /^https:\/\/(www\.)?(tiktok\.com\/@[\w.-]+|instagram\.com\/(?!(p|reel|reels|stories|direct|accounts|explore)([/?#]|$))[\w.]+(\/reels)?)\/?([?#]|$)/;
 // Como reconhecer as miniaturas em cada site. Vai por argumento para o que roda dentro da página.
 const GRIDS = {
   tiktok: { selector: 'a[href*="/video/"]', id: "/video/(\\d{15,22})", empty: "Clique nos vídeos para marcar" },
@@ -109,6 +111,7 @@ function countThumbnails(grid) {
 // Roda na página do TikTok ou do Instagram: põe uma marca em cada miniatura e manda os escolhidos de uma vez.
 function startSelection(grid) {
   if (window.avancaSelecao) return;
+  window.avancaAlta?.stop();
   const chosen = new Map();
   const pattern = new RegExp(grid.id);
   const idOf = (link) => link.href.match(pattern)?.[1];
@@ -175,7 +178,8 @@ function startSelection(grid) {
     stop();
     chrome.runtime.sendMessage({ type: "lote", links });
   }, true);
-  bar.append(count, all, send, button("Cancelar", stop));
+  const trending = grid.trending ? [button("Ver em alta", () => chrome.runtime.sendMessage({ type: "alta" }))] : [];
+  bar.append(count, ...trending, all, send, button("Cancelar", stop));
   document.documentElement.append(bar);
   window.addEventListener("click", pick, true);
   window.addEventListener("keydown", escape, true);
@@ -253,6 +257,17 @@ async function inPage(tabId, func, ...args) {
   return found?.result;
 }
 
+const selectMany = (tab, site) => inPage(tab.id, startSelection, { ...GRIDS[site], trending: PROFILE_PAGE.test(tab.url) });
+
+// Compara as visualizações que o perfil mostra e abre o painel com os vídeos acima do normal.
+async function showTrending(tab) {
+  if (!PROFILE_PAGE.test(tab?.url ?? "")) {
+    return notify(tab?.id, "Abra o perfil de alguém no TikTok ou no Instagram para ver os vídeos em alta dele.", "error");
+  }
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["alta.js"] })
+    .catch(() => notify(tab.id, "Não foi possível abrir os vídeos em alta. Atualize a página e tente de novo.", "error"));
+}
+
 async function fromTab(tab, linkUrl) {
   let link = postLink(linkUrl ?? tab?.url);
   if (link) return add([link], tab?.id);
@@ -267,7 +282,7 @@ async function fromTab(tab, linkUrl) {
       link = postLink(await inPage(tab.id, site === "tiktok" ? findVisibleVideo : findVisiblePost));
       if (link) return add([link], tab.id);
     }
-    if (thumbnails) return inPage(tab.id, startSelection, GRIDS[site]);
+    if (thumbnails) return selectMany(tab, site);
     if (site === "instagram" && GRID_PAGE.test(tab.url)) {
       await badge("?", "#b45309");
       return notify(tab.id, "Não há publicações aqui para marcar. Abra a grade de um perfil.", "error");
@@ -346,6 +361,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply({});
     return false;
   }
+  if (message?.type === "alta") {
+    if (siteOf(sender.url) && sender.tab) showTrending({ id: sender.tab.id, url: sender.tab.url ?? sender.url });
+    reply({});
+    return false;
+  }
   fromSite(message, sender).then(reply, () => reply({}));
   return true;
 });
@@ -377,13 +397,18 @@ chrome.runtime.onInstalled.addListener(() => {
       id: "many", title: "Marcar vários para o Modo Fluxo", contexts: ["page", "video", "image", "link"],
       documentUrlPatterns: pages,
     });
+    chrome.contextMenus.create({
+      id: "trending", title: "Ver vídeos em alta deste perfil", contexts: ["page", "video", "image", "link"],
+      documentUrlPatterns: pages,
+    });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "many") {
     const site = siteOf(tab?.url);
-    return site ? inPage(tab.id, startSelection, GRIDS[site]) : undefined;
+    return site ? selectMany(tab, site) : undefined;
   }
+  if (info.menuItemId === "trending") return showTrending(tab);
   return fromTab(tab, info.menuItemId === "link" ? info.linkUrl : undefined);
 });

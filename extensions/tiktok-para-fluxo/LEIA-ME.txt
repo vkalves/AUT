@@ -1,4 +1,4 @@
-Avança · TikTok e Instagram para o Modo Fluxo · v1.3.0
+Avança · TikTok e Instagram para o Modo Fluxo · v1.4.0
 Para Chrome e Edge no computador.
 
 INSTALAR
@@ -22,6 +22,14 @@ USAR
 4. Vários de uma vez: num perfil, na busca ou no Explorar, clique no ícone,
    marque o que quiser (ou "Marcar todos") e clique em Enviar.
    Esc ou Cancelar sai da marcação.
+5. Vídeos em alta: num perfil, clique no ícone e em "Ver em alta" (ou botão
+   direito > Ver vídeos em alta deste perfil). No Instagram, use a aba Reels.
+   Role a página para ler mais vídeos, marque e clique em Enviar.
+
+COMO OS VÍDEOS EM ALTA SÃO ESCOLHIDOS
+"8x o normal" quer dizer que o vídeo teve 8 vezes as visualizações comuns
+daquele perfil na mesma época. São precisos pelo menos 8 vídeos lidos, e só
+contam os que já apareceram na página.
 
 Do Instagram vêm Reels, fotos, vídeos e todos os itens de um carrossel.
 Stories e perfis privados não. O Instagram às vezes recusa uma publicação;
@@ -36,6 +44,7 @@ Use apenas vídeos que você tem autorização para baixar e publicar.
 
 PRIVACIDADE
 A extensão não lê senha, cookies nem a sessão do TikTok, do Instagram ou da
-Avança. Ela só lê o endereço das publicações quando você clica, e passa esses
-links à página Baixar mídias da Avança. A Avança baixa o conteúdo público (do
+Avança. Quando você clica, ela lê na página o endereço, a miniatura e as
+visualizações das publicações. Os números ficam só no seu navegador, e só os
+links que você envia vão para a página Baixar mídias da Avança. A Avança baixa o conteúdo público (do
 TikTok, pelo serviço TikWM) sem usar nenhuma conta sua.
