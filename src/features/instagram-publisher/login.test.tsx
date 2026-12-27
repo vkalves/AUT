@@ -85,23 +85,65 @@ describe('Profile chooser after Meta authorization',()=>{
  it('requires explicit choice, retains proof until save and sends only the chosen ID',async()=>{
   vi.mocked(loginRequest).mockResolvedValueOnce({username:'expected.user'});render(<InstagramConnect/>);
   const button=await screen.findByRole('button',{name:'Conectar perfil escolhido'});
-  expect(button).toBeDisabled();expect(screen.getAllByRole('radio').every(r=>!(r as HTMLInputElement).checked)).toBe(true);
+  expect(button).toBeDisabled();expect(screen.getAllByRole('checkbox').every(r=>!(r as HTMLInputElement).checked)).toBe(true);
   expect(sessionStorage.getItem('ig-login:state')).not.toBeNull();
-  fireEvent.click(screen.getByRole('radio',{name:'@expected.user'}));fireEvent.click(button);
+  fireEvent.click(screen.getByRole('checkbox',{name:'@expected.user'}));fireEvent.click(button);
   expect(await screen.findByText('@expected.user conectado!')).toBeInTheDocument();
   expect(loginRequest).toHaveBeenLastCalledWith('select_account',{selection:nonce,verifier,account_id:'17841425197247961'});
-  expect(loginRequest).toHaveBeenCalledTimes(2);expect(screen.queryByRole('radio')).not.toBeInTheDocument();expect(sessionStorage.length).toBe(0);
+  expect(loginRequest).toHaveBeenCalledTimes(2);expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();expect(sessionStorage.length).toBe(0);
  });
  it('queries selection result after an uncertain save instead of repeating selection',async()=>{
   vi.mocked(loginRequest).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({status:'completed',result:{username:'expected.user'}});
-  render(<InstagramConnect/>);fireEvent.click(await screen.findByRole('radio',{name:'@expected.user'}));fireEvent.click(screen.getByRole('button',{name:'Conectar perfil escolhido'}));
+  render(<InstagramConnect/>);fireEvent.click(await screen.findByRole('checkbox',{name:'@expected.user'}));fireEvent.click(screen.getByRole('button',{name:'Conectar perfil escolhido'}));
   expect(await screen.findByText('@expected.user conectado!')).toBeInTheDocument();
   expect(loginRequest).toHaveBeenLastCalledWith('recovery_status',{selection:nonce,verifier});expect(loginRequest).toHaveBeenCalledTimes(3);
  });
  it('shows server identity mismatch and requires a fresh link when status is terminal',async()=>{
   vi.mocked(loginRequest).mockRejectedValueOnce(new Error('A conta autorizada não corresponde ao Instagram esperado.')).mockResolvedValueOnce({status:'restart_required'});
-  render(<InstagramConnect/>);fireEvent.click(await screen.findByRole('radio',{name:'@another.user'}));fireEvent.click(screen.getByRole('button',{name:'Conectar perfil escolhido'}));
-  expect(await screen.findByRole('alert')).toHaveTextContent('não corresponde');expect(screen.getByRole('link',{name:'Voltar e gerar um novo link'})).toBeInTheDocument();expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  render(<InstagramConnect/>);fireEvent.click(await screen.findByRole('checkbox',{name:'@another.user'}));fireEvent.click(screen.getByRole('button',{name:'Conectar perfil escolhido'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('não corresponde');expect(screen.getByRole('link',{name:'Voltar e gerar um novo link'})).toBeInTheDocument();expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+ });
+});
+describe('Connecting several accounts with one authorization',()=>{
+ const accounts=[{id:'10001',username:'antiga',connected:true},{id:'10002',username:'nova.a'},{id:'10003',username:'nova.b'},{id:'10004',username:'nova.c'}];
+ const connects=()=>vi.mocked(loginRequest).mock.calls.filter(([action])=>action==='connect_account').map(([,values])=>values);
+ function answer(connect:(id:string)=>unknown) {
+  vi.mocked(loginRequest).mockImplementation(async(action,values)=>{
+   if(action==='finish')return {selection:nonce,accounts,folders:['Loja']} as never;
+   if(action==='connect_account')return await connect(String(values?.account_id)) as never;
+   return {ok:true} as never;
+  });
+ }
+ it('connects every new account, one request each, and leaves the ones already connected alone',async()=>{
+  callback('many');answer(async()=>({ok:true}));render(<InstagramConnect/>);
+  fireEvent.click(await screen.findByRole('checkbox',{name:'Marcar todas as novas (3)'}));
+  expect(screen.getByRole('checkbox',{name:'@antiga'})).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText('Colocar na pasta (opcional)'),{target:{value:'Loja'}});
+  fireEvent.click(screen.getByRole('button',{name:'Conectar 3 contas'}));
+  expect(await screen.findByText('3 contas conectadas!')).toBeInTheDocument();
+  expect(connects()).toEqual(['10002','10003','10004'].map(account_id=>({selection:nonce,verifier,account_id,folder:'Loja'})));
+  expect(loginRequest).toHaveBeenLastCalledWith('finish_selection',{selection:nonce,verifier});
+  expect(loginRequest).not.toHaveBeenCalledWith('select_account',expect.anything());
+  expect(sessionStorage.length).toBe(0);expect(localStorage.length).toBe(0);
+ });
+ it('keeps what was connected, tells why the others were not and retries only those',async()=>{
+  let refuse=true;callback('partial');
+  answer(async id=>{if(id==='10003'&&refuse)throw new Error('Este perfil já pertence a outro usuário.');return {ok:true};});
+  render(<InstagramConnect/>);fireEvent.click(await screen.findByRole('checkbox',{name:'Marcar todas as novas (3)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Conectar 3 contas'}));
+  const alert=await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('2 conectada(s), 1 não');expect(alert).toHaveTextContent('@nova.b: Este perfil já pertence a outro usuário.');
+  expect(loginRequest).not.toHaveBeenCalledWith('finish_selection',expect.anything());
+  refuse=false;fireEvent.click(screen.getByRole('button',{name:'Tentar de novo'}));
+  expect(await screen.findByText('3 contas conectadas!')).toBeInTheDocument();
+  expect(connects().map(values=>values?.account_id)).toEqual(['10002','10003','10004','10003']);
+ });
+ it('can finish with only part of the accounts connected',async()=>{
+  callback('stop');answer(async id=>{if(id==='10004')throw new Error('Limite.');return {ok:true};});
+  render(<InstagramConnect/>);fireEvent.click(await screen.findByRole('checkbox',{name:'Marcar todas as novas (3)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Conectar 3 contas'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Concluir'}));
+  expect(await screen.findByText('2 contas conectadas!')).toBeInTheDocument();
  });
 });
 describe('Post-connection folder organization',()=>{

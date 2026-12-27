@@ -62,6 +62,29 @@ describe('OAuth recovery transactions and access boundaries',()=>{
   await expect(db.query(complete,[state,proof,'12345','expected.user','token'])).rejects.toThrow('account_not_approved');
   expect((await db.query('select * from test_connections')).rows).toHaveLength(0);
  });
+ it('connects several chosen profiles while the choice stays open, and none outside of it',async()=>{
+  await db.exec(readFileSync(new NodeURL('../../../supabase/migrations/20261227000003_connect_many_accounts.sql',import.meta.url),'utf8'));
+  const connect="select ig_connect_chosen_account($1,$2,$3,$4,$5,'99',null,null,null) as id";
+  const open=(status:string,expires='10 minutes')=>db.query("insert into ig_login_states(state_hash,verifier_hash,user_id,pending_grant,operation_status,operation_result,expires_at) values($1,$2,$3,'encrypted-test-fixture',$4,$5,now()+$6::interval)",
+   [state,proof,owner,status,JSON.stringify({selection:'x',accounts:[{id:'11111',username:'um'},{id:'22222',username:'dois'}]}),expires]);
+  await open('selection_required');
+  expect((await db.query(connect,[state,proof,'11111','um','token'])).rows).toEqual([{id:owner}]);
+  await db.query(connect,[state,proof,'22222','dois','token']);
+  expect((await db.query('select graph from test_connections order by graph')).rows).toEqual([{graph:'11111'},{graph:'22222'}]);
+  expect((await db.query('select operation_status from ig_login_states')).rows).toEqual([{operation_status:'selection_required'}]);
+  await expect(db.query(connect,[state,proof,'33333','fora','token'])).rejects.toThrow('account_mismatch');
+  await expect(db.query(connect,[state,'x'.repeat(64),'11111','um','token'])).rejects.toThrow('invalid_selection');
+  await db.exec('update test_access set approved=false');
+  await expect(db.query(connect,[state,proof,'11111','um','token'])).rejects.toThrow('account_not_approved');
+  await db.exec("update test_access set approved=true;truncate ig_login_states;truncate test_connections");
+  await open('processing');
+  await expect(db.query(connect,[state,proof,'11111','um','token'])).rejects.toThrow('invalid_selection');
+  await db.exec('truncate ig_login_states');await open('selection_required','-1 minute');
+  await expect(db.query(connect,[state,proof,'11111','um','token'])).rejects.toThrow('invalid_selection');
+  await db.exec('set role authenticated');
+  try{await expect(db.query(connect,[state,proof,'11111','um','token'])).rejects.toThrow('permission denied');}finally{await db.exec('reset role');}
+  expect((await db.query('select * from test_connections')).rows).toHaveLength(0);
+ });
  it('gives exactly one atomic claim to simultaneous completion attempts',async()=>{
   await begin();
   const claimed=await Promise.all([1,2].map(()=>db.query("update ig_login_states set operation_status='processing' where state_hash=$1 and verifier_hash=$2 and operation_status='pending' returning state_hash",[state,proof])));

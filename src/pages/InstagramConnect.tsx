@@ -3,6 +3,7 @@ import { AVANCA_SITE_ORIGIN } from "../../supabase/functions/_shared/integration
 import { Check, Folder, Instagram, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { collectAllKnownAccountFolders } from "@/features/agonia/schedule";
+import { AccountPicker, type AccountChoice } from "@/features/instagram-publisher/AccountPicker";
 import { loginRequest } from "@/features/instagram-publisher/login";
 import {
   isAuxiliaryPopupWindow,
@@ -16,14 +17,14 @@ import {
 
 const accountsUrl = `${AVANCA_SITE_ORIGIN}/avanca/instagram`;
 
-type AccountChoice = { id: string; username: string };
 type CompletedConnection = {
   username: string;
   account_id?: string;
   folder?: string;
   folders?: string[];
 };
-type FinishResult = CompletedConnection | { selection: string; accounts: AccountChoice[] };
+type PendingChoice = { selection: string; accounts: AccountChoice[]; folders?: string[] };
+type FinishResult = CompletedConnection | PendingChoice;
 type RecoveryResult = {
   status: "pending" | "processing" | "selection_required" | "completed" | "restart_required";
   result?: FinishResult;
@@ -82,8 +83,8 @@ export default function InstagramConnect() {
   const [busy, setBusy] = useState(true);
   const [recoverable, setRecoverable] = useState(false);
   const [authorization, setAuthorization] = useState<BrowserAuthorization | null>(null);
-  const [choice, setChoice] = useState<{ selection: string; accounts: AccountChoice[] } | null>(null);
-  const [accountId, setAccountId] = useState("");
+  const [choice, setChoice] = useState<PendingChoice | null>(null);
+  const [connectedCount, setConnectedCount] = useState(0);
   const started = useRef(false);
 
   const hasUnsavedFolder = Boolean(success) && selectedFolder !== savedFolder;
@@ -343,8 +344,8 @@ export default function InstagramConnect() {
     try { await beginAuthorization(params.get("invite"), expectedUsername || undefined, isPopup); }
     catch (e) { setError(e instanceof Error ? e.message : "Falha na conexão."); setBusy(false); }
   }
-  async function confirmAccount() {
-    if (!choice || !authorization || !accountId || busy) return;
+  async function confirmAccount(accountId: string) {
+    if (!choice || !authorization || busy) return;
     setBusy(true); setError("");
     try {
       const result = await loginRequest<CompletedConnection>("select_account", {
@@ -354,6 +355,17 @@ export default function InstagramConnect() {
     } catch (e) {
       await recover({ ...authorization, selection: choice.selection }, e instanceof Error ? e.message : undefined);
     } finally { setBusy(false); }
+  }
+  function finishBatch(count: number) {
+    if (!choice || !authorization) return;
+    // The accounts are already saved; this only discards the authorization sooner than its expiry.
+    void loginRequest("finish_selection", { selection: choice.selection, verifier: authorization.verifier }).catch(() => {});
+    clearBrowserAuthorization(authorization.state);
+    setChoice(null);
+    setAuthorization(null);
+    setError("");
+    setConnectedCount(count);
+    if (isPopup || isAuxiliaryPopupWindow()) notifyOAuthPopupFinished({ close: false });
   }
   async function checkResult() {
     if (!authorization || busy) return;
@@ -368,20 +380,26 @@ export default function InstagramConnect() {
         {expectedUsername && <p className="rounded-lg border border-border p-3 text-sm">Conta esperada: <strong className="break-all">@{expectedUsername}</strong>. Use a mesma conta no aplicativo Android e neste navegador.</p>}
         {busy && <p role="status" className="flex gap-2"><Loader2 className="animate-spin" />Aguarde…</p>}
         {choice && !success && !recoverable && (
-          <form onSubmit={event => { event.preventDefault(); void confirmAccount(); }} className="space-y-4">
-            <fieldset disabled={busy} className="space-y-3">
-              <legend className="font-semibold">Qual Instagram deseja conectar?</legend>
-              <p className="text-sm text-muted-foreground">A Meta autorizou mais de um perfil. Escolha uma conta para adicionar à Avança.</p>
-              <div className="max-h-64 space-y-2 overflow-y-auto">{choice.accounts.map(account => (
-                <label key={account.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 has-[:checked]:bg-secondary">
-                  <input type="radio" name="instagram-account" value={account.id} checked={accountId === account.id} onChange={() => setAccountId(account.id)} className="h-4 w-4 shrink-0 accent-foreground" />
-                  <span className="break-all">@{account.username}</span>
-                </label>
-              ))}</div>
-            </fieldset>
-            <Button type="submit" disabled={busy || !accountId} className="w-full">Conectar perfil escolhido</Button>
-            <p className="text-xs text-muted-foreground">Somente o perfil escolhido será adicionado. Esta escolha expira em 10 minutos.</p>
-          </form>
+          <AccountPicker
+            accounts={choice.accounts}
+            folders={choice.folders ?? []}
+            busy={busy}
+            onConnectOne={(id) => void confirmAccount(id)}
+            connect={(id, folder) => loginRequest("connect_account", {
+              selection: choice.selection, verifier: authorization?.verifier, account_id: id, folder,
+            })}
+            onDone={finishBatch}
+          />
+        )}
+        {connectedCount > 0 && (
+          <div role="status" className="space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-semibold">{connectedCount === 1 ? "1 conta conectada!" : `${connectedCount} contas conectadas!`}</h2>
+              <p className="text-sm text-muted-foreground">Elas já aparecem na tela Instagram da Avança.</p>
+            </div>
+            <Button asChild className="w-full sm:w-auto"><a href={accountsUrl} onClick={handleReturnToAvanca}>Voltar à Avança</a></Button>
+            {closeFallback && <p className="text-xs text-muted-foreground">Suas contas já foram atualizadas na aba principal da Avança. Você já pode fechar esta janela.</p>}
+          </div>
         )}
         {success ? (
           <div role="status" className="space-y-4">
@@ -466,7 +484,7 @@ export default function InstagramConnect() {
             )}
           </div>
         ) : manager && (
-          <><p>Você está conectando seu Instagram à conta de <strong className="break-all">{manager}</strong> na Avança.</p><p className="text-sm text-muted-foreground">Ao autorizar, esse responsável poderá agendar e publicar conteúdo no perfil escolhido. Use uma conta profissional. Sua senha é informada somente à Meta.</p><Button disabled={busy} onClick={() => void authorize()}>Autorizar no Instagram</Button><p className="text-xs text-muted-foreground">{provider === "facebook" ? "Na tela da Meta, escolha o portfólio correto. Se houver vários perfis, escolha qual conectar ao voltar à Avança." : "Entre no Instagram profissional que deseja conectar e autorize o acesso ao perfil e à publicação. Não é necessário vincular uma Página do Facebook."}</p></>
+          <><p>Você está conectando seu Instagram à conta de <strong className="break-all">{manager}</strong> na Avança.</p><p className="text-sm text-muted-foreground">Ao autorizar, esse responsável poderá agendar e publicar conteúdo no perfil escolhido. Use uma conta profissional. Sua senha é informada somente à Meta.</p><Button disabled={busy} onClick={() => void authorize()}>Autorizar no Instagram</Button><p className="text-xs text-muted-foreground">{provider === "facebook" ? "Na tela da Meta, escolha o portfólio correto. Se houver vários perfis, escolha quais conectar ao voltar à Avança." : "Entre no Instagram profissional que deseja conectar e autorize o acesso ao perfil e à publicação. Não é necessário vincular uma Página do Facebook."}</p></>
         )}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {recoverable && !success && <Button disabled={busy} onClick={() => void checkResult()} className="w-full">Verificar resultado</Button>}
