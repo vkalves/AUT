@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { publicationWait } from "@/features/instagram-publisher/publication-wait";
+import { ON_TIME, publicationWait } from "@/features/instagram-publisher/publication-wait";
 import { MediaPreview } from "@/features/instagram-publisher/MediaPreview";
 import { mediaLabel } from "@/features/instagram-publisher/media-label";
 import { InsightsPermissionNotice } from "@/features/instagram-publisher/InsightsPermissionNotice";
@@ -421,7 +421,6 @@ export default function Agonia() {
   const [storyBusy, setStoryBusy] = useState(false);
 
   // Scheduled & Published filters/pagination
-  const [schedAppFilter, setSchedAppFilter] = useState("");
   const [schedFolderFilter, setSchedFolderFilter] = useState("*");
   const [schedAccountFilter, setSchedAccountFilter] = useState("");
   const [schedFormatFilter, setSchedFormatFilter] = useState("all");
@@ -662,11 +661,14 @@ export default function Agonia() {
   const { report: viewsReport, loadingMore: viewsLoadingMore, loadMore: loadMoreViews, refreshMetrics: refreshViews } = useInstagramAnalytics(user?.id, section === "dashboard", 300_000, { progressive: true });
   // With many accounts the first reading takes a while: what already arrived is shown.
   const loadingViews = useMemo(() => new Set((viewsReport.data?.accounts ?? []).filter((account) => account.loading).map((account) => account.account_id)), [viewsReport.data]);
-  const viewsNote = (metric: { value: number | null; partial: boolean }) => viewsReport.isError ? "Falha ao atualizar"
-    : viewsReport.isPending ? "Consultando Instagram…"
+  // The card only speaks when the number cannot be trusted; how it is counted stays in the hint.
+  const viewsNote = (metric: { value: number | null }) => {
+    const note = viewsReport.isError ? "Falha ao atualizar"
       : loadingViews.size ? `Consultando: ${viewsReport.data!.accounts.length - loadingViews.size} de ${viewsReport.data!.accounts.length} contas`
-        : metric.value === null ? "Métrica indisponível"
-          : metric.partial ? "Total parcial · consulta incompleta" : "Atualiza a cada 5 min";
+        : !viewsReport.isPending && metric.value === null ? "Métrica indisponível" : "";
+    return note && <span className="home-metric-note">{note}</span>;
+  };
+  const viewsHint = (metric: { partial: boolean }) => `${metric.partial ? "Total parcial: há Reels que a consulta ainda não trouxe. " : ""}Total dos Reels consultados, atualizado a cada 5 minutos.`;
   const publishedToday = usePublishedReelsToday(user?.id, section === "dashboard", settings.timezone);
   const dashboardAccounts = useMemo(() => {
     const byId = new Map<string, { id: string; username: string; shared: boolean }>();
@@ -1203,10 +1205,7 @@ export default function Agonia() {
         <div className="home">
           <header className="home-hero">
             <img className="home-king" src="/branding/painel/rei.webp" alt="" width={760} height={628} />
-            <div>
-              <h1>{dashGreeting}</h1>
-              <p>Sua operação, em um só lugar.</p>
-            </div>
+            <h1>{dashGreeting}</h1>
             <div className="home-hero-actions">
               <Link className="home-btn" to="/avanca/reels-new">
                 <Film className="h-4 w-4" /> Novo Reel
@@ -1248,29 +1247,27 @@ export default function Agonia() {
               <span className="home-metric-icon"><Instagram className="h-4 w-4" /></span>
               <div className="home-metric-label">Contas conectadas</div>
               <div className="home-metric-value">{stats.connected.toLocaleString("pt-BR")}</div>
-              {countsQuery.data && <span className="home-metric-note">{countsQuery.data.queued_accounts?.toLocaleString("pt-BR") ?? 0} com vídeos na fila</span>}
             </Link>
             <Link to="/avanca/scheduled" className="home-metric">
               <span className="home-metric-icon"><CalendarClock className="h-4 w-4" /></span>
               <div className="home-metric-label">Publicações na fila</div>
               <div className="home-metric-value">{stats.scheduled.toLocaleString("pt-BR")}</div>
-              {activityQuery.data && <span className="home-metric-note">{(activityQuery.data.days.find((row) => row.day === activityQuery.data.today)?.scheduled ?? 0).toLocaleString("pt-BR")} ainda hoje</span>}
             </Link>
             <div className="home-metric">
               <span className="home-metric-icon"><Play className="h-4 w-4" /></span>
               <div className="home-metric-label">Visualizações de Reels</div>
-              <div className="home-metric-value" aria-label="Visualizações de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada 5 minutos; use Atualizar métricas para consultar o histórico.">
-                {viewsReport.isPending ? "…" : reels.views.value?.toLocaleString("pt-BR") ?? "—"}
+              <div className="home-metric-value" aria-label="Visualizações de Reels" title={viewsHint(reels.views)}>
+                {viewsReport.isPending ? "…" : reels.views.value == null ? "—" : `${reels.views.value.toLocaleString("pt-BR")}${reels.views.partial ? "+" : ""}`}
               </div>
-              <span className="home-metric-note">{viewsNote(reels.views)}</span>
+              {viewsNote(reels.views)}
             </div>
             <div className="home-metric">
               <span className="home-metric-icon"><Heart className="h-4 w-4" /></span>
               <div className="home-metric-label">Curtidas de Reels</div>
-              <div className="home-metric-value" aria-label="Curtidas de Reels" title="Total dos Reels consultados. Publicações recentes atualizadas a cada 5 minutos; use Atualizar métricas para consultar o histórico.">
-                {viewsReport.isPending ? "…" : reels.likes.value?.toLocaleString("pt-BR") ?? "—"}
+              <div className="home-metric-value" aria-label="Curtidas de Reels" title={viewsHint(reels.likes)}>
+                {viewsReport.isPending ? "…" : reels.likes.value == null ? "—" : `${reels.likes.value.toLocaleString("pt-BR")}${reels.likes.partial ? "+" : ""}`}
               </div>
-              <span className="home-metric-note">{viewsNote(reels.likes)}</span>
+              {viewsNote(reels.likes)}
             </div>
             <div className="home-metric">
               <span className="home-metric-icon"><CheckCircle2 className="h-4 w-4" /></span>
@@ -1278,7 +1275,7 @@ export default function Agonia() {
               <div className="home-metric-value" aria-label="Reels publicados hoje" title={`Reels publicados em todas as contas do Instagram, de 00:00 a 00:00 no fuso ${settings.timezone}`}>
                 {publishedToday.isPending ? "…" : publishedToday.data?.count == null ? "—" : `${publishedToday.data.count.toLocaleString("pt-BR")}${publishedToday.data.partial ? "+" : ""}`}
               </div>
-              <span className="home-metric-note">{publishedToday.isError ? "Falha ao atualizar" : publishedToday.isPending ? "Consultando Instagram…" : publishedToday.data?.count == null ? "Consulta indisponível" : publishedToday.data.partial ? "Total parcial · consulta incompleta" : "Reels · no Instagram"}</span>
+              {!publishedToday.isPending && publishedToday.data?.count == null && <span className="home-metric-note">{publishedToday.isError ? "Falha ao atualizar" : "Consulta indisponível"}</span>}
             </div>
             <Link to="/avanca/alertas" className="home-metric is-alert">
               <span className="home-metric-icon"><AlertTriangle className="h-4 w-4" /></span>
@@ -1286,7 +1283,7 @@ export default function Agonia() {
               <div className={`home-metric-value ${(activeAlerts.length || degradedAccounts.length) > 0 ? "text-rose-400 font-semibold" : ""}`}>
                 {Math.max(activeAlerts.length, degradedAccounts.length).toLocaleString("pt-BR")}
               </div>
-              {monitor.data && <span className="home-metric-note">{activeAlerts.length || degradedAccounts.length ? "Ver o que fazer" : "Nenhum problema"}</span>}
+              {(activeAlerts.length > 0 || degradedAccounts.length > 0) && <span className="home-metric-note">Ver o que fazer</span>}
             </Link>
           </section>
 
@@ -1299,27 +1296,18 @@ export default function Agonia() {
           {/* 4. RANKING DE CONTAS POR VISUALIZAÇÃO TOTAL DE REELS */}
           <div className="home-main">
           <section className="home-card home-ranking analytics-ranking">
-            <div className="home-ranking-head">
-              <div>
-                <h2>Ranking por visualizações de vídeos</h2>
-                <p className="home-muted">
-                  Totais acumulados dos vídeos consultados na Meta, incluindo Reels.
-                </p>
-              </div>
-              <div className="home-total-wrap">
-                <div className="home-total" title="Visualizações dos vídeos consultados">
-                  <Play aria-hidden="true" />
-                  <strong>{accountViewsMetrics.totalViews?.toLocaleString("pt-BR") ?? "—"}</strong>
-                  <span>visualizações consultadas</span>
-                </div>
-              </div>
+            <div className="home-card-head">
+              <h2><Trophy aria-hidden="true" /> Ranking por visualizações
+                {/* The card above already has the total of every account. */}
+                {(selectedModel !== "all" || selectedDashboardFolder !== "*") && <span className="home-muted" title="Visualizações dos vídeos consultados">{accountViewsMetrics.totalViews?.toLocaleString("pt-BR") ?? "—"} no filtro</span>}
+              </h2>
+              <Link to="/avanca/visualizacoes">Ver ranking <ArrowRight aria-hidden="true" /></Link>
             </div>
 
             <InsightsPermissionNotice report={viewsReport.data} accounts={dashboardAccounts} />
             <div className="home-ranking-data">
             <DashboardViewsChart report={viewsReport.data} accountIds={accountViewsMetrics.accountIds} />
             <div className="home-ranking-list">
-            <h3>Top contas <span>(visualizações)</span></h3>
             {dashboardAccounts.length === 0 ? (
               <div className="home-empty">
                 Conecte uma conta do Instagram para consultar as visualizações dos seus vídeos.
@@ -1347,7 +1335,7 @@ export default function Agonia() {
                     <div className="home-top-account">
                       <div className="flex items-center gap-2 min-w-0">
                         {row.views !== null ? getRankBadge(index + 1) : <span className="text-xs text-muted-foreground">—</span>}
-                        <Instagram className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="truncate" title={`@${row.username}`}>@{row.username}</span>
+                        <span className="truncate" title={`@${row.username}`}>@{row.username}</span>
                         {row.shared && (
                           <span className="shrink-0 rounded-full border border-border px-1.5 py-0.2 text-[10px] text-muted-foreground">
                             Compartilhada
@@ -1363,8 +1351,6 @@ export default function Agonia() {
                 ))}
               </div>
             )}
-
-            <Link className="home-ranking-link" to="/avanca/visualizacoes">Ver ranking completo <ArrowRight /></Link>
             </div>
             </div>
             <details className="home-tools">
@@ -1372,12 +1358,11 @@ export default function Agonia() {
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <button type="button" className="button button-secondary" disabled={viewsReport.isFetching || viewsLoadingMore || dashboardAccounts.length === 0} onClick={() => void refreshViews()}>{viewsReport.isFetching ? "Atualizando métricas…" : "Atualizar métricas"}</button>
               {accountViewsMetrics.hasMore && <button type="button" className="button button-secondary" disabled={viewsReport.isFetching || viewsLoadingMore} onClick={() => void loadMoreViews()}>{viewsLoadingMore ? "Carregando vídeos…" : "Carregar mais vídeos"}</button>}
-              <Link to="/avanca/visualizacoes" className="underline">Ver métricas</Link>
             </div>
             {viewsReport.isFetching && <p role="status" className="text-xs text-muted-foreground">Consultando visualizações na Meta…</p>}
             {viewsReport.isError && <p role="alert" className="text-xs text-rose-300">Não foi possível atualizar as métricas. Tente novamente; os dados já consultados são mantidos.</p>}
             {viewsReport.data && accountViewsMetrics.partial && <p className="text-xs text-muted-foreground">Consulta parcial: há mais vídeos ou métricas indisponíveis. Carregue mais vídeos; se o acesso estiver indisponível, confira a permissão de insights e reconecte a conta.</p>}
-            {viewsReport.data && <p className="text-xs text-muted-foreground">Última consulta: {new Date(viewsReport.data.checked_at).toLocaleString("pt-BR")}. O ranking mostra totais acumulados.</p>}
+            {viewsReport.data && <p className="text-xs text-muted-foreground">Última consulta: {new Date(viewsReport.data.checked_at).toLocaleString("pt-BR")}.</p>}
 
             {/* Filtro de Ranking por Modelo e Pasta */}
             <div className="ranking-filter-bar" role="tablist" aria-label="Filtrar ranking por modelo">
@@ -1473,15 +1458,6 @@ export default function Agonia() {
                 </div>
               </div>
             )}
-
-            <div className="performance-footer">
-              <span>
-                <CheckCircle2 className="h-3.5 w-3.5" /> Ordenação pelas visualizações disponíveis na consulta
-              </span>
-              <span>
-                {accountViewsMetrics.rows.length} conta(s) no ranking · Filtro: {selectedModelLabel}
-              </span>
-            </div>
             </details>
 
           </section>
@@ -1493,17 +1469,9 @@ export default function Agonia() {
       {/* 1.5. MODO FLUXO AUTOMÁTICO */}
       {section === "fluxos" && (
         <>
-          <header className="topbar">
-            <div>
-              <h1 className="page-title">Modo Fluxo</h1>
-              <p className="page-subtitle">
-                Selecione mídias da biblioteca, escolha as contas e programe o envio contínuo.
-              </p>
-            </div>
-          </header>
-
           <div className="agonia-flows-wrapper">
             <Flows
+              title={<h1 className="page-title">Modo Fluxo</h1>}
               accounts={accounts}
               connections={links}
               posts={posts}
@@ -1531,55 +1499,41 @@ export default function Agonia() {
         <>
           <header className="topbar">
             <div>
-              <div className="eyebrow">Comece por aqui</div>
               <h1 className="page-title">Conectar Instagram</h1>
-              <p className="page-subtitle">
-                Você não precisa informar senha do Instagram. A conexão acontece
-                na tela oficial do Instagram.
-              </p>
+              <p className="page-subtitle">Sem senha: a autorização acontece na tela oficial do Instagram.</p>
             </div>
             <ConnectAccount onConnected={refreshAll} />
           </header>
 
           <div className="ws-split ws-fill">
-            <div className="ws-stack">
-              <section className="panel">
-                <div className="panel-header"><h2 className="panel-title">Como conectar sua conta</h2></div>
+              <section className="panel" aria-label="Como conectar sua conta">
                 <div className="wizard-grid">
                   <div className="wizard-step">
                     <span className="step-number">1</span>
-                    <div><h3>Use uma conta profissional</h3><p>No Instagram, mude o perfil para <strong>Criador de Conteúdo ou Empresa</strong>.</p></div>
+                    <div><h3>Use uma conta profissional</h3><p>No Instagram, mude o perfil para Criador de Conteúdo ou Empresa.</p></div>
                   </div>
                   <div className="wizard-step">
                     <span className="step-number">2</span>
                     <div>
-                      <h3>Aceite o convite, se solicitado</h3>
-                      <p>Depois que o responsável enviar, aceite pelo <strong>computador ou navegador em modo desktop</strong>: Instagram → Configurações → Apps e sites → Convites. O app do celular pode não mostrar esse convite.</p>
+                      <h3>Aceite o convite, se enviarem um</h3>
+                      <p>Pelo computador: Instagram → Configurações → Apps e sites → Convites. O convite liga o perfil a quem enviou o link.</p>
                     </div>
                   </div>
                   <div className="wizard-step">
                     <span className="step-number">3</span>
                     <div>
                       <h3>Conecte no Avança</h3>
-                      <p>Volte aqui, clique em <strong>Conectar conta</strong> e escolha navegador, link ou QR Code. Autorize na Meta e volte ao Avança para confirmar a conexão.</p>
+                      <p>Clique em Conectar conta, escolha navegador, link ou QR Code e autorize na Meta.</p>
                     </div>
                   </div>
                 </div>
               </section>
-              <section className="panel" aria-label="Aviso sobre API e autorização da conta">
-                <h2 className="panel-title">API própria é opcional</h2>
-                <p className="panel-copy mt-2">
-                  Use a conexão da plataforma. Se seu perfil precisar de liberação, peça ao responsável pelo aplicativo que envie o convite. Para ter autonomia, você pode cadastrar sua própria API em <Link to="/avanca/meta-developer" className="underline">Meta Developer</Link>.
-                </p>
-                <p className="panel-copy mt-2">Convites gerados por outra pessoa vinculam o perfil ao usuário que enviou o link.</p>
-              </section>
-            </div>
             <aside className="ws-stack">
               <Suspense fallback={<p role="status">Consultando limite de contas…</p>}><ConnectionAccessSummary /></Suspense>
-              <Link to="/avanca/integracao" className="panel ws-link-card"><div><strong>Verificar a mesma conta e integrar ao fluxo</strong><p className="panel-copy">Confira o @ na Meta e confirme a associação a um fluxo ativo existente.</p></div><ArrowRight size={16} aria-hidden="true" /></Link>
+              <Link to="/avanca/integracao" className="panel ws-link-card"><strong>Conferir uma conta e ligar a um fluxo</strong><ArrowRight size={16} aria-hidden="true" /></Link>
 
               <Link to="/avanca/meta-developer" className="panel ws-link-card">
-                <div><strong>Precisa de ajuda com a Meta?</strong><p className="panel-copy">Guia com exemplos para conectar sua conta ou configurar um app.</p></div>
+                <strong>Usar sua própria API (opcional)</strong>
                 <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
               </Link>
             </aside>
@@ -1593,7 +1547,7 @@ export default function Agonia() {
           <header className="ig-accounts-header">
             <div>
               <h1 className="page-title">Instagram</h1>
-              <p className="page-subtitle">{accounts.length} {accounts.length === 1 ? "conta conectada" : "contas conectadas"} · Organize e publique em um só lugar.</p>
+              <p className="page-subtitle">{accounts.length} {accounts.length === 1 ? "conta conectada" : "contas conectadas"}</p>
             </div>
             <div className="ig-accounts-header-actions">
               <ConnectAccount onConnected={refreshAll} variant="default" size="default" />
@@ -1612,7 +1566,7 @@ export default function Agonia() {
                       toast.success("Fotos de perfil atualizadas.");
                     }).catch((error) => toast.error(error instanceof Error ? error.message : "Não foi possível atualizar as fotos.")).finally(() => setPhotoRefreshBusy(false));
                   }}>{photoRefreshBusy ? "Atualizando fotos…" : "Atualizar fotos de perfil"}</DropdownMenuItem>
-                  <DropdownMenuItem disabled={opsBusy || !accounts.length} onSelect={() => void verifyAllAccounts()}><ShieldCheck className="mr-2 h-4 w-4" /> Verificar saúde das contas</DropdownMenuItem>
+                  <DropdownMenuItem disabled={opsBusy || !accounts.length} onSelect={() => void verifyAllAccounts()}><ShieldCheck className="h-4 w-4" /> Verificar saúde das contas</DropdownMenuItem>
                   {links.some((l) => l.paused) && <DropdownMenuItem disabled={opsBusy} onSelect={() => void resumePausedAccounts()}>Verificar e reativar pausadas</DropdownMenuItem>}
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1726,74 +1680,13 @@ export default function Agonia() {
       {section === "reels-new" && (
         <>
           <header className="topbar">
-            <div>
-              <Link className="link" to="/avanca/reels">
-                <ArrowLeft className="h-3.5 w-3.5" /> Voltar para Reels
-              </Link>
-              <h1 className="page-title" style={{ marginTop: 12 }}>
-                Novo Reel
-              </h1>
-              <p className="page-subtitle">
-                Envie seu vídeo, adicione uma legenda opcional e escolha o
-                momento certo.
-              </p>
-            </div>
-            <div className="action-row">
-              <Link className="button button-secondary" to="/avanca/fluxos">
-                <Layers className="h-4 w-4" /> Usar Modo Fluxo (Biblioteca e Loop)
-              </Link>
+            <div className="ws-title">
+              <Link className="ws-back" to="/avanca/reels" aria-label="Voltar para Publicações" title="Voltar para Publicações"><ArrowLeft aria-hidden="true" /></Link>
+              <h1 className="page-title">Novo Reel</h1>
             </div>
           </header>
 
           <form onSubmit={handlePublishReels} className="reel-composer">
-            <div
-              className="panel reel-composer-summary"
-              aria-label="Resumo da publicação"
-            >
-              <div className="reel-summary-item">
-                <small>Mídia</small>
-                <strong>
-                  {reelVideos.length === 0
-                    ? "Nenhum vídeo"
-                    : `${reelVideos.length} vídeo(s)`}
-                </strong>
-              </div>
-              <div className="reel-summary-item">
-                <small>Legenda</small>
-                <strong>
-                  {reelCaption.trim() || reelVariants.trim()
-                    ? `${parseCaptionVariants(reelCaption, reelVariants).length} variação(ões)`
-                    : "Sem legenda"}
-                </strong>
-              </div>
-              <div className="reel-summary-item">
-                <small>
-                  {reelMode === "sequence"
-                    ? "Sequência de vídeos"
-                    : reelMode === "schedule"
-                      ? "Agendamento"
-                      : reelMode === "repeat"
-                        ? "Repetir vídeo"
-                        : "Publicação imediata"}
-                </small>
-                <strong>
-                  {reelMode === "sequence"
-                    ? `1º agora, depois a cada ${reelInterval} min`
-                    : reelMode === "schedule"
-                      ? reelScheduledAt.replace("T", " ")
-                      : reelMode === "repeat"
-                        ? `${reelRepeatCount}x a cada ${reelInterval} min`
-                        : "Assim que enviado"}
-                </strong>
-              </div>
-              <div className="reel-summary-item">
-                <small>Contas</small>
-                <strong>
-                  {reelAccountIds.length} de {accounts.length}
-                </strong>
-              </div>
-            </div>
-
             <div className="reel-composer-layout">
               <div className="reel-composer-main">
                 <section className="panel" aria-labelledby="reel-media-title">
@@ -1802,16 +1695,12 @@ export default function Agonia() {
                       <h2 className="panel-title" id="reel-media-title">
                         <span className="reel-step">1</span> Mídia
                       </h2>
-                      <p className="panel-copy">
-                        Vídeo obrigatório e capa opcional.
-                      </p>
                     </div>
-                    <Film className="h-4 w-4 text-muted-foreground" />
                   </div>
                   <div className="reel-media-grid">
                     <div className="reel-media-card">
                       <label htmlFor="agonia-video" className="reel-media-label">
-                        Vídeos <b className="muted">obrigatório</b>
+                        Vídeos
                       </label>
                       <label className="upload-drop" htmlFor="agonia-video">
                         <input
@@ -1827,10 +1716,10 @@ export default function Agonia() {
                         <strong>
                           {reelVideos.length > 0
                             ? `${reelVideos.length} vídeo(s) selecionado(s)`
-                            : "Escolha os vídeos na ordem da sequência"}
+                            : "Escolha os vídeos"}
                         </strong>
                         <span className="muted">
-                          Até 50 vídeos · o primeiro será publicado agora
+                          Até 50, na ordem em que vão sair
                         </span>
                       </label>
                       {reelVideos.length > 0 && (
@@ -1851,7 +1740,7 @@ export default function Agonia() {
 
                     <div className="reel-media-card">
                       <label htmlFor="agonia-cover" className="reel-media-label">
-                        Capa do Reel <span className="muted">(opcional)</span>
+                        Capa <span className="muted">(opcional)</span>
                       </label>
                       <label className="upload-drop" htmlFor="agonia-cover">
                         <input
@@ -1866,9 +1755,9 @@ export default function Agonia() {
                         <strong>
                           {reelCover
                             ? reelCover.name
-                            : "Escolha uma imagem para a capa"}
+                            : "Escolha uma imagem"}
                         </strong>
-                        <span className="muted">JPG ou JPEG · até 8 MB</span>
+                        <span className="muted">JPG até 8 MB</span>
                       </label>
                     </div>
                   </div>
@@ -1878,12 +1767,8 @@ export default function Agonia() {
                   <div className="panel-header">
                     <div>
                       <h2 className="panel-title" id="reel-caption-title">
-                        <span className="reel-step">2</span> Legenda
+                        <span className="reel-step">2</span> Legenda <span className="muted">(opcional)</span>
                       </h2>
-                      <p className="panel-copy">
-                        Opcional. Se a Meta não aplicar a legenda, o Reel
-                        aparece como “Publicado sem legenda” no histórico.
-                      </p>
                     </div>
                   </div>
                   <div className="reel-caption-fields">
@@ -1891,7 +1776,7 @@ export default function Agonia() {
                       <label htmlFor="agonia-caption">
                         Legenda principal{" "}
                         <span className="muted">
-                          (opcional · {reelCaption.length}/2200)
+                          {reelCaption.length}/2200
                         </span>
                       </label>
                       <textarea
@@ -1899,30 +1784,21 @@ export default function Agonia() {
                         maxLength={2200}
                         value={reelCaption}
                         onChange={(e) => setReelCaption(e.target.value)}
-                        placeholder="Escreva a legenda do Reel (opcional)"
+                        placeholder="Escreva a legenda do Reel"
                       />
-                      <span className="field-help">
-                        Se preenchida, será enviada para a Meta. Deixe em branco
-                        para publicar sem legenda.
-                      </span>
                     </div>
                     <div className="field reel-variants">
                       <label htmlFor="agonia-caption-variants">
-                        Variações de legenda{" "}
-                        <span className="muted">(opcional)</span>
+                        Variações de legenda
                       </label>
                       <textarea
                         id="agonia-caption-variants"
                         maxLength={44000}
                         value={reelVariants}
                         onChange={(e) => setReelVariants(e.target.value)}
-                        placeholder="Escreva uma variação e separe a próxima com uma linha contendo apenas ---"
+                        placeholder={"Uma legenda\n---\nOutra legenda"}
                       />
-                      <span className="field-help">
-                        Separe cada alternativa com <strong>---</strong>. O
-                        sistema alterna as variações entre contas e vídeos, sem
-                        alterar o texto automaticamente.
-                      </span>
+                      <span className="field-help">Separe com uma linha só de <strong>---</strong>. Elas se alternam entre contas e vídeos.</span>
                     </div>
                   </div>
                 </section>
@@ -1933,14 +1809,9 @@ export default function Agonia() {
                       <h2 className="panel-title" id="reel-publish-title">
                         <span className="reel-step">3</span> Publicação
                       </h2>
-                      <p className="panel-copy">
-                        Publique agora, agende um Reel, inicie uma sequência ou
-                        repita um vídeo.
-                      </p>
                     </div>
-                    <CalendarClock className="h-4 w-4 text-muted-foreground" />
                   </div>
-                  <div className="form-grid">
+                  <div className="form-grid ws-fields">
                     <div className="field">
                       <label htmlFor="agonia-mode">Quando publicar</label>
                       <select
@@ -1977,7 +1848,7 @@ export default function Agonia() {
                       </select>
                     </div>
                     {reelMode === "schedule" && (
-                      <div className="field form-full">
+                      <div className="field">
                         <label htmlFor="agonia-schedule-at">Data e hora</label>
                         <input
                           id="agonia-schedule-at"
@@ -1988,7 +1859,7 @@ export default function Agonia() {
                       </div>
                     )}
                     {reelMode === "repeat" && (
-                      <div className="field form-full">
+                      <div className="field">
                         <label htmlFor="agonia-repeat-count">
                           Quantas vezes repetir o vídeo
                         </label>
@@ -2004,7 +1875,7 @@ export default function Agonia() {
                         />
                       </div>
                     )}
-                    <div className="field form-full">
+                    <div className="field">
                       <label htmlFor="agonia-sequence-interval">
                         Intervalo entre vídeos (minutos)
                       </label>
@@ -2019,10 +1890,6 @@ export default function Agonia() {
                           setReelInterval(Number(e.target.value))
                         }
                       />
-                      <span className="field-help">
-                        O primeiro vídeo entra na fila agora. Os seguintes serão
-                        agendados a cada {reelInterval} minuto(s).
-                      </span>
                     </div>
                   </div>
                 </section>
@@ -2036,15 +1903,27 @@ export default function Agonia() {
                   <div className="panel-header">
                     <div>
                       <h2 className="panel-title" id="reel-destination-title">
-                        <span className="reel-step">4</span> Destino
+                        <span className="reel-step">4</span> Contas
                       </h2>
-                      <p className="panel-copy">
-                        App Meta e contas que vão receber o Reel.
-                      </p>
                     </div>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() =>
+                        setReelAccountIds(
+                          reelAccountIds.length === accounts.length
+                            ? []
+                            : accounts.map((a) => a.id),
+                        )
+                      }
+                    >
+                      {reelAccountIds.length === accounts.length
+                        ? "Desmarcar todas"
+                        : "Selecionar todas"}
+                    </button>
                   </div>
 
-                  <div className="reel-destination-app">
+                  {metaApps.length > 1 && <div className="reel-destination-app">
                     <div className="meta-app-picker">
                       <span className="meta-app-picker-label">
                         App Meta para publicar
@@ -2061,31 +1940,9 @@ export default function Agonia() {
                         ))}
                       </select>
                     </div>
-                    <span className="field-help">
-                      Somente as contas vinculadas ao app escolhido aparecem
-                      abaixo.
-                    </span>
-                  </div>
+                  </div>}
 
                   <div className="field">
-                    <div className="reel-accounts-head">
-                      <label>Contas do Instagram (organizadas por pastas)</label>
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() =>
-                          setReelAccountIds(
-                            reelAccountIds.length === accounts.length
-                              ? []
-                              : accounts.map((a) => a.id),
-                          )
-                        }
-                      >
-                        {reelAccountIds.length === accounts.length
-                          ? "Desmarcar todas"
-                          : "Selecionar todas"}
-                      </button>
-                    </div>
                     <p className="muted reel-accounts-count">
                       {reelAccountIds.length} de {accounts.length} conta(s)
                       selecionadas
@@ -2127,15 +1984,14 @@ export default function Agonia() {
                                   }
                                 >
                                   {allSelectedInGroup
-                                    ? "Desmarcar pasta"
-                                    : "Selecionar pasta"}
+                                    ? "Desmarcar"
+                                    : "Selecionar"}
                                 </button>
                               </div>
                               <div className="account-folder-list">
                                 {group.accounts.map((acc) => {
                                   const checked = reelAccountIds.includes(acc.id);
-                                  const model =
-                                    accountMeta[acc.id]?.modelName || "MEDIA_CREATOR";
+                                  const model = accountMeta[acc.id]?.modelName;
                                   return (
                                     <label key={acc.id} className="account-option">
                                       <input
@@ -2151,7 +2007,7 @@ export default function Agonia() {
                                       />
                                       <span>
                                         <strong>@{acc.username}</strong>
-                                        <small>{model}</small>
+                                        {model && <small>{model}</small>}
                                       </span>
                                     </label>
                                   );
@@ -2170,8 +2026,8 @@ export default function Agonia() {
                     {reelProgress
                       ? reelProgress
                       : reelVideos.length === 0
-                        ? "Para continuar: escolha o vídeo."
-                        : `Pronto para enviar para ${reelAccountIds.length} conta(s).`}
+                        ? "Escolha o vídeo para continuar."
+                        : `${reelVideos.length} ${reelVideos.length === 1 ? "vídeo" : "vídeos"} em ${reelAccountIds.length} ${reelAccountIds.length === 1 ? "conta" : "contas"}${reelMode === "sequence" ? `: o primeiro sai agora, os outros a cada ${reelInterval} min` : ""}`}
                   </p>
                   <button
                     type="submit"
@@ -2193,13 +2049,6 @@ export default function Agonia() {
                         ? "Agendar Reel"
                         : "Publicar agora"}
                   </button>
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    onClick={() => navigate("/avanca")}
-                  >
-                    Cancelar
-                  </button>
                 </div>
               </aside>
             </div>
@@ -2210,42 +2059,20 @@ export default function Agonia() {
       {/* 5. STORIES */}
       {section === "stories" && (
         <>
-          <header className="topbar stories-topbar">
-            <div>
-              <Link className="link" to="/avanca">
-                <ArrowLeft className="h-3.5 w-3.5" /> Voltar para Dashboard
-              </Link>
-              <div className="eyebrow" style={{ marginTop: 14 }}>
-                Painel operacional
-              </div>
-              <h1 className="page-title" style={{ marginTop: 4 }}>
-                Stories
-              </h1>
-              <p className="page-subtitle">
-                Publique imagens e vídeos em todas as contas conectadas.
-              </p>
-            </div>
-            <div className="stories-top-status">
-              <span>● Instagram conectado</span>
-              <Link className="button button-secondary" to="/avanca/instagram">
-                Gerenciar contas
-              </Link>
+          <header className="topbar">
+            <div className="ws-title">
+              <Link className="ws-back" to="/avanca/scheduled" aria-label="Voltar para Agendamentos" title="Voltar para Agendamentos"><ArrowLeft aria-hidden="true" /></Link>
+              <h1 className="page-title">Novo Story</h1>
             </div>
           </header>
 
           <div className="stories-layout">
             <main>
-              <div className="notice">
-                Cada conta conectada aparece aqui e pode ser selecionada para
-                publicar. A autorização individual e os limites da Meta
-                continuam sendo respeitados.
-              </div>
               <form
                 onSubmit={handlePublishStories}
-                className="grid"
-                style={{ gap: 18 }}
+                className="ws-stack"
               >
-                <div className="panel stories-app-filter">
+                {metaApps.length > 1 && <div className="panel stories-app-filter">
                   <div className="meta-app-picker">
                     <span className="meta-app-picker-label">
                       App Meta para publicar Stories
@@ -2262,33 +2089,11 @@ export default function Agonia() {
                       ))}
                     </select>
                   </div>
-                  <span className="field-help">
-                    Selecione um app para exibir somente as contas vinculadas a
-                    ele.
-                  </span>
-                </div>
+                </div>}
 
                 <div className="panel">
                   <div className="panel-header">
-                    <div>
-                      <h2 className="panel-title">Conteúdo do Story</h2>
-                      <p className="panel-copy">
-                        Publique uma imagem ou vídeo nas contas Business
-                        selecionadas.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="form-grid">
-                    <div className="field form-full">
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 12,
-                        }}
-                      >
-                        <label>Contas do Instagram (organizadas por pastas)</label>
+                    <h2 className="panel-title">Contas <span className="muted">{storyAccountIds.length} de {accounts.length}</span></h2>
                         <button
                           type="button"
                           className="link"
@@ -2304,16 +2109,8 @@ export default function Agonia() {
                             ? "Desmarcar todas"
                             : "Selecionar todas"}
                         </button>
-                      </div>
-                      <p className="muted" style={{ margin: "4px 0 10px" }}>
-                        {storyAccountIds.length} de {accounts.length} conta(s)
-                        disponíveis
-                      </p>
+                  </div>
                       <div className="stories-account-panel">
-                        <div className="stories-account-heading">
-                          <strong>Todas as contas conectadas</strong>
-                          <span>{accounts.length} disponível(is)</span>
-                        </div>
                         {accounts.length === 0 ? (
                           <div className="empty">Nenhuma conta conectada.</div>
                         ) : (
@@ -2353,8 +2150,8 @@ export default function Agonia() {
                                       }
                                     >
                                       {allSelectedInGroup
-                                        ? "Desmarcar pasta"
-                                        : "Selecionar pasta"}
+                                        ? "Desmarcar"
+                                        : "Selecionar"}
                                     </button>
                                   </div>
                                   <div className="account-folder-list">
@@ -2373,9 +2170,6 @@ export default function Agonia() {
                                         />
                                         <span>
                                           <strong>@{acc.username}</strong>
-                                          <small>
-                                            MEDIA_CREATOR · pronta para publicar
-                                          </small>
                                         </span>
                                       </label>
                                     ))}
@@ -2386,9 +2180,10 @@ export default function Agonia() {
                           </div>
                         )}
                       </div>
-                    </div>
+                </div>
 
-                    <div className="field form-full">
+                <div className="panel stories-send">
+                    <div className="field">
                       <label htmlFor="story-media">Imagem ou vídeo</label>
                       <label className="upload-drop" htmlFor="story-media">
                         <input
@@ -2409,21 +2204,9 @@ export default function Agonia() {
                           JPG, PNG, MP4 ou MOV · até 100 MB
                         </span>
                       </label>
+                      {storyFile && <button type="button" className="link" onClick={() => setStoryFile(null)}>Remover arquivo</button>}
                     </div>
-                  </div>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <div>
-                      <h2 className="panel-title">Publicação</h2>
-                      <p className="panel-copy">
-                        Publique agora ou agende o Story para as contas
-                        selecionadas.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="form-grid">
+                  <div className="ws-stack">
                     <div className="field">
                       <label htmlFor="story-mode">Quando publicar</label>
                       <select
@@ -2452,7 +2235,7 @@ export default function Agonia() {
                       </select>
                     </div>
                     {storyMode === "schedule" && (
-                      <div className="field form-full">
+                      <div className="field">
                         <label htmlFor="story-schedule-at">Data e hora</label>
                         <input
                           id="story-schedule-at"
@@ -2462,17 +2245,6 @@ export default function Agonia() {
                         />
                       </div>
                     )}
-                  </div>
-                </div>
-
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    onClick={() => setStoryFile(null)}
-                  >
-                    Cancelar
-                  </button>
                   <button
                     type="submit"
                     className="button button-primary"
@@ -2483,58 +2255,19 @@ export default function Agonia() {
                     {storyBusy && <Loader2 className="h-4 w-4 animate-spin" />}
                     Publicar Story em {storyAccountIds.length} conta(s)
                   </button>
+                  </div>
                 </div>
               </form>
             </main>
 
             <aside className="stories-sidebar">
-              <section className="panel stories-summary">
-                <div className="eyebrow">Resumo</div>
-                <h2>Stories hoje</h2>
-                <div className="stories-stat-grid">
-                  <div>
-                    <strong>
-                      {
-                        posts.filter(
-                          (p) =>
-                            p.format === "Story" &&
-                            p.status === "published" &&
-                            isToday(p.published_at || p.created_at),
-                        ).length
-                      }
-                    </strong>
-                    <span>publicados</span>
-                  </div>
-                  <div>
-                    <strong>{accounts.length}</strong>
-                    <span>contas conectadas</span>
-                  </div>
-                </div>
-                <Link
-                  className="button button-secondary"
-                  style={{ width: "100%" }}
-                  to="/avanca/reels"
-                >
-                  Ver publicações
-                </Link>
-              </section>
-
-              <section className="panel stories-live">
-                <div className="eyebrow">Disponibilidade</div>
-                <h2>Pronto para publicar</h2>
-                <p className="muted" style={{ fontSize: 12 }}>
-                  Escolha um app Meta para exibir somente as contas vinculadas a
-                  ele.
-                </p>
-                <div className="stories-live-ok">
-                  <CheckCircle2 className="h-4 w-4" /> {accounts.length} conta(s)
-                  disponível(is)
-                </div>
-              </section>
-
               <section className="panel stories-history">
-                <div className="eyebrow">Histórico</div>
-                <h2>Últimos Stories</h2>
+                <div className="panel-header">
+                  <h2 className="panel-title">Últimos Stories</h2>
+                  <span className="muted">
+                    {posts.filter((p) => p.format === "Story" && p.status === "published" && isToday(p.published_at || p.created_at)).length} hoje
+                  </span>
+                </div>
                 {posts.filter((p) => p.format === "Story").length === 0 ? (
                   <p className="muted" style={{ fontSize: 12 }}>
                     Nenhum Story enviado recentemente.
@@ -2568,36 +2301,27 @@ export default function Agonia() {
       {section === "scheduled" && (
         <>
           <header className="topbar">
-            <div>
-              <div className="eyebrow">Fila persistente</div>
-              <h1 className="page-title">Agendamentos</h1>
-              <p className="page-subtitle">
-                Acompanhe os próximos envios em ordem cronológica por dia, pasta e conta.
-              </p>
-            </div>
+            <h1 className="page-title">Agendamentos</h1>
             <div className="actions">
-              <button
-                type="button"
-                className="button button-secondary"
-                disabled={postsQuery.isFetching}
-                onClick={() => void refreshAll()}
-              >
-                {postsQuery.isFetching ? "Atualizando…" : "Atualizar"}
+              <button type="button" className="ig-accounts-icon-button" aria-label="Atualizar" title="Atualizar" disabled={postsQuery.isFetching} onClick={() => void refreshAll()}>
+                <RefreshCw size={16} className={postsQuery.isFetching ? "animate-spin" : ""} />
               </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="ig-accounts-icon-button" aria-label="Mais opções da fila" title="Mais opções"><MoreHorizontal size={18} /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={stats.scheduled === 0 || cancellingAll} onSelect={() => setConfirmCancelAll(true)}>
+                    <Trash2 className="h-4 w-4" /> {cancellingAll ? "Cancelando…" : "Apagar registros"}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Link className="button button-secondary" to="/avanca/stories">
                 Novo Story
               </Link>
               <Link className="button button-primary" to="/avanca/reels-new">
                 Novo Reel
               </Link>
-              <button
-                type="button"
-                className="button button-danger"
-                disabled={stats.scheduled === 0 || cancellingAll}
-                onClick={() => setConfirmCancelAll(true)}
-              >
-                <Trash2 className="h-4 w-4" /> {cancellingAll ? "Cancelando…" : "Apagar registros"}
-              </button>
             </div>
           </header>
 
@@ -2673,50 +2397,35 @@ export default function Agonia() {
                 <div className="stats-grid ws-stats">
                   <div className="stat-card">
                     <div className="label">Na fila</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : totals.scheduled}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {processingCount > 0 ? `${processingCount} publicando agora` : "A lista abaixo traz os próximos 300"}
-                    </div>
+                    <div className="value">{postsQuery.isLoading ? "…" : totals.scheduled.toLocaleString("pt-BR")}</div>
+                    {processingCount > 0 && <div className="muted">{processingCount} publicando agora</div>}
                   </div>
                   <div className="stat-card">
                     <div className="label">Próximo envio</div>
-                    <div className="value" style={{ fontSize: 20 }}>
+                    <div className="value">
                       {nextJob?.scheduled_at
                         ? new Date(nextJob.scheduled_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
                         : "—"}
                     </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {nextJob ? `@${accountNames.get(nextJob.account_id) || "conta"} · ${nextJob.format}` : "Fila livre"}
-                    </div>
                   </div>
                   <div className="stat-card">
-                    <div className="label">Previstos para hoje</div>
+                    <div className="label">Hoje</div>
                     <div className="value">{postsQuery.isLoading ? "…" : countsQuery.data?.scheduled_today ?? todayCount}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>No horário local</div>
                   </div>
                   <div className="stat-card">
                     <div className="label">Contas na fila</div>
                     <div className="value">{postsQuery.isLoading ? "…" : countsQuery.data?.queued_accounts ?? queuedAccounts}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>Perfis com envio pendente</div>
                   </div>
                 </div>
 
                 <section className="panel">
-                  <div className="panel-header">
-                    <div>
-                      <h2 className="panel-title">Próximos envios</h2>
-                      <p className="panel-copy">
-                        Ordenados do próximo horário para frente. Filtre por busca, pasta, conta ou formato.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="schedule-filters">
-                    <div className="field" style={{ minWidth: 200, flex: "1 1 200px" }}>
-                      <label htmlFor="scheduled-search">Buscar</label>
+                  <div className="toolbar ws-toolbar">
+                  <h2 className="panel-title">Próximos envios{filtered.length !== allActive.length && <span className="muted"> {filtered.length} no filtro</span>}</h2>
+                  <div className="ws-filters">
                       <input
-                        id="scheduled-search"
                         type="text"
+                        aria-label="Buscar agendamentos"
+                        className="ops-filter"
                         placeholder="@conta, legenda ou fluxo…"
                         value={schedSearch}
                         onChange={(e) => {
@@ -2724,29 +2433,9 @@ export default function Agonia() {
                           setSchedPage(1);
                         }}
                       />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="scheduled-app-filter">App Meta</label>
                       <select
-                        id="scheduled-app-filter"
-                        value={schedAppFilter}
-                        onChange={(e) => {
-                          setSchedAppFilter(e.target.value);
-                          setSchedPage(1);
-                        }}
-                      >
-                        <option value="">Todos os apps</option>
-                        {metaApps.map((app) => (
-                          <option key={app.id} value={app.id}>
-                            {app.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="scheduled-folder-filter">Pasta</label>
-                      <select
-                        id="scheduled-folder-filter"
+                        aria-label="Pasta"
+                        className="ops-filter"
                         value={schedFolderFilter}
                         onChange={(e) => {
                           setSchedFolderFilter(e.target.value);
@@ -2762,11 +2451,9 @@ export default function Agonia() {
                         ))}
                         <option value="">Sem pasta</option>
                       </select>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="scheduled-account-filter">Conta</label>
                       <select
-                        id="scheduled-account-filter"
+                        aria-label="Conta"
+                        className="ops-filter"
                         value={schedAccountFilter}
                         onChange={(e) => {
                           setSchedAccountFilter(e.target.value);
@@ -2786,30 +2473,27 @@ export default function Agonia() {
                             </optgroup>
                           ))}
                       </select>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="scheduled-format-filter">Formato</label>
                       <select
-                        id="scheduled-format-filter"
+                        aria-label="Formato"
+                        className="ops-filter"
                         value={schedFormatFilter}
                         onChange={(e) => {
                           setSchedFormatFilter(e.target.value);
                           setSchedPage(1);
                         }}
                       >
-                        <option value="all">Todos</option>
+                        <option value="all">Todos os formatos</option>
                         <option value="Reel">Reel</option>
                         <option value="Story">Story</option>
                         <option value="Feed">Feed</option>
                         <option value="Carrossel">Carrossel</option>
                       </select>
-                    </div>
-                    <div className="schedule-filter-actions">
+                  </div>
+                  {(schedSearch || schedFolderFilter !== "*" || schedAccountFilter || schedFormatFilter !== "all") && (
                       <button
                         type="button"
-                        className="button button-secondary"
+                        className="link"
                         onClick={() => {
-                          setSchedAppFilter("");
                           setSchedFolderFilter("*");
                           setSchedAccountFilter("");
                           setSchedFormatFilter("all");
@@ -2819,25 +2503,21 @@ export default function Agonia() {
                       >
                         Limpar filtros
                       </button>
-                    </div>
+                  )}
                   </div>
-
-                  <p className="schedule-filter-summary">
-                    Exibindo <strong>{filtered.length}</strong> agendamento(s) na fila
-                  </p>
 
                   {postsQuery.isLoading ? (
                     <div className="empty">Carregando agendamentos…</div>
                   ) : filtered.length === 0 ? (
                     <div className="empty">
-                      Nenhum agendamento pendente para os filtros selecionados.
+                      {allActive.length ? "Nenhum agendamento neste filtro." : "Nada na fila."}
                     </div>
                   ) : (
                     <div className="space-y-5">
                       {[...dayGroups.entries()].map(([dayKey, group]) => (
                         <div key={dayKey} className="space-y-2">
-                          <div className="flex items-center justify-between border-b border-border/60 pb-1">
-                            <strong className="text-xs uppercase tracking-wide text-muted-foreground">
+                          <div className="flex items-center justify-between">
+                            <strong className="text-xs text-muted-foreground">
                               {group.label}
                             </strong>
                             <span className="text-xs text-muted-foreground tabular-nums">
@@ -2852,23 +2532,7 @@ export default function Agonia() {
                                 : "Agora";
                               return (
                                 <div key={post.id} className="list-row">
-                                  <div
-                                    style={{
-                                      minWidth: 62,
-                                      textAlign: "center",
-                                      padding: "6px 8px",
-                                      borderRadius: 8,
-                                      border: "1px solid hsl(var(--border))",
-                                      background: "hsl(var(--background) / 0.5)",
-                                    }}
-                                  >
-                                    <div style={{ fontWeight: 700, fontSize: 14, fontVariantNumeric: "tabular-nums" }}>
-                                      {timeStr}
-                                    </div>
-                                    <div className="muted" style={{ fontSize: 10 }}>
-                                      {post.format}
-                                    </div>
-                                  </div>
+                                  <strong className="ws-clock">{timeStr}</strong>
                                   {(post.cover_url || post.media_urls[0]) && (
                                     <span className="video-thumb scheduled-cover">
                                       <MediaPreview
@@ -2887,28 +2551,19 @@ export default function Agonia() {
                                             ? "Conta compartilhada"
                                             : "Conta"}
                                       </strong>
-                                      {statusBadge(post.status)}
-                                      <span
-                                        style={{
-                                          fontSize: 10,
-                                          padding: "1px 7px",
-                                          borderRadius: 999,
-                                          border: "1px solid hsl(var(--border))",
-                                          color: "hsl(var(--muted-foreground))",
-                                        }}
-                                      >
-                                        {flowName ? `Fluxo: ${flowName}` : post.flow_id ? "Fluxo" : "Manual"}
-                                      </span>
+                                      {post.status !== "scheduled" && statusBadge(post.status)}
                                     </div>
-                                    <span className="text-xs">{mediaLabel(post)}</span>
-                                    <span className="text-xs text-muted-foreground">{waitingMessage(post)}</span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {[mediaLabel(post), post.format !== "Reel" && post.format, flowName || (post.flow_id ? "Fluxo" : "Manual")].filter(Boolean).join(" · ")}
+                                    </span>
+                                    {/* On time and nothing in the way: the hour says it all. */}
+                                    {waitingMessage(post) !== ON_TIME && <span className="text-xs text-muted-foreground">{waitingMessage(post)}</span>}
                                   </div>
                                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                                     {post.status === "scheduled" && (
                                       <button
                                         type="button"
-                                        className="button button-secondary"
-                                        style={{ padding: "7px 11px", fontSize: 12 }}
+                                        className="ig-accounts-text-button"
                                         onClick={async () => {
                                           if (!user) return;
                                           try {
@@ -2938,8 +2593,8 @@ export default function Agonia() {
                   {totalPages > 1 && (
                     <div className="pagination">
                       <span className="muted">
-                        Página {safePage} de {totalPages} · {filtered.length} agendamento(s)
-                        {totals.scheduled > allActive.length && ` · mostrando os ${allActive.length} próximos de ${totals.scheduled}`}
+                        Página {safePage} de {totalPages}
+                        {totals.scheduled > allActive.length && ` · os ${allActive.length} próximos de ${totals.scheduled.toLocaleString("pt-BR")}`}
                       </span>
                       <div className="pagination-actions">
                         <button
@@ -2972,30 +2627,19 @@ export default function Agonia() {
       {section === "reels" && (
         <>
           <header className="topbar">
-            <div>
-              <div className="eyebrow">Biblioteca</div>
-              <h1 className="page-title">Publicações</h1>
-              <p className="page-subtitle">
-                Visão clara do que já foi publicado, do que está na fila e de eventuais erros.
-              </p>
-            </div>
+            <h1 className="page-title">Publicações</h1>
             <div className="actions">
-              <button
-                type="button"
-                className="button button-secondary"
-                disabled={postsQuery.isFetching}
-                onClick={() => void refreshAll()}
-              >
-                {postsQuery.isFetching ? "Atualizando…" : "Atualizar"}
+              <button type="button" className="ig-accounts-icon-button" aria-label="Atualizar" title="Atualizar" disabled={postsQuery.isFetching} onClick={() => void refreshAll()}>
+                <RefreshCw size={16} className={postsQuery.isFetching ? "animate-spin" : ""} />
               </button>
-              <details className="avanca-secondary-actions">
-                <summary>Mais opções</summary>
-                <div className="avanca-secondary-menu">
-                  <Link className="button button-secondary" to="/avanca/reels-test">
-                    Publicar Reel de teste
-                  </Link>
-                </div>
-              </details>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="ig-accounts-icon-button" aria-label="Mais opções das publicações" title="Mais opções"><MoreHorizontal size={18} /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => navigate("/avanca/reels-test")}>Publicar Reel de teste</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Link className="button button-secondary" to="/avanca/stories">
                 Novo Story
               </Link>
@@ -3059,65 +2703,6 @@ export default function Agonia() {
 
             return (
               <>
-                <div className="stats-grid ws-stats">
-                  <button
-                    type="button"
-                    className="stat-card"
-                    style={{ textAlign: "left", cursor: "pointer" }}
-                    onClick={() => {
-                      setPubTab("published");
-                      setPubPage(1);
-                    }}
-                  >
-                    <div className="label">Publicados recentes</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : totals.published}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>{totals.published_today} hoje</div>
-                  </button>
-                  <button
-                    type="button"
-                    className="stat-card"
-                    style={{ textAlign: "left", cursor: "pointer" }}
-                    onClick={() => {
-                      setPubTab("scheduled");
-                      setPubPage(1);
-                    }}
-                  >
-                    <div className="label">Na fila</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : totals.scheduled}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>Agendados e publicando</div>
-                  </button>
-                  <button
-                    type="button"
-                    className="stat-card"
-                    style={{ textAlign: "left", cursor: "pointer" }}
-                    onClick={() => {
-                      setPubTab("failed");
-                      setPubPage(1);
-                    }}
-                  >
-                    <div className="label">Falharam / Atenção</div>
-                    <div className="value" style={totals.failed > 0 ? { color: "hsl(var(--destructive))" } : undefined}>
-                      {postsQuery.isLoading ? "…" : totals.failed}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {totals.failed > 0 ? "Clique para revisar" : "Sem falhas recentes"}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="stat-card"
-                    style={{ textAlign: "left", cursor: "pointer" }}
-                    onClick={() => {
-                      setPubTab("all");
-                      setPubPage(1);
-                    }}
-                  >
-                    <div className="label">Ativos e publicados</div>
-                    <div className="value">{postsQuery.isLoading ? "…" : totals.active}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>Sem cancelados</div>
-                  </button>
-                </div>
-
                 <section className="panel">
                   <div className="toolbar ws-toolbar">
                     <div className="filter-tabs">
@@ -3133,13 +2718,13 @@ export default function Agonia() {
                         <button
                           key={key}
                           type="button"
-                          className={`filter-tab ${pubTab === key ? "active" : ""}`}
+                          className={`filter-tab ${pubTab === key ? "active" : ""} ${key === "failed" && count > 0 ? "is-bad" : ""}`}
                           onClick={() => {
                             setPubTab(key);
                             setPubPage(1);
                           }}
                         >
-                          {label} ({count})
+                          {label} <span>{count.toLocaleString("pt-BR")}</span>
                         </button>
                       ))}
                     </div>
@@ -3165,7 +2750,7 @@ export default function Agonia() {
                           setPubPage(1);
                         }}
                       >
-                        <option value="*">Pastas: todas</option>
+                        <option value="*">Todas as pastas</option>
                         {allKnownFolders.map((folder) => (
                           <option key={folder} value={folder}>
                             {folder}
@@ -3204,7 +2789,7 @@ export default function Agonia() {
                           setPubPage(1);
                         }}
                       >
-                        <option value="all">Formatos: todos</option>
+                        <option value="all">Todos os formatos</option>
                         <option value="Reel">Reel</option>
                         <option value="Story">Story</option>
                         <option value="Feed">Feed</option>
@@ -3226,11 +2811,9 @@ export default function Agonia() {
                           <tr>
                             <th>Conteúdo</th>
                             <th>Conta</th>
-                            <th>Agendado</th>
-                            <th>Publicado</th>
-                            <th>Status</th>
-                            <th>Resultado</th>
-                            <th>Ação</th>
+                            <th>Quando</th>
+                            <th>Situação</th>
+                            <th><span className="sr-only">Ação</span></th>
                           </tr>
                         </thead>
                         <tbody>
@@ -3272,25 +2855,23 @@ export default function Agonia() {
                                         {mediaLabel(post)}
                                       </strong>
                                       <span className="muted" style={{ fontSize: 11 }}>
-                                        {post.format} · {flowName ? `Fluxo: ${flowName}` : post.flow_id ? "Fluxo" : "Manual"}
+                                        {post.format} · {flowName || (post.flow_id ? "Fluxo" : "Manual")}
                                       </span>
                                     </div>
                                   </div>
                                 </td>
                                 <td className={knownUsername ? undefined : "muted"}>{accountDisplay}</td>
-                                <td style={{ fontVariantNumeric: "tabular-nums" }}>
-                                  {post.scheduled_at
-                                    ? new Date(post.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
+                                <td style={{ fontVariantNumeric: "tabular-nums" }} title={post.published_at && post.scheduled_at ? `Agendado para ${new Date(post.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : undefined}>
+                                  {post.published_at || post.scheduled_at
+                                    ? new Date(post.published_at || post.scheduled_at!).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
                                     : "—"}
                                 </td>
-                                <td style={{ fontVariantNumeric: "tabular-nums" }}>
-                                  {post.published_at
-                                    ? new Date(post.published_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
-                                    : "—"}
-                                </td>
-                                <td>{statusBadge(post.status)}</td>
-                                <td className={isFailure ? "text-destructive" : "muted"}>
-                                  {waitingMessage(post)}
+                                <td>
+                                  {statusBadge(post.status)}
+                                  {/* The badge already says it when everything went as planned. */}
+                                  {post.status !== "published" && ![ON_TIME, "Publicação cancelada."].includes(waitingMessage(post)) && (
+                                    <small className={isFailure ? "ws-why text-destructive" : "ws-why muted"}>{waitingMessage(post)}</small>
+                                  )}
                                   {post.status === "scheduled" &&
                                     post.flow_id &&
                                     flowById.get(post.flow_id)?.state === "paused" && (
@@ -3300,11 +2881,10 @@ export default function Agonia() {
                                     )}
                                 </td>
                                 <td>
-                                  {post.status === "scheduled" ? (
+                                  {post.status === "scheduled" && (
                                     <button
                                       type="button"
-                                      className="button button-secondary"
-                                      style={{ padding: "6px 10px", fontSize: 11 }}
+                                      className="ig-accounts-text-button"
                                       onClick={async () => {
                                         if (!user) return;
                                         await cancelPost(post, user.id);
@@ -3314,8 +2894,6 @@ export default function Agonia() {
                                     >
                                       Cancelar
                                     </button>
-                                  ) : (
-                                    <span className="muted">—</span>
                                   )}
                                 </td>
                               </tr>
@@ -3326,11 +2904,10 @@ export default function Agonia() {
                     </div>
                   )}
 
-                  <div className="pagination">
-                    <span className="muted">
-                      Página {safePage} de {totalPages} · {filtered.length} registro(s)
-                      {countsQuery.data && totals.active + totals.cancelled > posts.length &&
-                        " · a lista traz só os próximos agendados e os mais recentes; os totais acima contam tudo"}
+                  {filtered.length > 0 && <div className="pagination">
+                    <span className="muted" title={countsQuery.data && totals.active + totals.cancelled > posts.length ? "A lista traz só os próximos agendados e os mais recentes; os totais das abas contam tudo." : undefined}>
+                      Página {safePage} de {totalPages}
+                      {countsQuery.data && totals.active + totals.cancelled > posts.length && " · só os registros mais próximos"}
                     </span>
                     <div className="pagination-actions">
                       <button
@@ -3350,7 +2927,7 @@ export default function Agonia() {
                         Próxima
                       </button>
                     </div>
-                  </div>
+                  </div>}
                 </section>
               </>
             );
@@ -3363,23 +2940,13 @@ export default function Agonia() {
         <>
           <header className="topbar">
             <div>
-              <Link className="link" to="/avanca/reels">
-                <ArrowLeft className="h-3.5 w-3.5" /> Voltar para Publicações
-              </Link>
-              <h1 className="page-title" style={{ marginTop: 12 }}>
-                Diagnóstico de publicação
-              </h1>
-              <p className="page-subtitle">
-                Verifique upload, container, publicação e confirmação da legenda
-                em uma conta por vez.
-              </p>
+              <div className="ws-title">
+                <Link className="ws-back" to="/avanca/reels" aria-label="Voltar para Publicações" title="Voltar para Publicações"><ArrowLeft aria-hidden="true" /></Link>
+                <h1 className="page-title">Diagnóstico de publicação</h1>
+              </div>
+              <p className="page-subtitle">Cria uma publicação real em uma conta e registra cada etapa da Meta.</p>
             </div>
           </header>
-
-          <div className="notice">
-            Este modo mantém o fluxo oficial e a forma atual de conexão das
-            contas. Não altera credenciais e não publica em lote.
-          </div>
 
           <form
             onSubmit={handleRunDiagnostic}
@@ -3387,15 +2954,6 @@ export default function Agonia() {
             style={{ gap: 18 }}
           >
             <div className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2 className="panel-title">Teste isolado de publicação</h2>
-                  <p className="panel-copy">
-                    O teste cria uma publicação real em apenas uma conta e
-                    registra cada etapa da Meta.
-                  </p>
-                </div>
-              </div>
               <div className="form-grid">
                 <div className="field form-full">
                   <label htmlFor="diagnostic-account">Conta de teste</label>
@@ -3408,7 +2966,7 @@ export default function Agonia() {
                       <optgroup key={group.folder || "__no_folder__"} label={group.label}>
                         {group.accounts.map((acc) => (
                           <option key={acc.id} value={acc.id}>
-                            @{acc.username} · MEDIA_CREATOR · Instagram Login
+                            @{acc.username}
                           </option>
                         ))}
                       </optgroup>
@@ -3489,24 +3047,14 @@ export default function Agonia() {
       {section === "settings" && (
         <>
           <header className="topbar">
-            <div>
-              <div className="eyebrow">Conta</div>
-              <h1 className="page-title">Configurações</h1>
-              <p className="page-subtitle">
-                Controle seu timezone e mantenha sua rotina de publicação
-                consistente.
-              </p>
-            </div>
+            <h1 className="page-title">Configurações</h1>
           </header>
 
           <div className="settings-stack ws-even ws-fill">
             <div className="panel">
               <div className="panel-header">
                 <div>
-                  <h2 className="panel-title">Preferências de publicação</h2>
-                  <p className="panel-copy">
-                    Defina o comportamento padrão da sua fila.
-                  </p>
+                  <h2 className="panel-title">Padrões da fila</h2>
                 </div>
               </div>
               <div className="settings-grid">
@@ -3525,9 +3073,6 @@ export default function Agonia() {
                       </option>
                     ))}
                   </select>
-                  <span className="field-help">
-                    Usado para interpretar os horários agendados.
-                  </span>
                 </div>
                 <div className="field">
                   <label htmlFor="settings-interval">
@@ -3546,9 +3091,6 @@ export default function Agonia() {
                       }))
                     }
                   />
-                  <span className="field-help">
-                    O intervalo mínimo continua sujeito aos limites da Meta.
-                  </span>
                 </div>
                 <div className="field">
                   <label htmlFor="settings-limit">
@@ -3567,9 +3109,7 @@ export default function Agonia() {
                       }))
                     }
                   />
-                  <span className="field-help">
-                    Use 0 para deixar sem limite.
-                  </span>
+                  <span className="field-help">0 = sem limite</span>
                 </div>
                 <div className="field">
                   <label htmlFor="settings-retries">
@@ -3588,9 +3128,6 @@ export default function Agonia() {
                       }))
                     }
                   />
-                  <span className="field-help">
-                    Falhas temporárias serão tentadas novamente.
-                  </span>
                 </div>
               </div>
             </div>
@@ -3598,10 +3135,7 @@ export default function Agonia() {
             <div className="panel">
               <div className="panel-header">
                 <div>
-                  <h2 className="panel-title">Legenda padrão e proteção</h2>
-                  <p className="panel-copy">
-                    Essas opções ajudam a manter a operação consistente.
-                  </p>
+                  <h2 className="panel-title">Legenda e proteção</h2>
                 </div>
               </div>
               <div className="field">
@@ -3618,11 +3152,8 @@ export default function Agonia() {
                       defaultCaption: e.target.value,
                     }))
                   }
-                  placeholder="Digite uma legenda que será preenchida automaticamente nos novos Reels"
+                  placeholder="Já vem preenchida nos novos Reels; dá para editar antes de publicar"
                 />
-                <span className="field-help">
-                  Você ainda poderá editar a legenda antes de publicar.
-                </span>
               </div>
               <label className="settings-toggle">
                 <input
@@ -3637,10 +3168,6 @@ export default function Agonia() {
                 />
                 <span>
                   <strong>Pausar contas com falhas repetidas</strong>
-                  <small>
-                    Evita continuar enviando para uma conta que precisa de
-                    atenção.
-                  </small>
                 </span>
               </label>
               <div className="settings-actions">
@@ -3670,13 +3197,7 @@ export default function Agonia() {
       {section === "profile" && (
         <>
           <header className="topbar">
-            <div>
-              <div className="eyebrow">Conta</div>
-              <h1 className="page-title">Meu Perfil</h1>
-              <p className="page-subtitle">
-                Personalize seu nome e sua foto na Avança.
-              </p>
-            </div>
+            <h1 className="page-title">Meu Perfil</h1>
           </header>
 
           <div className="ws-split ws-split-reverse ws-fill profile-form">
@@ -3698,21 +3219,8 @@ export default function Agonia() {
             </div>
 
             <div className="panel profile-fields">
-              <div className="profile-form-heading">
-                <div>
-                  <h2>Dados do perfil</h2>
-                  <p>Atualize como seu perfil aparece na plataforma.</p>
-                </div>
-              </div>
-
               <label className="profile-field">
-                <span className="profile-field-label">
-                  Nome de usuário <em>editável</em>
-                </span>
-                <small>
-                  Você pode alterar esse nome quando quiser. Ele será exibido no
-                  menu e no cabeçalho.
-                </small>
+                <span>Nome de usuário</span>
                 <input
                   type="text"
                   maxLength={80}
@@ -3726,9 +3234,7 @@ export default function Agonia() {
 
               <label className="profile-field">
                 <span>Foto de perfil</span>
-                <small>
-                  Escolha uma imagem PNG, JPG ou WebP de até 1,5 MB.
-                </small>
+                <small>PNG, JPG ou WebP até 1,5 MB</small>
                 <input
                   className="profile-file-input"
                   type="file"
@@ -3766,7 +3272,7 @@ export default function Agonia() {
                 >
                   Salvar perfil
                 </button>
-                <button
+                {profile.avatarDataUrl && <button
                   className="button button-secondary"
                   type="button"
                   onClick={() => {
@@ -3778,7 +3284,7 @@ export default function Agonia() {
                   }}
                 >
                   Remover foto
-                </button>
+                </button>}
               </div>
             </div>
           </div>
@@ -3840,7 +3346,7 @@ export default function Agonia() {
       <AlertDialog open={confirmCancelAll} onOpenChange={setConfirmCancelAll}>
         <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancelar os {stats.scheduled} agendamentos da fila?</AlertDialogTitle>
+            <AlertDialogTitle>Cancelar os {stats.scheduled.toLocaleString("pt-BR")} agendamentos da fila?</AlertDialogTitle>
             <AlertDialogDescription>
               Vale para todas as contas, inclusive os que não aparecem na lista. Um Fluxo ativo em repetição volta a
               agendar sozinho: para parar de vez, pare o Fluxo.

@@ -65,7 +65,7 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
   const previous = totalsOf(previousVideos);
   const change = (current: number | null, before: number | null) =>
     comparable && previousVideos.length ? changeBetween(current, before) : null;
-  const changeTitle = days ? `Comparado com os ${days} dias anteriores` : "";
+  const changeTitle = days ? `Comparado com os ${days} dias anteriores. Vídeos mais antigos tiveram mais tempo para somar visualizações.` : "";
 
   const { granularity, buckets } = timeBuckets(videos, period, now, timezone);
   const series = (key: SeriesMetric) => seriesByBucket(videos, key, buckets, granularity, timezone);
@@ -76,10 +76,7 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
   const likes = sumKnown(accounts, (account) => account.cardLikes);
   const followers = sumKnown(accounts, (account) => account.followers);
   const reels = sumKnown(accounts, (account) => account.reelsCount);
-  const likedVideos = videos.filter((video) => validCount(video.likes));
   const newFollowers = sumKnown(accounts, (account) => account.newFollowers28d);
-  const partial = accounts.some((account) => !account.complete || account.unavailable);
-  const periodLabel = days ? `Nos últimos ${days} dias` : "No histórico carregado";
 
   const followerDays = days ?? 90;
   const timeline = followerTimeline(accounts, followerDays, now);
@@ -113,7 +110,7 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
           value={orDash(views)}
           change={change(totals.views, previous.views)}
           changeTitle={changeTitle}
-          hint={videos.length > 0 ? `${totals.measuredViews}/${videos.length} vídeos medidos` : "Nenhum vídeo no período"}
+          hint={totals.measuredViews < videos.length ? `${totals.measuredViews}/${videos.length} vídeos medidos` : undefined}
         >
           <Sparkline values={series("views")} />
         </Kpi>
@@ -123,9 +120,6 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
           value={orDash(likes)}
           change={change(totals.likes, previous.likes)}
           changeTitle={changeTitle}
-          hint={likedVideos.length > 0
-            ? `Média ${number(Math.round((totals.likes ?? 0) / likedVideos.length))}/vídeo`
-            : "Total acumulado"}
         >
           <Sparkline values={series("likes")} />
         </Kpi>
@@ -133,7 +127,6 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
           testId="kpi-reels-posted"
           label="Reels postados"
           value={orDash(reels)}
-          hint={partial ? `${periodLabel} (parcial)` : periodLabel}
         >
           <Sparkline values={series("posts")} />
         </Kpi>
@@ -143,7 +136,7 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
           value={orDash(followers)}
           change={followerMove}
           changeTitle={firstPoint ? `Variação líquida desde ${formatDay(firstPoint.day)}` : ""}
-          hint={newFollowers !== null ? `${signed(newFollowers)} nos últimos 28d` : "Total nas contas selecionadas"}
+          hint={newFollowers !== null ? `${signed(newFollowers)} nos últimos 28d` : undefined}
         >
           <Sparkline values={timeline.points.map((point) => point.followers - Math.min(...timeline.points.map((item) => item.followers)))} />
         </Kpi>
@@ -151,7 +144,7 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
           testId="kpi-accounts"
           label="Contas ativas"
           value={`${accounts.filter((account) => !account.unavailable).length}/${accounts.length}`}
-          hint={folderCaption}
+          title={folderCaption}
         />
       </div>
 
@@ -163,25 +156,20 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
           change={change(totals.engagement, previous.engagement)}
           changeTitle={changeTitle}
           changeInPoints
-          hint="Interações ÷ visualizações"
+          title="Interações ÷ visualizações"
         />
-        <Kpi testId="kpi-average" label="Média por vídeo" value={orDash(totals.avgViews)} change={change(totals.avgViews, previous.avgViews)} changeTitle={changeTitle} hint="Visualizações" />
+        <Kpi testId="kpi-average" label="Média por vídeo" title="Visualizações por vídeo" value={orDash(totals.avgViews)} change={change(totals.avgViews, previous.avgViews)} changeTitle={changeTitle} />
         <Kpi testId="kpi-comments" label="Comentários" value={orDash(totals.comments)} change={change(totals.comments, previous.comments)} changeTitle={changeTitle} />
         <Kpi testId="kpi-shares" label="Compartilhamentos" value={orDash(totals.shares)} change={change(totals.shares, previous.shares)} changeTitle={changeTitle} />
         <Kpi testId="kpi-saves" label="Salvamentos" value={orDash(totals.saves)} change={change(totals.saves, previous.saves)} changeTitle={changeTitle} />
       </div>
 
-      <p className="mx-note">
-        {!days
-          ? "Escolha um período (7, 30 ou 90 dias) para comparar com o período anterior."
-          : comparable
-          ? `As setas comparam vídeos publicados nos últimos ${days} dias com os ${days} dias anteriores. Os mais antigos tiveram mais tempo para somar visualizações.`
-          : `Sem comparação: o histórico carregado não cobre os ${days} dias anteriores de todas as contas.`}
-      </p>
+      {days && !comparable && (
+        <p className="mx-note">Sem comparação: o histórico não cobre os {days} dias anteriores de todas as contas.</p>
+      )}
 
       <Panel
         title="Desempenho por data de publicação"
-        description={`${metricLabel} dos vídeos publicados em cada ${granularity === "day" ? "dia" : granularity === "week" ? "semana" : "mês"}.`}
         actions={
           <div className="mx-segmented" role="group" aria-label="Indicador do gráfico">
             {SERIES.map((item) => (
@@ -211,14 +199,13 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
         ) : <p className="mx-empty">Nenhum vídeo publicado neste período e filtro.</p>}
       </Panel>
 
-      <div className="mx-columns">
-        <Panel
+      {(timeline.points.length > 1 || withOverview.length > 0) && <div className="mx-columns">
+        {timeline.points.length > 1 && <Panel
           title="Evolução de seguidores"
-          description={timeline.points.length > 1
-            ? `${number(timeline.included)} de ${number(accounts.length)} conta(s) com histórico desde ${formatDay(firstPoint.day)}.`
-            : "Uma foto por dia, desde que a conta foi conectada."}
+          description={timeline.included < accounts.length
+            ? `${number(timeline.included)} de ${number(accounts.length)} conta(s) com histórico.`
+            : undefined}
         >
-          {timeline.points.length > 1 ? (
             <TrendChart
               label="Seguidores por dia"
               baseline="auto"
@@ -227,16 +214,12 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
               titles={timeline.points.map((point) => formatDay(point.day))}
               series={[{ name: "Seguidores", values: timeline.points.map((point) => point.followers) }]}
             />
-          ) : <p className="mx-empty">O gráfico aparece quando houver pelo menos dois dias de histórico.</p>}
-        </Panel>
+        </Panel>}
 
-        <Panel
+        {withOverview.length > 0 && <Panel
           title="Conta inteira · últimos 28 dias"
-          description={withOverview.length
-            ? `Resumo da Meta para ${withOverview.length} de ${accounts.length} conta(s). Inclui fotos e Stories, por isso não bate com a soma dos vídeos.`
-            : "Resumo que a Meta calcula para cada conta."}
+          description={`Com fotos e Stories${withOverview.length < accounts.length ? ` · ${withOverview.length} de ${accounts.length} contas` : ""}.`}
         >
-          {withOverview.length ? (
             <dl className="mx-facts">
               {META_FIELDS.map(([field, label]) => (
                 <div key={field}>
@@ -245,65 +228,48 @@ export function OverviewTab({ accounts, videos, period, now, timezone, folderCap
                 </div>
               ))}
             </dl>
-          ) : <p className="mx-empty">A Meta não informou o resumo das contas selecionadas.</p>}
-        </Panel>
-      </div>
+        </Panel>}
+      </div>}
 
-      <Panel title="Destaques">
+      {(top || grower || slot || bestDay) && <Panel title="Destaques">
         <ul className="mx-highlights">
-          <li>
+          {top && <li>
             <Trophy aria-hidden="true" />
             <div>
               <small>Vídeo com mais visualizações</small>
-              {top ? (
-                <>
                   <strong>{orDash(top.views)} visualizações</strong>
                   <span className="mx-clamp">
                     {username(top.account_id)} · {top.caption || "Sem legenda"}
                   </span>
                   {safeLink(top.permalink) && <a href={safeLink(top.permalink)!} target="_blank" rel="noreferrer">Abrir no Instagram</a>}
-                </>
-              ) : <span>Sem visualizações medidas.</span>}
             </div>
-          </li>
-          <li>
+          </li>}
+          {grower && <li>
             <TrendingUp aria-hidden="true" />
             <div>
               <small>Quem mais cresceu em 7 dias</small>
-              {grower ? (
-                <>
                   <strong>{username(grower.account_id)}</strong>
                   <span>{signed(grower.change7d!.delta)} seguidores{grower.change7d!.fullWindow ? "" : ` desde ${formatDay(grower.change7d!.since)}`}</span>
-                </>
-              ) : <span>Nenhuma conta com alta registrada.</span>}
             </div>
-          </li>
-          <li>
+          </li>}
+          {slot && <li>
             <Clock aria-hidden="true" />
             <div>
               <small>Melhor horário para publicar</small>
-              {slot ? (
-                <>
                   <strong>{WEEKDAY_NAMES[slot.weekday]}, {hourRange(slot.block)}</strong>
                   <span>Mediana de {number(Math.round(slot.typical!))} visualizações em {slot.posts} vídeos.</span>
-                </>
-              ) : <span>Falta amostra: é preciso ao menos 2 vídeos no mesmo horário.</span>}
             </div>
-          </li>
-          <li>
+          </li>}
+          {bestDay && <li>
             <CalendarDays aria-hidden="true" />
             <div>
               <small>Dia mais forte</small>
-              {bestDay ? (
-                <>
                   <strong>{WEEKDAY_NAMES[bestDay.weekday]}</strong>
                   <span>Mediana de {number(Math.round(bestDay.typical!))} visualizações em {bestDay.posts} vídeos.</span>
-                </>
-              ) : <span>Ainda sem amostra suficiente.</span>}
             </div>
-          </li>
+          </li>}
         </ul>
-      </Panel>
+      </Panel>}
     </>
   );
 }

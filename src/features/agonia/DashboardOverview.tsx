@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { MediaPreview } from "@/features/instagram-publisher/MediaPreview";
-import { AlertTriangle, ArrowRight, Ban, BarChart3, CalendarClock, Check, Film, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, ArrowRight, Ban, BarChart3, CalendarClock, Check, Film, MoreHorizontal, Trash2, Zap } from "lucide-react";
 import { Link } from "react-router-dom";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Post } from "@/features/instagram-publisher/model";
 import type { Flow } from "@/features/instagram-publisher/flows-api";
 import { FlowHealthPanel } from "@/features/instagram-publisher/FlowHealthPanel";
@@ -139,15 +140,23 @@ export function DashboardNow({ flows, more, state, onRetry, health, healthFailed
               <p>
                 {flow.settings.schedule === "slots" ? `${slots} ${slots === 1 ? "horário" : "horários"} por dia` : `a cada ${flow.settings.gapMinutes || 60} min`}
                 {flow.settings.repeat === "loop" && ` · ciclo ${flow.cycle || 1}`}
-                {` · ${number.format(published)} publicados · ${number.format(pending)} na fila`}
+                {` · ${number.format(published)} publicados`}
+                {flows.length > 1 && ` · ${number.format(pending)} na fila`}
               </p>
               <div className="home-flow-actions">
                 <Link className="home-flow-open" to="/avanca/fluxos">Abrir fluxo <ArrowRight aria-hidden="true" /></Link>
-                <button type="button" disabled={ending} onClick={() => onEnd(card, "cancel")}><Ban aria-hidden="true" /> Cancelar fluxo</button>
-                <button type="button" disabled={ending} onClick={() => onEnd(card, "delete")}><Trash2 aria-hidden="true" /> Apagar fluxo</button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" disabled={ending} aria-label={`Mais ações de ${flow.name || "Fluxo sem nome"}`} title="Mais ações"><MoreHorizontal aria-hidden="true" /></button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => onEnd(card, "cancel")}><Ban size={14} aria-hidden="true" /> Cancelar fluxo</DropdownMenuItem>
+                    <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onEnd(card, "delete")}><Trash2 size={14} aria-hidden="true" /> Apagar fluxo</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
-            <FlowHealthPanel compact={flows.length > 1} flow={flow} rows={health && (health.flows[flow.id] ?? [])} accounts={accounts}
+            <FlowHealthPanel compact={flows.length > 1 ? "line" : "problems"} flow={flow} rows={health && (health.flows[flow.id] ?? [])} accounts={accounts}
               checkedAt={health?.checked_at} failed={healthFailed} onRetry={onRetryHealth} />
           </article>
         );
@@ -223,7 +232,7 @@ export function DashboardPublications({ data, failed, onRetry, timezone }: { dat
           </p>
           <dl>
             {period !== "yesterday" && <div><dt>Ainda hoje</dt><dd>{number.format(totals.scheduled)}</dd></div>}
-            <div className={totals.failed ? "is-bad" : ""}><dt>Falhas</dt><dd>{number.format(totals.failed)}</dd></div>
+            {totals.failed > 0 && <div className="is-bad"><dt>Falhas</dt><dd>{number.format(totals.failed)}</dd></div>}
             {totals.stories > 0 && <div><dt>Stories</dt><dd>{number.format(totals.stories)}</dd></div>}
           </dl>
         </div>
@@ -249,7 +258,7 @@ export function DashboardNext({ data, waiting, posts, flowNames, accounts, timez
   error: boolean;
 }) {
   const now = Date.now();
-  const rounds = waiting ? [] : nextRounds(data, posts, now);
+  const rounds = waiting ? [] : nextRounds(data, posts, now, 4);
   return (
     <section className="home-card home-schedule">
       <div className="home-card-head"><h2><CalendarClock aria-hidden="true" /> Próximas postagens</h2><Link to="/avanca/scheduled">Ver todas <ArrowRight aria-hidden="true" /></Link></div>

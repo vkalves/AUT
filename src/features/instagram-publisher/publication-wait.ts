@@ -1,6 +1,8 @@
 import type { Post } from "./model";
 import type { Flow } from "./flows-api";
 import type { Connection } from "./api";
+/** What a publication says when nothing is in its way. */
+export const ON_TIME = "Pronto para o horário agendado.";
 export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_error">, connection?: Connection, now = Date.now()): string {
   if (post.status === "published") return `${post.format} publicado pela Meta.`;
   if (post.status === "uncertain") return "Confirmando resultado com a Meta. Não reenvie para evitar duplicação.";
@@ -12,10 +14,12 @@ export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_er
     if (flow?.state === "stopped") return "Fluxo encerrado.";
     if (post.error_code === "account_restricted") return "A Meta não está aceitando postagens desta conta. Abra o Instagram nela e resolva o aviso; o vídeo continua na fila.";
     if (post.error_code === "publishing_quota_wait") return "Limite temporário da Meta. Nova tentativa automática.";
-    if (post.next_attempt_at && Date.parse(post.next_attempt_at) > now) return "Aguardando nova tentativa automática.";
+    // Before its time, next_attempt_at is only the first attempt: nothing failed yet.
+    const due = !post.scheduled_at || Date.parse(post.scheduled_at) <= now;
+    if (due && post.next_attempt_at && Date.parse(post.next_attempt_at) > now) return "Aguardando nova tentativa automática.";
     if (post.error_code) return "Falha temporária. Aguardando nova tentativa automática.";
     if (post.scheduled_at && Date.parse(post.scheduled_at) < now - 120_000) return "Horário atingido. Aguardando a fila e o intervalo da conta.";
-    return "Pronto para o horário agendado.";
+    return ON_TIME;
   }
   if (post.status === "cancelled") {
     if (post.error_code === "account_disconnected") return "Cancelado: conta desconectada.";

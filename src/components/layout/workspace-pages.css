@@ -6,16 +6,16 @@
    ------------------------------------------------------------------ */
 .workspace-shell {
   --page-x: 14px;
-  --page-top: 18px;
+  --page-top: 14px;
   --page-bottom: 32px;
-  --page-gap: 18px;
+  --page-gap: 14px;
   /* Telas maiores que a arte de referência aumentam tudo, e não só a largura. */
   --page-zoom: 1;
   /* Altura livre abaixo da barra de cima, já na medida da tela ampliada. */
   --page-h: calc((100dvh - var(--workspace-header-space) - var(--page-top) - var(--page-bottom)) / var(--page-zoom));
 }
-@media (min-width: 640px) { .workspace-shell { --page-x: 24px; --page-top: 22px; --page-bottom: 40px; } }
-@media (min-width: 1024px) { .workspace-shell { --page-x: calc(38 * var(--u)); --page-top: 24px; --page-bottom: 28px; } }
+@media (min-width: 640px) { .workspace-shell { --page-x: 24px; --page-top: 16px; --page-bottom: 36px; } }
+@media (min-width: 1024px) { .workspace-shell { --page-x: calc(38 * var(--u)); --page-top: 6px; --page-bottom: 24px; } }
 @media (min-width: 1680px) { .workspace-shell { --page-zoom: 1.05; } }
 @media (min-width: 1800px) { .workspace-shell { --page-zoom: 1.12; } }
 @media (min-width: 2200px) { .workspace-shell { --page-zoom: 1.24; } }
@@ -47,13 +47,31 @@
 .workspace-shell .agonia-root:not([data-section="dashboard"]) > *, .workspace-shell .ws-page > * { min-width: 0; }
 .workspace-shell.avanca-dark-shell .agonia-root .topbar { align-items: center; gap: 12px 20px; margin: 0; }
 .workspace-shell.avanca-dark-shell .agonia-root .topbar .page-title { max-width: none; }
-body .workspace-shell.avanca-dark-shell .agonia-root .page-title,
-.workspace-shell .ws-head h1 { margin: 0; color: #f6f6f6; font: 600 clamp(26px, 2.2vw, 32px)/1.2 var(--avanca-font); letter-spacing: -.04em; }
-body .workspace-shell.avanca-dark-shell .agonia-root .page-subtitle,
-.workspace-shell .ws-head > p:not(.ws-kicker) { max-width: 90ch; margin: 6px 0 0; color: #b5b5b5; font-size: 13px; line-height: 1.55; }
-.workspace-shell .ws-kicker { margin-bottom: 6px; color: #8f8f8f; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
-.workspace-shell .ws-card { padding: 22px; border: 1px solid var(--avanca-panel-line); border-radius: 16px; background: var(--avanca-panel); }
-body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .page-title,
+.workspace-shell .ws-head h1 { margin: 0; color: #f6f6f6; font: 600 clamp(21px, 1.6vw, 25px)/1.25 var(--avanca-font); letter-spacing: -.04em; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .page-subtitle,
+.workspace-shell .ws-head > p:not(.ws-kicker) { max-width: 90ch; margin: 3px 0 0; color: #9d9d9d; font-size: 12.5px; line-height: 1.5; }
+.workspace-shell .ws-card { padding: 18px; border: 1px solid var(--avanca-panel-line); border-radius: 16px; background: var(--avanca-panel); }
+body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 18px; }
+body .workspace-shell.avanca-dark-shell .agonia-root .panel-header { margin: 0 0 12px; padding: 0; border: 0; }
+body .workspace-shell.avanca-dark-shell .agonia-root .panel-title { font-size: 15px; }
+/* Voltar e título na mesma linha */
+.workspace-shell .ws-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.workspace-shell .ws-back { display: grid; flex: none; place-items: center; width: 32px; height: 32px; margin-left: -7px; border-radius: 9px; color: #9d9d9d; }
+.workspace-shell .ws-back:hover { background: #ffffff0d; color: #f6f6f6; }
+.workspace-shell .ws-back svg { width: 18px; height: 18px; }
+/* O que é secundário fica recolhido em uma linha */
+.workspace-shell :is(.ws-fold, .meta-fold) > summary { display: flex; align-items: center; gap: 9px; color: #d6d6d6; font-size: 13.5px; font-weight: 500; cursor: pointer; list-style: none; }
+.workspace-shell :is(.ws-fold, .meta-fold) > summary::-webkit-details-marker { display: none; }
+.workspace-shell :is(.ws-fold, .meta-fold) > summary::after { content: ""; width: 7px; height: 7px; margin: -3px 4px 0 auto; border: solid #8f8f8f; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform 150ms; }
+.workspace-shell :is(.ws-fold, .meta-fold)[open] > summary::after { margin-top: 3px; transform: rotate(225deg); }
+.workspace-shell :is(.ws-fold, .meta-fold)[open] > summary { margin-bottom: 16px; }
+.workspace-shell :is(.ws-fold, .meta-fold) > summary:hover { color: #fff; }
+/* Números do topo: uma linha baixa, sem legenda repetida */
+:root body .workspace-shell.avanca-dark-shell .agonia-root .stat-card { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 66px; padding: 11px 16px; }
+body .workspace-shell.avanca-dark-shell .agonia-root .stat-card .label { margin: 0; color: #9d9d9d; font-size: 12px; }
+body .workspace-shell.avanca-dark-shell .agonia-root .stat-card .value { margin: 0; font-size: 22px; line-height: 1.2; }
+body .workspace-shell.avanca-dark-shell .agonia-root .stat-card.is-warning .value { color: #efb8a5; }
 .workspace-shell .agonia-root .notice { margin: 0; }
 
 .workspace-shell :is(.ws-split, .ws-even) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--page-gap); align-items: stretch; }
@@ -61,7 +79,7 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 .workspace-shell .ws-card fieldset > legend + * { margin-top: 0; }
 .workspace-shell .ws-stack > :last-child { flex: 1 0 auto; }
 /* Telas curtas crescem até perto do fim da janela, em vez de sobrar vazio embaixo. */
-@media (min-width: 1024px) { .workspace-shell .ws-fill { min-height: min(calc(var(--page-h) - 90px), var(--fill, 540px)); } .workspace-shell .ws-page .ws-fill { --fill: 420px; } }
+@media (min-width: 1024px) { .workspace-shell .ws-fill { min-height: min(calc(var(--page-h) - 90px), var(--fill, 480px)); } .workspace-shell .ws-page .ws-fill { --fill: 340px; } }
 @media (min-width: 1024px) {
   .workspace-shell .ws-split { grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); }
   .workspace-shell .ws-split-reverse { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.9fr); }
@@ -78,8 +96,11 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 .workspace-shell .ws-filters { display: grid; flex: 1 1 560px; grid-template-columns: minmax(180px, 1.6fr) repeat(3, minmax(120px, 1fr)); gap: 10px; min-width: 0; max-width: 860px; }
 .workspace-shell .agonia-root .ws-filters .ops-filter { width: 100%; min-width: 0; min-height: 40px; }
 @media (max-width: 760px) {
-  .workspace-shell .ws-filters { flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .workspace-shell .ws-filters > :first-child { grid-column: 1 / -1; }
+  .workspace-shell .ws-filters { flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .workspace-shell .ws-filters > :is(:first-child, :last-child) { grid-column: 1 / -1; }
+  .workspace-shell .agonia-root .ws-filters select.ops-filter { padding-inline: 10px 4px; text-overflow: ellipsis; }
+  .workspace-shell .agonia-root .filter-tabs { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .workspace-shell .agonia-root .filter-tab { flex: none; }
 }
 
 /* O último quadro da tela vai até o fim da janela, com o aviso de vazio no meio. */
@@ -89,17 +110,24 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 }
 
 /* Contas em pastas, para escolher (Novo Reel e Stories) */
-.workspace-shell .account-folders { display: grid; gap: 12px; padding: 10px; overflow-y: auto; }
-.workspace-shell .account-folder { display: grid; gap: 10px; min-width: 0; padding: 10px; border: 1px solid #ffffff1a; border-radius: 12px; background: #ffffff05; }
+.workspace-shell .account-folders { display: grid; align-content: start; gap: 14px; overflow-y: auto; }
+.workspace-shell .account-folder { display: grid; gap: 8px; min-width: 0; }
 .workspace-shell .account-folder-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 8px; }
-.workspace-shell .agonia-root .account-folder-list .account-option { padding: 9px 11px; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .account-folder-list .account-option { min-height: 34px; padding: 5px 9px; border-color: transparent; border-radius: 10px; background: none; box-shadow: none; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .account-folder-list .account-option:hover { background: #ffffff0a; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .account-folder-list .account-option:has(input:checked) { background: #e3e3e314; }
+.workspace-shell .agonia-root .account-option strong { font-weight: 450; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .stories-account-panel { border: 0; border-radius: 0; background: none; }
+/* Dentro de um quadro, os itens não ganham outra moldura. */
+:root body .workspace-shell.avanca-dark-shell .agonia-root .reel-media-card { padding: 0; border: 0; border-radius: 0; background: none; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .settings-toggle { padding: 4px 0; border: 0; background: none; }
 
 /* ---------- Instagram: contas em cartões ---------- */
-:root body .workspace-shell.avanca-dark-shell .ig-account-list {
+:root body .workspace-shell.avanca-dark-shell .ig-org .ig-account-list {
   display: grid;
   grid-auto-flow: row dense;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 8px;
   overflow: visible;
   border: 0;
   border-radius: 0;
@@ -107,38 +135,49 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 }
 .workspace-shell .ig-account-item { display: contents; }
 .workspace-shell .ig-account-main {
-  grid-template-columns: 16px 34px minmax(0, 1fr) auto;
-  gap: 4px 11px;
-  padding: 11px 12px 9px 14px;
-  border: 1px solid #ffffff1a;
-  border-radius: 14px;
-  background: #161616;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 8px 6px 8px 12px;
+  border: 1px solid #ffffff12;
+  border-radius: 12px;
+  background: none;
   transition: border-color 150ms, background-color 150ms;
 }
 .workspace-shell .ig-account-main:hover { border-color: #ffffff38; }
 .workspace-shell .ig-account-item.is-selected > .ig-account-main { border-color: #c7cdd6; background: #e3e3e312; }
 .workspace-shell .ig-account-item:has(> .ig-account-details) > .ig-account-main { border-color: #ffffff59; }
-.workspace-shell .ig-account-main > input { grid-row: 1 / 3; }
-/* Primeira linha: foto e nome inteiro. Segunda: situação e botões. */
-.workspace-shell .ig-account-identity { position: relative; grid-row: 1; grid-column: 2 / -1; gap: 11px; min-height: 34px; }
+.workspace-shell .ig-account-identity { gap: 10px; }
 .workspace-shell .ig-account-identity > div:last-child { flex: 1; }
-.workspace-shell .ig-account-identity small { margin-top: 2px; }
-.workspace-shell .ig-account-grip { position: absolute; right: 0; opacity: 0; transition: opacity 150ms; }
-.workspace-shell .ig-account-main:hover .ig-account-grip { opacity: 1; }
-.workspace-shell .ig-account-state { grid-row: 2; grid-column: 3; flex-flow: row wrap; gap: 0 10px; align-items: center; min-width: 0; }
-.workspace-shell .ig-account-state > span { white-space: nowrap; }
-.workspace-shell .ig-account-actions { grid-row: 2; grid-column: 4; justify-content: flex-end; gap: 2px; }
-.workspace-shell .ig-account-actions :is(.ig-accounts-manage, .ig-accounts-text-button) { min-height: 32px; padding: 0 10px; }
-@media (pointer: coarse) { .workspace-shell .ig-account-actions :is(.ig-accounts-manage, .ig-accounts-text-button) { min-height: 40px; } }
+.workspace-shell .ig-account-identity small { display: flex; gap: 0 7px; margin-top: 1px; overflow: hidden; }
+.workspace-shell .ig-account-identity small > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-shell .ig-account-identity small > .ig-account-status { flex: none; }
+.workspace-shell .ig-account-queue { flex: none; }
+.workspace-shell .ig-account-actions { gap: 0; }
+.workspace-shell .ig-account-actions .ig-accounts-icon-button { width: 32px; min-height: 32px; color: #7d7d7d; }
+.workspace-shell .ig-account-actions .ig-accounts-icon-button svg { transition: transform 180ms ease; }
+.workspace-shell .ig-account-actions .ig-accounts-icon-button svg.is-expanded { transform: rotate(180deg); }
+.workspace-shell .ig-account-main:hover .ig-accounts-icon-button { color: #c7cdd6; }
+@media (pointer: coarse) { .workspace-shell .ig-account-actions .ig-accounts-icon-button { width: 40px; min-height: 40px; } }
+.workspace-shell .ig-org-filters { flex-direction: row; align-items: center; }
+@media (max-width: 640px) {
+  .workspace-shell .ig-account-main > input { align-self: center; margin-top: 0; }
+  .workspace-shell .ig-account-actions { grid-column: auto; }
+  .workspace-shell .ig-org-filters { gap: 6px; }
+  .workspace-shell .ig-org .ig-org-filters .ops-filter { flex: 0 1 108px; }
+}
+.workspace-shell .ig-org-filters .ig-accounts-select-all { flex: none; padding-left: 13px; }
+.workspace-shell .ig-org-status button { min-height: 28px; padding: 0 10px; }
 .workspace-shell .ig-account-details { grid-column: 1 / -1; padding: 20px 22px; border: 1px solid #ffffff2b; border-radius: 14px; }
 @media (min-width: 901px) { .workspace-shell .ig-org-folders { top: calc(var(--workspace-header-space) / var(--page-zoom) + 14px); } }
 
 /* ---------- Modo Fluxo: a tela inteira cabe na janela ---------- */
 .workspace-shell .ig-flows { gap: var(--page-gap); }
+.workspace-shell .ig-flows-topbar { padding: 0; gap: 10px 18px; justify-content: flex-start; }
 .workspace-shell .ig-flows-join { margin-left: auto; }
+.workspace-shell .ig-panel-head { min-height: 34px; }
 @media (min-width: 1025px) {
   .workspace-shell .ig-flows-workspace {
-    --flow-h: max(560px, calc(var(--page-h) - 158px));
+    --flow-h: max(560px, calc(var(--page-h) - 52px));
     grid-template-columns: minmax(0, 1.35fr) minmax(400px, 1fr);
     gap: var(--page-gap);
     align-items: stretch;
@@ -149,9 +188,9 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
   .workspace-shell .ig-library-panel > * { flex: none; }
   .workspace-shell .ig-library-panel > .ig-library-grid { flex: 1 1 260px; min-height: 260px; max-height: none; }
   .workspace-shell .ig-flow-composer { position: relative; top: auto; overflow-y: auto; overscroll-behavior: auto; }
-  .workspace-shell .ig-flow-accounts { max-height: max(190px, calc(var(--flow-h) - 400px)); overflow-y: auto; padding-right: 4px; }
+  .workspace-shell .ig-flow-accounts { max-height: max(190px, calc(var(--flow-h) - 330px)); overflow-y: auto; padding-right: 4px; }
   /* Criar o fluxo fica sempre à vista, mesmo com muitas contas na lista. */
-  .workspace-shell .ig-flow-composer > .ig-composer-submit { position: sticky; z-index: 3; bottom: -24px; margin: 16px -24px -24px; padding: 14px 24px 20px; border-radius: 0 0 16px 16px; background: var(--avanca-panel); }
+  .workspace-shell .ig-flow-composer > .ig-composer-submit { position: sticky; z-index: 3; bottom: -18px; margin: 12px -18px -18px; padding: 12px 18px 16px; border-radius: 0 0 16px 16px; background: var(--avanca-panel); }
 }
 .workspace-shell .ig-library-panel { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 640px) {
@@ -160,26 +199,63 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 }
 .workspace-shell .ig-library-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
 .workspace-shell .ig-flow-accounts .ig-flow-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr)); }
-.workspace-shell .ig-flow-accounts .ig-flow-options label { min-width: 0; }
+:root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options { gap: 3px 6px; }
+:root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options label { min-width: 0; padding: 5px 9px; border-color: transparent; border-radius: 10px; background: none; }
+:root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options label:hover { background: #ffffff0a; }
+:root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options label.is-checked { background: #e3e3e314; box-shadow: none; }
+:root body .workspace-shell.avanca-dark-shell .ig-flows .ig-panel { padding: 18px; }
+.workspace-shell .ig-flow-composer > .ig-panel-head { padding-bottom: 8px; }
+.workspace-shell .ig-flow-composer > .ig-panel-head + .ig-composer-section { margin-top: 0; padding-top: 0; border-top: 0; }
+/* Só um pontinho: a conta já está em outro fluxo, mas pode entrar neste também. */
+.workspace-shell .ig-busy-dot { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: #d6a45c; }
+.workspace-shell .ig-upload-row { display: flex; gap: 8px; align-items: stretch; }
+.workspace-shell .ig-upload-row > .ig-upload-dropzone { flex: 1; width: auto; padding: 9px 14px; border-width: 1px; }
+.workspace-shell .ig-upload-row .ig-upload-dropzone-inner { gap: 11px; justify-content: flex-start; }
+.workspace-shell .ig-upload-row .ig-upload-dropzone-icon { width: 30px; height: 30px; border: 0; border-radius: 8px; }
+.workspace-shell .ig-upload-row .ig-upload-dropzone-content { flex-flow: row wrap; align-items: baseline; gap: 0 10px; }
+.workspace-shell .ig-media-selection { min-height: 30px; padding: 0; border: 0; background: none; }
+/* Fluxos rodando: uma linha cada */
+.workspace-shell .ig-running { display: grid; gap: 6px; }
+@media (min-width: 1025px) { .workspace-shell .ig-flows:has(> .ig-running) > .ig-flows-workspace { --flow-h: max(560px, calc(var(--page-h) - 118px)); } }
+.workspace-shell .ig-running .ig-campaign-row { margin: 0; padding: 8px 10px 8px 14px; gap: 10px; border-radius: 12px; }
 .workspace-shell .ig-flow-accounts .ig-flow-options label > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Agendamentos e Publicações ---------- */
-.workspace-shell .agonia-root .schedule-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.workspace-shell .agonia-root .schedule-filters > .field { min-width: 0 !important; }
-.workspace-shell .agonia-root .schedule-filters > .field:first-child { grid-column: 1 / -1; }
 @media (min-width: 1100px) {
-  .workspace-shell .agonia-root .schedule-filters { grid-template-columns: minmax(200px, 1.8fr) repeat(4, minmax(120px, 1fr)) auto; }
-  .workspace-shell .agonia-root .schedule-filters > .field:first-child { grid-column: auto; }
   .workspace-shell .agonia-root[data-section="scheduled"] .list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace-shell .agonia-root[data-section="scheduled"] .list-row { flex-wrap: nowrap; }
 }
 
 @media (max-width: 640px) {
-  .workspace-shell .agonia-root[data-section="scheduled"] .list-row > .list-main { flex: 1 1 calc(100% - 130px); }
-  .workspace-shell .agonia-root[data-section="scheduled"] .list-row > .list-main ~ * { flex: 1 1 100%; justify-content: flex-end; }
+  .workspace-shell .agonia-root[data-section="scheduled"] .list { grid-template-columns: minmax(0, 1fr); }
+  .workspace-shell .agonia-root[data-section="scheduled"] .list-row { flex-wrap: nowrap; gap: 10px; padding-right: 4px; }
+  .workspace-shell .agonia-root[data-section="scheduled"] .list-row > .list-main { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .workspace-shell .agonia-root[data-section="scheduled"] .list-row > .list-main ~ * { flex: none; width: auto; }
+  /* Cada publicação vira um cartão de duas linhas: nada de arrastar a tabela para o lado. */
+  .workspace-shell .agonia-root[data-section="reels"] .data-table { display: block; min-width: 0; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table tbody { display: block; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid #ffffff0c; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root[data-section="reels"] .data-table td { padding: 0; border: 0; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table td:first-child { grid-row: 1 / span 2; grid-column: 1; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table td:nth-child(2) { grid-row: 3; grid-column: 1; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table td:nth-child(3) { grid-row: 3; grid-column: 2; text-align: right; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table td:nth-child(4) { grid-row: 1; grid-column: 2; text-align: right; }
+  .workspace-shell .agonia-root[data-section="reels"] .data-table td:nth-child(5) { grid-row: 2; grid-column: 2; text-align: right; }
+  .workspace-shell .agonia-root[data-section="reels"] .ws-why { max-width: 180px; }
 }
 
+:root body .workspace-shell.avanca-dark-shell .agonia-root:is([data-section="scheduled"], [data-section="reels"]) .list-row { padding: 7px 12px; border-color: #ffffff12; border-radius: 12px; background: none; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root[data-section="reels"] .data-table td { padding-block: 7px; }
+.workspace-shell .ws-clock { flex: none; min-width: 44px; color: #f0f0f0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.workspace-shell .ws-why { display: block; max-width: 46ch; margin-top: 3px; color: #9d9d9d; font-size: 11.5px; line-height: 1.45; }
+.workspace-shell .agonia-root .filter-tab span { margin-left: 5px; color: inherit; opacity: .6; font-variant-numeric: tabular-nums; }
+.workspace-shell.avanca-dark-shell .agonia-root .filter-tab.is-bad span { color: #f0a08c; opacity: 1; }
+
 /* ---------- Novo Reel, Stories e Diagnóstico ---------- */
+@media (min-width: 760px) { .workspace-shell.avanca-dark-shell .agonia-root .form-grid.ws-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.workspace-shell .stories-send { display: grid; gap: 18px; }
+@media (min-width: 760px) { .workspace-shell .agonia-root .stories-send { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); } }
 @media (min-width: 1181px) {
   .workspace-shell .agonia-root .reel-composer-layout { grid-template-columns: minmax(0, 1.7fr) minmax(380px, 1fr); gap: var(--page-gap); }
   .workspace-shell .agonia-root .stories-layout { grid-template-columns: minmax(0, 2.6fr) minmax(300px, 1fr); gap: var(--page-gap); }
@@ -206,22 +282,36 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 
 /* ---------- Conectar e Meta Developer ---------- */
 .workspace-shell .agonia-root[data-section="conectar"] .wizard-grid { flex: 1; grid-template-columns: minmax(0, 1fr); }
-.workspace-shell .agonia-root[data-section="conectar"] .ws-split > div > .panel:first-child { display: flex; flex: 1 0 auto; flex-direction: column; }
-.workspace-shell .agonia-root[data-section="conectar"] .ws-split > div > .panel:last-child { flex: none; }
+.workspace-shell .agonia-root[data-section="conectar"] .ws-split > .panel { display: flex; flex-direction: column; }
 .workspace-shell .agonia-root[data-section="conectar"] .ws-split > aside > .panel { flex: 1 0 auto; align-content: center; }
-.workspace-shell .agonia-root[data-section="conectar"] .wizard-step { align-items: center; }
+.workspace-shell .agonia-root[data-section="conectar"] .ws-fill { --fill: 340px; }
+.workspace-shell .agonia-root[data-section="conectar"] .wizard-grid { gap: 0; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .wizard-step { align-items: center; padding: 14px 0; border: 0; border-radius: 0; background: none; }
+:root body .workspace-shell.avanca-dark-shell .agonia-root .wizard-step + .wizard-step { border-top: 1px solid #ffffff12; }
 .workspace-shell .agonia-root[data-section="conectar"] .wizard-step p { margin: 0; font-size: 13px; }
 .workspace-shell .meta-connect-page { max-width: none; margin: 0; gap: var(--page-gap); }
-.workspace-shell .meta-connect-top { grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr); gap: var(--page-gap); align-items: stretch; }
-.workspace-shell .meta-side-panels { gap: var(--page-gap); grid-template-rows: auto 1fr; }
-.workspace-shell.avanca-dark-shell .agonia-root .meta-connect-page .panel-header { margin: 0; padding: 0 0 16px; }
+.workspace-shell .meta-connect-top { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--page-gap); align-items: stretch; }
+.workspace-shell .meta-connect-page .meta-connect-hero { gap: 14px; align-content: start; }
+.workspace-shell .meta-connect-page .meta-connect-hero::before { content: none; }
+.workspace-shell .meta-connect-page .meta-connect-hero h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.workspace-shell .meta-connect-page .meta-app-card { flex-direction: row; align-items: center; padding: 11px 8px 11px 14px; background: none; }
+.workspace-shell .meta-connect-page .meta-app-card-main { display: grid; gap: 3px; }
+.workspace-shell .meta-connect-page .meta-app-card-actions { flex-wrap: nowrap; }
+.workspace-shell .meta-connect-page .icon-button { padding: 8px; border-color: transparent; }
+.workspace-shell .meta-connect-page .meta-callbacks { margin-top: 0; }
+:root body .workspace-shell.avanca-dark-shell .meta-connect-page .meta-app-form { margin-top: 16px; padding: 16px 0 0; border: 0; border-top: 1px solid #ffffff12; border-radius: 0; background: none; }
+:root body .workspace-shell.avanca-dark-shell .meta-connect-page :is(input, select, .meta-secret-input) { border-color: #ffffff1f; background: #0c0c0c; }
+:root body .workspace-shell.avanca-dark-shell .meta-connect-page .meta-secret-input input { background: none; }
+.workspace-shell .meta-connect-page .meta-app-form-heading { margin-bottom: 14px; }
+.workspace-shell .meta-connect-page .meta-fields label b { padding: 0; border: 0; }
+.workspace-shell .meta-connect-page .meta-permissions { padding: 0 0 14px; }
+.workspace-shell .meta-connect-page .meta-permissions h3 { margin-bottom: 8px; font-size: 13px; }
 .workspace-shell .meta-connect-page :is(.notice, .meta-callbacks, .meta-app-form, .meta-empty, .meta-step) { margin-inline: 0; }
 .workspace-shell .meta-connect-page .meta-app-list { padding: 0; }
 .workspace-shell .meta-connect-page .notice { margin-bottom: 16px; }
 .workspace-shell .meta-connect-page .meta-app-form { margin-bottom: 0; }
 .workspace-shell .meta-guide-footer { padding: 16px 0 0; }
 .workspace-shell .meta-connect-page .meta-empty { margin-block: 0 16px; }
-.workspace-shell .meta-connect-page .meta-overview { background: var(--avanca-panel) !important; }
 .workspace-shell .meta-steps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
 @media (max-width: 760px) { .workspace-shell :is(.meta-connect-top, .meta-steps-grid) { grid-template-columns: minmax(0, 1fr); } }
 
@@ -235,7 +325,7 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 .workspace-shell .agonia-alerts-view > section > * { margin: 0; }
 .workspace-shell .agonia-alerts-view .panel.text-center .panel-title { justify-content: center; }
 @media (min-width: 1024px) {
-  .workspace-shell .agonia-alerts-view .stats-grid { gap: var(--page-gap); }
+  .workspace-shell.avanca-dark-shell .agonia-root .agonia-alerts-view .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--page-gap); }
   .workspace-shell .agonia-alerts-view > div.space-y-3 { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   .workspace-shell .agonia-alerts-view > div.space-y-3 > * { margin: 0; padding: 0; }
   .workspace-shell .agonia-alerts-view > div.space-y-3 > :last-child { flex: 0 1 560px; }
@@ -246,7 +336,17 @@ body .workspace-shell.avanca-dark-shell .agonia-root .panel { padding: 22px; }
 
 /* ---------- Métricas ---------- */
 .workspace-shell :is(.mx-root, .mx-tabpanel, .mx-columns) { gap: var(--page-gap); }
-.workspace-shell .mx-columns { align-items: stretch; }
+.workspace-shell .mx-columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: stretch; }
+.workspace-shell .mx-toolbar { padding: 0; border: 0; background: none; align-items: center; }
+.workspace-shell .mx-panel { padding: 16px 18px; }
+.workspace-shell .mx-panel > header { margin-bottom: 12px; }
+.workspace-shell .mx-kpi { padding: 12px 16px; }
+.workspace-shell .mx-kpi-value { margin: 4px 0 2px; }
+.workspace-shell .mx-kpi-value strong { font-size: 24px; }
+.workspace-shell .mx-kpis.is-secondary .mx-kpi-value strong { font-size: 18px; }
+.workspace-shell .mx-spark { height: 18px; margin-top: 6px; }
+.workspace-shell .mx-highlights { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.workspace-shell .mx-tabs { padding: 0; border: 0; }
 /* Poucas pastas dividem a largura toda. */
 .workspace-shell .mx-folders { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 
@@ -255,7 +355,9 @@ body .workspace-shell.avanca-dark-shell .agonia-root .settings-stack { max-width
 .workspace-shell .settings-stack > .panel { display: flex; flex-direction: column; }
 .workspace-shell .settings-stack .field:has(> textarea) { flex: 1; grid-template-rows: auto minmax(130px, 1fr) auto; }
 .workspace-shell .settings-stack .settings-actions { justify-content: flex-end; }
-.workspace-shell .settings-stack .settings-grid { gap: 28px var(--page-gap); }
+.workspace-shell .settings-stack .settings-grid { gap: 18px var(--page-gap); }
+.workspace-shell .settings-stack .settings-grid .field { align-content: start; grid-template-rows: auto auto; }
+.workspace-shell .agonia-root:is([data-section="settings"], [data-section="profile"]) .ws-fill { --fill: 360px; }
 .workspace-shell.avanca-dark-shell .agonia-root .profile-form { display: grid; align-items: stretch; gap: var(--page-gap); max-width: none; padding: 0; }
 .workspace-shell .agonia-root .profile-fields { display: flex; flex-direction: column; gap: 22px; }
 .workspace-shell .agonia-root .profile-fields > :last-child { margin-top: auto; }
@@ -269,3 +371,32 @@ body .workspace-shell.avanca-dark-shell .agonia-root .settings-stack { max-width
   .workspace-shell .admin-panel > :not(.admin-user) { grid-column: 1 / -1; }
 }
 .workspace-shell .admin-search { grid-template-columns: minmax(0, 1fr); }
+.workspace-shell .admin-panel .admin-stats { gap: var(--page-gap); }
+body .workspace-shell.avanca-dark-shell .agonia-root .admin-stats .panel { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px; }
+.workspace-shell .admin-stats svg { display: none; }
+@media (max-width: 640px) {
+  .workspace-shell .admin-panel .admin-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  body .workspace-shell.avanca-dark-shell .agonia-root .admin-stats .panel { flex-direction: column; gap: 2px; padding: 10px 12px; }
+  .workspace-shell .admin-stats span { font-size: 11px; }
+  :root body .workspace-shell.avanca-dark-shell .agonia-root .agonia-alerts-view .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  :root body .workspace-shell.avanca-dark-shell .agonia-root .agonia-alerts-view .stat-card { align-content: space-between; padding: 10px 11px; }
+  :root body .workspace-shell.avanca-dark-shell .agonia-root .agonia-alerts-view .stat-card .label { font-size: 11px; }
+}
+.workspace-shell .admin-stats strong { font-size: 20px; }
+.workspace-shell .admin-stats span { font-size: 12.5px; }
+.workspace-shell .admin-explanation { color: #9d9d9d; font-size: 12px; line-height: 1.6; }
+.workspace-shell .admin-explanation summary { width: fit-content; cursor: pointer; }
+.workspace-shell .admin-explanation p { max-width: 110ch; margin-top: 6px; }
+.workspace-shell .admin-panel .admin-user { gap: 12px; padding: 16px; align-content: start; border-color: #ffffff17; }
+.workspace-shell .admin-user-heading h2 { font-size: 14.5px; }
+.workspace-shell .admin-user-heading p, .workspace-shell .admin-usage { font-size: 12.5px; }
+.workspace-shell .admin-permissions { gap: 10px 16px; }
+.workspace-shell form.admin-permissions > button { margin-left: auto; }
+.workspace-shell .admin-approvals .admin-user { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; padding: 10px 14px; }
+.workspace-shell .admin-approvals .admin-user > section { display: flex; align-items: center; gap: 16px; }
+.workspace-shell .admin-approvals .admin-user > section > p { color: #9d9d9d; font-size: 12.5px; }
+@media (max-width: 900px) { .workspace-shell .admin-approvals .admin-user { grid-template-columns: minmax(0, 1fr); } .workspace-shell .admin-approvals .admin-user > section { flex-wrap: wrap; } }
+.workspace-shell .admin-storage { padding-top: 12px; border-top-color: #ffffff12; }
+.workspace-shell .admin-storage .admin-usage { display: flex; align-items: center; gap: 6px; }
+.workspace-shell .admin-approvals h2 { display: flex; align-items: baseline; gap: 10px; font-size: 15px; }
+.workspace-shell .admin-approvals h2 span { color: #9d9d9d; font-size: 12.5px; font-weight: 400; }

@@ -36,7 +36,7 @@ export function TimingTab({ videos, timezone }: { videos: VideoMetric[]; timezon
     <>
       <Panel
         title="Quando seus vídeos vão melhor"
-        description={`Mediana de visualizações por dia e hora de publicação (fuso ${timezone}), com ${number(sample)} vídeos. Quanto mais claro, melhor.`}
+        description={`Quanto mais claro, melhor · ${number(sample)} vídeos · ${timezone}`}
       >
         <div className="mx-scroll">
           <div className="mx-heatmap" role="group" aria-label="Mapa de horários de publicação">
@@ -63,11 +63,11 @@ export function TimingTab({ videos, timezone }: { videos: VideoMetric[]; timezon
             ))}
           </div>
         </div>
-        <p className="mx-note" role="status">{focus ? describe(focus) : "Passe o mouse ou toque em um quadrado para ver os números."}</p>
+        <p className="mx-note" role="status">{focus ? describe(focus) : "Toque em um quadrado para ver os números."}</p>
       </Panel>
 
       <div className="mx-columns">
-        <Panel title="Horários recomendados" description="Faixas com pelo menos 2 vídeos, da maior mediana para a menor.">
+        <Panel title="Horários recomendados" description="Mediana de visualizações por vídeo.">
           {best.length ? (
             <ol className="mx-ranking">
               {best.map((slot, index) => (
@@ -84,7 +84,7 @@ export function TimingTab({ videos, timezone }: { videos: VideoMetric[]; timezon
           ) : <p className="mx-empty">Falta amostra: nenhum horário tem 2 vídeos ainda.</p>}
         </Panel>
 
-        <Panel title="Por dia da semana" description="Mediana de visualizações por vídeo.">
+        <Panel title="Por dia da semana">
           <ul className="mx-bars">
             {weekdays.map((day) => (
               <li key={day.weekday}>

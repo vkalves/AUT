@@ -44,20 +44,16 @@ export function AccountNotes({
       <label htmlFor={id}>
         <NotebookPen size={15} aria-hidden="true" /> Bloco de notas
       </label>
-      <p id={`${id}-help`}>
-        Anote futuras contas, perfis de reserva e próximos passos.
-      </p>
       <textarea
         id={id}
         aria-label={`Anotações de @${username}`}
-        aria-describedby={`${id}-help`}
         value={value}
         onChange={(event) => {
           onChange(event.target.value);
           setError("");
         }}
         maxLength={20000}
-        rows={4}
+        rows={3}
         placeholder={
           "Ex.: Próxima conta: @novo_perfil\nConectar quando o perfil estiver pronto."
         }
@@ -72,7 +68,7 @@ export function AccountNotes({
                 ? "Anotações salvas"
                 : value
                   ? "Salvo na sua conta"
-                  : "As notas ficam salvas na sua conta da Avança."}
+                  : ""}
         </span>
         <button
           type="submit"

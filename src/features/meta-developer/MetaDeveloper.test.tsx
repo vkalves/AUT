@@ -10,6 +10,11 @@ import MetaDeveloper from "./MetaDeveloper";
 const callback = "https://project.supabase.co/functions/v1/instagram-login";
 const app = { id: "app-one", name: "Instagram 01", appId: "123456", configId: "", active: true, createdAt: "", accountCount: 3, secretConfigured: true };
 function show() {return render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}><MetaDeveloper onConnected={vi.fn()} /></QueryClientProvider></MemoryRouter>);}
+const fold = (name: RegExp) => fireEvent.click(screen.getByText(name, { selector: "summary, summary *" }));
+const choose = async (item: string, name = app.name) => {
+ fireEvent.keyDown(screen.getByRole("button", { name: `Mais ações de ${name}` }), { key: "Enter" });
+ fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
 beforeEach(() => {
  vi.clearAllMocks(); mocks.request.mockResolvedValue({ apps: [app], ready: true, callback });
  mocks.browser.mockImplementation(async fn => { await fn(); return "popup"; });
@@ -17,38 +22,41 @@ beforeEach(() => {
 it("matches the reference layout with private apps, required Config ID, real counts and callbacks", async () => {
  show(); await screen.findByText("App ID:");
  expect(screen.getByRole("heading", { name: "Apps Meta Developer" })).toBeVisible();
- expect(screen.getByRole("button", { name: "Adicionar app Meta" })).toBeVisible();
  expect(screen.getByText("3 contas")).toBeVisible();
+ // With an app already registered, the form and the tutorial wait folded.
+ expect(screen.getByLabelText(/Meta App ID/)).not.toBeVisible();
+ fold(/Cadastrar um app/);
+ expect(screen.getByRole("button", { name: "Adicionar app Meta" })).toBeVisible();
  expect(screen.getByLabelText("Callback do Instagram Login")).toHaveValue(callback);
  expect(screen.getByLabelText(/Config ID/)).toBeRequired();
+ fold(/Como cadastrar sua API/);
  expect(screen.getByText("instagram_basic")).toBeVisible();
 });
-it("connects using the selected app and updates permissions for unified login", async () => {
+it("connects using the selected app", async () => {
  const fb = { ...app, id: "app-two", name: "Business 02", configId: "987654" };
  mocks.request.mockImplementation(async action => action === "invite" ? { url: "https://example.com/invite" } : { apps: [app, fb], ready: true, callback });
  show(); await screen.findByText("Business 02", { selector: "strong" });
  fireEvent.change(screen.getByLabelText("App para esta conexão"), { target: { value: "app-two" } });
- expect(screen.getByText("instagram_basic")).toBeVisible();
  fireEvent.click(screen.getByRole("button", { name: "Conectar pelo Instagram" }));
  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("invite", { app_id: "app-two" }));
 });
 it("uses server state for toggles and offers editing", async () => {
  show(); await screen.findByText("App ID:");
  mocks.request.mockResolvedValue({ apps: [{ ...app, active: false }], ready: false, callback });
- fireEvent.click(screen.getByRole("button", { name: "Desativar" }));
- await screen.findByRole("button", { name: "Ativar" });
+ await choose("Desativar");
+ expect(await screen.findByText("Desativado")).toBeVisible();
  expect(screen.getByRole("button", { name: "Conectar pelo Instagram" })).toBeDisabled();
  expect(mocks.request).toHaveBeenCalledWith("toggle_app", { id: app.id });
- fireEvent.click(screen.getByRole("button", { name: "Editar Config ID" }));
- expect(screen.getByRole("heading", { name: "Editar Instagram 01" })).toBeVisible();
+ await choose("Editar Config ID");
+ expect(await screen.findByRole("heading", { name: "Editar Instagram 01" })).toBeVisible();
  expect(screen.getByLabelText(/Config ID/)).toBeRequired();
 });
 it("requires explicit deletion and reports backend protection for linked accounts", async () => {
  show(); await screen.findByText("App ID:");
- fireEvent.click(screen.getByRole("button", { name: "Excluir Instagram 01" }));
+ await choose("Excluir app");
  expect(mocks.request).not.toHaveBeenCalledWith("delete_app", expect.anything());
  mocks.request.mockRejectedValue(new Error("App tem contas vinculadas"));
- fireEvent.click(screen.getByRole("button", { name: "Confirmar exclusão" }));
+ fireEvent.click(await screen.findByRole("button", { name: "Confirmar exclusão" }));
  await screen.findByText("App tem contas vinculadas");
  expect(mocks.request).toHaveBeenCalledWith("delete_app", { id: app.id });
 });
@@ -73,8 +81,8 @@ it("saves a default and selects it for new connections", async () => {
  mocks.request.mockResolvedValue({ apps: [app, second], ready: true, callback });
  show(); await screen.findByText("Segundo app", { selector: "strong" });
  mocks.request.mockResolvedValue({ apps: [app, { ...second, isDefault: true }], ready: true, callback });
- fireEvent.click(screen.getAllByRole("button", { name: "Definir como padrão" })[1]);
- await screen.findByRole("button", { name: "App padrão" });
+ await choose("Definir como padrão", "Segundo app");
+ expect(await screen.findByText("Padrão")).toBeVisible();
  expect(mocks.request).toHaveBeenCalledWith("set_default_app", { id: "app-two" });
  expect(screen.getByLabelText("App para esta conexão")).toHaveValue("app-two");
 });

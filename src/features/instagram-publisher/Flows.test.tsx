@@ -113,7 +113,8 @@ describe("Fluxos interface", () => {
     });
     show();
     fireEvent.click(await screen.findByRole("button",{name:/Campanhas \(2\)/}));
-    fireEvent.click(screen.getByRole("button",{name:"Cancelar todos ativos"}));
+    fireEvent.keyDown(screen.getByRole("button",{name:"Mais ações das campanhas"}),{key:"Enter"});
+    fireEvent.click(await screen.findByRole("menuitem",{name:"Cancelar todos ativos"}));
     expect(mocks.cancel).not.toHaveBeenCalled();
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button",{name:"Cancelar fluxos"}));
     await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("1 de 2")));
@@ -165,8 +166,9 @@ describe("Fluxos interface", () => {
     show([{id:"a",username:"perfil"},{id:"b",username:"novo_perfil"}]);
     await screen.findByRole("heading",{name:/Biblioteca de mídias/});
     fireEvent.click(screen.getByRole("button",{name:/Campanhas \(1\)/}));
-    fireEvent.click(screen.getByRole("button",{name:"Conectar conta ao fluxo"}));
-    expect(screen.getByText(/pulam sempre a próxima postagem e começam na seguinte/)).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("button",{name:"Mais ações de Campanha ativa"}),{key:"Enter"});
+    fireEvent.click(await screen.findByRole("menuitem",{name:"Conectar conta ao fluxo"}));
+    expect(await screen.findByText(/pulam sempre a próxima postagem e começam na seguinte/)).toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Sincronizar contas"})).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox",{name:"@novo_perfil"}));
     fireEvent.click(screen.getByRole("button",{name:"Sincronizar contas"}));
@@ -307,7 +309,7 @@ describe("Fluxos interface", () => {
     fireEvent.change(await screen.findByLabelText("Adicionar mídias à fila"),{target:{files}});
     await act(async () => complete[1]());
     await act(async () => complete[0]());
-    await screen.findByText("2 mídia(s) · 0 conta(s)");
+    await screen.findByText(/0 conta\(s\) · 2 mídia\(s\)/);
     fireEvent.click(screen.getByRole("button",{name:"Manter ordem"}));
     fireEvent.click(screen.getByRole("checkbox",{name:"@perfil"}));
     fireEvent.click(screen.getByRole("button",{name:"Criar fluxo e iniciar"}));

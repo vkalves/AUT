@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { publicationWait } from "./publication-wait";
+import { ON_TIME, publicationWait } from "./publication-wait";
 import type { Post } from "./model";
 const post = { status: "scheduled", scheduled_at: new Date(0).toISOString() } as Post;
 describe("actionable publication waiting states", () => {
@@ -12,6 +12,11 @@ describe("actionable publication waiting states", () => {
   it("tells the owner what to do when Meta refuses the account", () => {
     expect(publicationWait({ ...post, error_code: "account_restricted", next_attempt_at: new Date(Date.now() + 3_600_000).toISOString() }))
       .toMatch(/Abra o Instagram/);
+  });
+  it("does not announce a retry for a post whose time has not come", () => {
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    expect(publicationWait({ ...post, scheduled_at: at, next_attempt_at: at })).toBe(ON_TIME);
+    expect(publicationWait({ ...post, next_attempt_at: at })).toMatch(/nova tentativa/);
   });
   it("distinguishes an overdue queue, video processing, quota, and ambiguous publication", () => {
     expect(publicationWait(post)).toMatch(/intervalo da conta/);
