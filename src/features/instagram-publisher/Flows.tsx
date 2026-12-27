@@ -71,6 +71,8 @@ import {
   type Media,
   type UploadItemState,
 } from "./flows-api";
+import { AccountFolder } from "./AccountFolder";
+import { useOpenFolders } from "./use-open-folders";
 import { FlowHealthPanel } from "./FlowHealthPanel";
 import { useFlowHealth } from "./flow-health";
 import type { Connection } from "./api";
@@ -358,6 +360,7 @@ export default function Flows({
     () => groupAccountsByFolder(eligibleAccounts, accountMeta, accountFolders),
     [eligibleAccounts, accountMeta, accountFolders],
   );
+  const accountsView = useOpenFolders(eligibleFolderGroups);
   const appendFlow = flows.find(flow => flow.id === appendId);
   const syncFlow = flows.find(flow => flow.id === syncFlowId);
   const syncCandidates = accounts.filter(account =>
@@ -371,6 +374,7 @@ export default function Flows({
     () => groupAccountsByFolder(syncCandidates, accountMeta, accountFolders),
     [syncCandidates, accountMeta, accountFolders],
   );
+  const syncView = useOpenFolders(syncCandidateGroups);
 
   const visible = media.filter(
     (m) =>
@@ -1131,6 +1135,9 @@ export default function Flows({
                 {syncAccountIds.length} de {syncCandidates.length} conta(s) selecionada(s)
               </span>
               <div className="flex items-center gap-2">
+                <button type="button" className="ig-ghost-action" aria-expanded={syncView.allOpen} onClick={syncView.toggleAll}>
+                  {syncView.allOpen ? "Ocultar contas" : "Mostrar contas"}
+                </button>
                 <button
                   type="button"
                   disabled={busy}
@@ -1150,7 +1157,7 @@ export default function Flows({
               </div>
             </div>
           )}
-          <div className="max-h-72 space-y-3 overflow-y-auto">
+          <div className="max-h-72 space-y-1.5 overflow-y-auto">
             {syncCandidateGroups.map((group) => {
               const groupIds = group.accounts.map((a) => a.id);
               const selectedInGroup = groupIds.filter((id) =>
@@ -1159,19 +1166,19 @@ export default function Flows({
               const allInGroupSelected =
                 groupIds.length > 0 && selectedInGroup === groupIds.length;
               return (
-                <div
+                <AccountFolder
                   key={group.folder || "__unassigned__"}
-                  className="space-y-1.5 rounded-lg border border-border/70 p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Folder size={13} aria-hidden="true" />
-                      {group.label} ({selectedInGroup}/{groupIds.length})
-                    </span>
+                  label={group.label}
+                  selected={selectedInGroup}
+                  total={groupIds.length}
+                  open={syncView.isOpen(group.folder)}
+                  onToggle={() => syncView.toggle(group.folder)}
+                  action={
                     <button
                       type="button"
                       disabled={busy}
                       className="ig-ghost-action"
+                      aria-label={`${allInGroupSelected ? "Desmarcar" : "Selecionar"} pasta ${group.label}`}
                       onClick={() =>
                         setSyncAccountIds((prev) =>
                           allInGroupSelected
@@ -1180,9 +1187,10 @@ export default function Flows({
                         )
                       }
                     >
-                      {allInGroupSelected ? "Desmarcar pasta" : "Selecionar pasta"}
+                      {allInGroupSelected ? "Desmarcar" : "Selecionar"}
                     </button>
-                  </div>
+                  }
+                >
                   <div className="space-y-1.5">
                     {group.accounts.map((account) => (
                       <label
@@ -1205,7 +1213,7 @@ export default function Flows({
                       </label>
                     ))}
                   </div>
-                </div>
+                </AccountFolder>
               );
             })}
             {!syncCandidates.length && <p className="text-sm text-muted-foreground">Não há novas contas disponíveis. Conecte uma conta do Instagram para adicioná-la aqui.</p>}
@@ -2413,6 +2421,9 @@ export default function Flows({
                     )}
                     {accounts.length > 0 && (
                       <>
+                        <button type="button" className="ig-ghost-action" aria-expanded={accountsView.allOpen} onClick={accountsView.toggleAll}>
+                          {accountsView.allOpen ? "Ocultar contas" : "Mostrar contas"}
+                        </button>
                         <button
                           type="button"
                           disabled={busy}
@@ -2459,7 +2470,7 @@ export default function Flows({
                 )}
 
                 {eligibleAccounts.length > 0 ? (
-                  <div className="ig-flow-accounts space-y-2.5">
+                  <div className="ig-flow-accounts">
                     {eligibleFolderGroups.map((group) => {
                       const activeInGroup = group.accounts
                         .filter((a) => {
@@ -2476,44 +2487,37 @@ export default function Flows({
                         activeInGroup.length > 0 &&
                         selectedInGroup === activeInGroup.length;
                       return (
-                        <div
+                        <AccountFolder
                           key={group.folder || "__unassigned__"}
-                          className="space-y-1"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <span className="flex items-center gap-1.5 font-medium text-foreground">
-                              <Folder size={13} aria-hidden="true" />
-                              <span>{group.label}</span>
-                              <span className="text-muted-foreground">
-                                {selectedInGroup}/{activeInGroup.length}
-                              </span>
-                            </span>
-                            {activeInGroup.length > 0 && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                className="ig-ghost-action"
-                                aria-label={
+                          label={group.label}
+                          selected={selectedInGroup}
+                          total={activeInGroup.length}
+                          open={accountsView.isOpen(group.folder)}
+                          onToggle={() => accountsView.toggle(group.folder)}
+                          action={activeInGroup.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="ig-ghost-action"
+                              aria-label={
+                                allGroupSelected
+                                  ? `Desmarcar pasta ${group.label}`
+                                  : `Selecionar pasta ${group.label}`
+                              }
+                              onClick={() =>
+                                setAccounts((prev) =>
                                   allGroupSelected
-                                    ? `Desmarcar pasta ${group.label}`
-                                    : `Selecionar pasta ${group.label}`
-                                }
-                                onClick={() =>
-                                  setAccounts((prev) =>
-                                    allGroupSelected
-                                      ? prev.filter(
-                                          (id) => !activeInGroup.includes(id),
-                                        )
-                                      : [...new Set([...prev, ...activeInGroup])],
-                                  )
-                                }
-                              >
-                                {allGroupSelected
-                                  ? "Desmarcar"
-                                  : "Selecionar"}
-                              </button>
-                            )}
-                          </div>
+                                    ? prev.filter(
+                                        (id) => !activeInGroup.includes(id),
+                                      )
+                                    : [...new Set([...prev, ...activeInGroup])],
+                                )
+                              }
+                            >
+                              {allGroupSelected ? "Desmarcar" : "Selecionar"}
+                            </button>
+                          )}
+                        >
                           <div className="ig-flow-options">
                             {group.accounts.map((a) => {
                               const c = connections.find(
@@ -2552,7 +2556,7 @@ export default function Flows({
                               );
                             })}
                           </div>
-                        </div>
+                        </AccountFolder>
                       );
                     })}
                   </div>

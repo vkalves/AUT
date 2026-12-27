@@ -199,6 +199,7 @@ body .workspace-shell.avanca-dark-shell .agonia-root .stat-card.is-warning .valu
 }
 .workspace-shell .ig-library-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
 .workspace-shell .ig-flow-accounts .ig-flow-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr)); }
+.workspace-shell .ig-flow-accounts { display: grid; align-content: start; gap: 6px; }
 :root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options { gap: 3px 6px; }
 :root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options label { min-width: 0; padding: 5px 9px; border-color: transparent; border-radius: 10px; background: none; }
 :root body .workspace-shell.avanca-dark-shell .ig-flow-accounts .ig-flow-options label:hover { background: #ffffff0a; }
