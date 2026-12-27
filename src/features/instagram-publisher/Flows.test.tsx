@@ -193,6 +193,22 @@ describe("Fluxos interface", () => {
     expect(screen.getByRole("checkbox", { name: "@livre" })).toBeChecked();
   });
 
+  it("deixa muitas contas fechadas por pasta até pedir para mostrar", async () => {
+    mocks.load.mockResolvedValue({ media: [media], prefs: { user_id: "u", folders: [], captions: [] }, flows: [], report: { flows: [], usage: [] } });
+    show(Array.from({ length: 40 }, (_, i) => ({ id: `a${i}`, username: `perfil${i}` })));
+    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
+    expect(screen.queryByRole("checkbox", { name: "@perfil0" })).not.toBeInTheDocument();
+    // A folder can be chosen without opening it.
+    fireEvent.click(screen.getByRole("button", { name: "Selecionar pasta Sem pasta" }));
+    expect(screen.getByRole("button", { name: "Sem pasta 40/40" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar contas" }));
+    expect(screen.getByRole("checkbox", { name: "@perfil0" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar contas" }));
+    expect(screen.queryByRole("checkbox", { name: "@perfil0" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sem pasta 40/40" }));
+    expect(screen.getByRole("checkbox", { name: "@perfil39" })).toBeChecked();
+  });
+
   it("libera contas de fluxos encerrados para novos fluxos", async () => {
     mocks.load.mockResolvedValue({
       media: [media],

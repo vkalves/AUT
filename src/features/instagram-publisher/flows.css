@@ -1011,3 +1011,18 @@
 .ig-media-selection-count { color: hsl(var(--muted-foreground)); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
 .ig-media-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 @media (max-width: 480px) { .ig-media-selection { gap: 6px 10px; } .ig-media-selection-actions { justify-content: flex-end; width: 100%; } }
+
+/* Contas por pasta: uma linha cada, e as contas aparecem ao abrir. Vale também dentro de janelas. */
+.ig-account-folder { min-width: 0; border: 1px solid #ffffff12; border-radius: 12px; }
+.ig-account-folder-head { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 0; }
+.ig-account-folder-toggle { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 0 4px 0 12px; border-radius: 12px; color: hsl(var(--foreground)); font-size: 12.5px; font-weight: 500; text-align: left; cursor: pointer; }
+.ig-account-folder-toggle > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig-account-folder-toggle > small { color: hsl(var(--muted-foreground)); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ig-account-folder-toggle > small.has-selection { color: hsl(var(--foreground)); font-weight: 600; }
+.ig-account-folder-toggle > svg { flex: none; color: hsl(var(--muted-foreground)); }
+.ig-account-folder-toggle > svg:first-child { transition: transform 160ms ease; }
+.ig-account-folder-toggle[aria-expanded="false"] > svg:first-child { transform: rotate(-90deg); }
+.ig-account-folder-toggle:hover > svg:first-child { color: hsl(var(--foreground)); }
+.ig-account-folder-toggle:focus-visible { outline: 2px solid #c7cdd6; outline-offset: -2px; }
+.ig-account-folder > :last-child:not([hidden]) { padding: 0 6px 8px; }
+@media (prefers-reduced-motion: reduce) { .ig-account-folder-toggle > svg:first-child { transition: none; } }
