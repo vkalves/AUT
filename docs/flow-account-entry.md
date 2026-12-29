@@ -38,8 +38,16 @@ participa do ciclo seguinte.
 
 ## Convite por código
 
-Usa as mesmas regras com o padrão (todos os vídeos e a regra das 2 horas).
-Quem aceita só oferece contas próprias e não vê os dados do fluxo.
+O código só pede a entrada. A pessoa oferece contas próprias, não vê os dados do fluxo e
+fica sabendo que o dono verá o nome (ou o e-mail) dela. Nada é publicado antes da resposta.
+
+O dono vê o pedido no Modo Fluxo e em Compartilhar, com um número no menu: quem pediu,
+quais contas e quantos seguidores. Pode aceitar só parte delas ou recusar. Aceitar monta
+a fila naquele momento, com as mesmas regras (todos os vídeos e a regra das 2 horas). Num
+fluxo pausado as contas entram e ele continua pausado. Uma conta que perdeu a conexão
+enquanto esperava continua no pedido. Quem pediu pode desistir.
+
+Quem já participava antes desta regra continua igual.
 
 ## Banco e publicação
 
@@ -55,3 +63,8 @@ divididos. Nos outros, ela está em `defaultStart`, em `flow-entry.ts`.
 `ig_add_flow_accounts` e `ig_accept_flow_invite` atendem a versão anterior do
 publicador durante a troca e não têm mais uso depois dela. `ig_sync_flow_accounts`
 continua dividindo os vídeos dos fluxos divididos.
+
+`20270101000003_flow_join_requests.sql` cria a tabela `ig_flow_join_requests` e as funções
+`ig_request_flow_entry`, `ig_flow_join_requests_of`, `ig_admit_flow`,
+`ig_drop_flow_requests` e `ig_flow_requests_waiting`, também só para `service_role`.
+`ig_join_flow` fica apenas para o servidor antigo durante a publicação.

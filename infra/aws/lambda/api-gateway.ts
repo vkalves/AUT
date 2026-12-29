@@ -368,6 +368,7 @@ export async function handleRestRequest(
         "google_calendar_due_users",
         "ig_flow_usage",
         "ig_account_flow_progress",
+        "ig_restricted_accounts",
       ]);
       const isSetReturning = setReturningRpcs.has(fnName);
       const prefer = req.headers.get("Prefer") || "";

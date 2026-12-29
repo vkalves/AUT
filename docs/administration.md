@@ -73,3 +73,15 @@ As cotas e o inventário S3 têm RLS e acesso exclusivo do servidor. Nenhuma cha
 5. Republicar o gateway final e aplicar `storage_quota_rollout_resume` para remover a pausa temporária. Confirmar no painel uma conta comum com 1 GB, um administrador sem limite e uma alteração individual. Verificar o bloqueio de um upload com cota insuficiente e reabrir os uploads.
 
 A listagem administrativa atualiza o inventário S3 antes de exibir o uso quando há configuração AWS. Os testes locais usam Postgres embarcado e serviços simulados; não alteram cotas nem criam arquivos em produção.
+
+## Suspender uma pessoa
+
+Em Administração, uma pessoa aprovada pode ter o acesso suspenso. Ela sai do site, os
+fluxos dela param, os posts avulsos ficam segurados e as contas dela param de publicar em
+fluxos de outras pessoas. Nada é apagado. Administradores não podem ser suspensos.
+
+Ao devolver o acesso, os posts avulsos que ainda estão no futuro voltam para a fila e os que
+passaram da hora são cancelados, para não saírem todos juntos. Os fluxos continuam parados
+até a pessoa retomar cada um.
+
+Banco: `20270101000001_suspend_people.sql`. Servidor: ação `suspend_account` de `app-admin`.

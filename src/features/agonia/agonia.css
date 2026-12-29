@@ -2214,6 +2214,38 @@
   display: grid;
 }
 
+.agonia-root .phone-alerts-help {
+  color: var(--workspace-muted-ink);
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.agonia-root .phone-alerts-on {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.agonia-root .phone-alerts-error {
+  color: hsl(var(--destructive));
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.agonia-root .phone-alerts-steps {
+  gap: 8px;
+  font-size: 13px;
+  display: grid;
+}
+
+.agonia-root .phone-alerts-steps ol {
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  list-style: decimal;
+  display: grid;
+}
+
 .agonia-root .settings-actions {
   align-items: center;
   gap: 12px;

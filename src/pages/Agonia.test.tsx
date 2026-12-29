@@ -4,14 +4,14 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { toast } from "sonner";
-const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), page: vi.fn(), cancel: vi.fn(), prefs: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), page: vi.fn(), cancel: vi.fn(), prefs: vi.fn(), retry: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "visual-qa", email: "qa@example.test", user_metadata: { display_name: "Teste" } }, signOut: vi.fn() }) }));
 vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/api")>(),
   listAccounts: vi.fn().mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]),
   connections: vi.fn().mockResolvedValue([{ account_id: "a", paused: false, reconnect_required: false }]),
   listPosts: vi.fn().mockResolvedValue([]), listQueuePosts: vi.fn().mockResolvedValue([]), savePost: mocks.save, publisherRequest: mocks.request, uploadMedia: mocks.upload,
-  queueCounts: mocks.counts, listPostPage: mocks.page, cancelPost: mocks.cancel, cancelAllScheduled: mocks.cancelAll,
+  queueCounts: mocks.counts, listPostPage: mocks.page, cancelPost: mocks.cancel, retryPost: mocks.retry, cancelAllScheduled: mocks.cancelAll,
 }));
 vi.mock("@/features/agonia/preferences", () => ({ useSavePreferences: () => mocks.prefs, shrinkPhoto: async (photo: string) => photo }));
 vi.mock("@/features/instagram-publisher/flows-api", async importOriginal => ({
@@ -270,6 +270,25 @@ describe("Avança — controles dos fluxos existentes", () => {
     show(section);
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(warn).toHaveBeenCalledWith("A postagem já está em processamento ou foi encerrada."));
+  });
+  it("tenta de novo um post que falhou e, na dúvida, pergunta antes de arriscar sair duas vezes", async () => {
+    const now = new Date().toISOString();
+    const job: Post = { id: "j", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "failed", error_code: "container_ERROR", created_at: now, updated_at: now, source: "job" };
+    vi.mocked(listQueuePosts).mockResolvedValue([job, { ...job, id: "k", status: "published", error_code: null }, { ...job, id: "z", account_id: "de-outra-pessoa" }]);
+    onTestFinished(() => { vi.mocked(listQueuePosts).mockResolvedValue([]); });
+    const done = vi.spyOn(toast, "success");
+    onTestFinished(() => done.mockRestore());
+    mocks.retry.mockReset().mockRejectedValueOnce(Object.assign(new Error("dúvida"), { code: "retry_unconfirmed" })).mockResolvedValueOnce({ status: "scheduled" });
+    show("reels");
+    // Only the failed post of an own account: not the published one, not the one of somebody else.
+    const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+    fireEvent.click(retry);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Abra @conta_teste e veja se ele está lá");
+    expect(mocks.retry).toHaveBeenCalledWith("j", []);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Não está lá, enviar de novo" }));
+    await waitFor(() => expect(done).toHaveBeenCalledWith(expect.stringContaining("Post de volta na fila")));
+    expect(mocks.retry).toHaveBeenLastCalledWith("j", ["retry_unconfirmed"]);
   });
   it("mantém os quatro modos do Reel, campos condicionais e bloqueio sem mídia", async () => {
     show("reels-new");

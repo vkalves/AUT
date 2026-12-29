@@ -24,7 +24,7 @@ import {
   ExternalLink,
   type LucideIcon,
 } from "lucide-react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState, type SVGProps } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -188,6 +188,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const desktopSidebarRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLElement>(null);
   const location = useLocation();
+  const navigate = useNavigate();
   const { signOut, user } = useAuth();
   const [scrolled, setScrolled] = useState(false);
 
@@ -201,6 +202,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
+
+  // A notice was tapped on the phone while the site was already open.
+  useEffect(() => {
+    const phone = "serviceWorker" in navigator ? navigator.serviceWorker : undefined;
+    const open = ({ data }: MessageEvent) => {
+      if (data?.type === "avanca:open" && /^\/avanca(\/|$)/.test(data.url)) navigate(data.url);
+    };
+    phone?.addEventListener("message", open);
+    return () => phone?.removeEventListener("message", open);
+  }, [navigate]);
 
   useEffect(() => {
     if (!desktopSidebarOpen) return;

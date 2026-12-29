@@ -1035,7 +1035,9 @@ async function processJob(partition: WorkerPartition, deadline: number, dedicate
     const retryAt = new Date(Date.now() + retryDelay).toISOString();
     if (code === "meta_4" && !blocked) {
       checked(await db.rpc("ig_defer_publication_app", { p_account: job.account_id, p_retry_at: retryAt }));
-    } else if (blocked || ["meta_17", "meta_32", "meta_613", "meta_429"].includes(code)) {
+    } else if (blocked) {
+      checked(await db.rpc("ig_account_restricted", { p_account: job.account_id, p_retry_at: retryAt }));
+    } else if (["meta_17", "meta_32", "meta_613", "meta_429"].includes(code)) {
       checked(await db.from("ig_publisher_connections").update({ publish_retry_at: retryAt }).eq("account_id", job.account_id));
     }
     const details = err instanceof GraphFailure ? err.details : null;

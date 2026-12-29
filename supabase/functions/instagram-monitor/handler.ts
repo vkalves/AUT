@@ -1,4 +1,6 @@
 import { AVANCA_SITE_ORIGIN } from "../_shared/integration-origins.ts";
+import { validDevice } from "../_shared/web-push.ts";
+import type { PhoneAlerts } from "./phone-alerts.ts";
 export type MonitorRepository = {
   authenticate: (jwt: string) => Promise<string | null>;
   workerKey: () => Promise<string | null>;
@@ -17,6 +19,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function monitorHandler(
   repo: MonitorRepository,
   origins = new Set<string>(),
+  phone?: PhoneAlerts,
 ) {
   return async (req: Request) => {
     const origin = req.headers.get("origin") || "";
@@ -48,16 +51,18 @@ export function monitorHandler(
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return reply({ error: "invalid_request" }, 400);
       }
-      if (body.action === "worker") {
+      if (body.action === "worker" || body.action === "notify") {
         const key = await repo.workerKey();
         if (!key || req.headers.get("x-worker-secret") !== key) {
           return reply({ error: "unauthorized" }, 401);
         }
         const requested = Number(req.headers.get("x-worker-deadline-ms"));
         const latest = Date.now() + 120_000;
-        const result = await repo.worker(
-          Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, latest) : latest,
-        );
+        const deadline = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, latest) : latest;
+        if (body.action === "notify") {
+          return phone ? reply(await phone.notify(deadline)) : reply({ error: "invalid_action" }, 400);
+        }
+        const result = await repo.worker(deadline);
         return reply(result, result.failures ? 503 : 200);
       }
       const jwt = req.headers.get("authorization")?.replace(/^Bearer /i, "");
@@ -83,6 +88,21 @@ export function monitorHandler(
       ) {
         const status = await repo.refresh(userId, body.id);
         return reply({ status }, status === "not_found" ? 404 : 200);
+      }
+      if (phone && typeof body.action === "string" && body.action.startsWith("phone_")) {
+        const endpoint = typeof body.endpoint === "string" && body.endpoint.length <= 1000 ? body.endpoint : undefined;
+        if (body.action === "phone_status") return reply(await phone.status(userId, endpoint));
+        if (!endpoint) return reply({ error: "invalid_device" }, 400);
+        if (body.action === "phone_on") {
+          if (!validDevice(body)) return reply({ error: "invalid_device" }, 400);
+          await phone.register(userId, { endpoint, p256dh: body.p256dh, auth: body.auth });
+          return reply({ ok: true });
+        }
+        if (body.action === "phone_off") {
+          await phone.remove(userId, endpoint);
+          return reply({ ok: true });
+        }
+        if (body.action === "phone_test") return reply({ status: await phone.test(userId, endpoint) });
       }
       return reply({ error: "invalid_action" }, 400);
     } catch {

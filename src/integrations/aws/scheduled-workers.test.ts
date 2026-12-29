@@ -38,7 +38,7 @@ describe("Instagram scheduled jobs in Lambda", () => {
     const response = runScheduledWorkers(schedule);
     await vi.waitFor(() => {
       expect(actions.sort()).toEqual(["maintenance", "worker"]);
-      expect(schedule.monitor).toHaveBeenCalledOnce();
+      expect(schedule.monitor).toHaveBeenCalledTimes(2);
       expect(schedule.cleanup).toHaveBeenCalledOnce();
     });
     for (const [req] of [...schedule.publisher.mock.calls, ...schedule.monitor.mock.calls]) {
@@ -51,6 +51,18 @@ describe("Instagram scheduled jobs in Lambda", () => {
     expect(JSON.parse(res.body)).toMatchObject({
       ok: true, results: { maintenance: { skipped: true }, instagram_publisher: { processed: 1 } },
     });
+  });
+  it("sends the phone alerts once per minute, and a failure there is not a failure of the robot", async () => {
+    const schedule = setup();
+    schedule.monitor.mockImplementation(async (req) =>
+      (await req.json()).action === "notify" ? Response.json({ error: "monitor_unavailable" }, { status: 500 }) : Response.json({ checked: 1, failures: 0 }));
+    const response = await runScheduledWorkers(schedule);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toMatchObject({ ok: true, failures: [], results: { phone_alerts: { error: "monitor_unavailable" } } });
+    schedule.monitor.mockClear();
+    await runScheduledWorkers({ ...schedule, partition: { shard: 1, shards: 2 } });
+    await runScheduledWorkers({ ...schedule, dedicated: true });
+    expect(schedule.monitor).not.toHaveBeenCalled();
   });
   it("records a failed maintenance and monitor without abandoning or repeating dispatch", async () => {
     const schedule = setup();
@@ -87,7 +99,8 @@ describe("Instagram scheduled jobs in Lambda", () => {
       expect(bodies.filter((body) => body.action === "worker")).toEqual([{ action: "worker", shard, shards: 3 }]);
       const shared = shard === 0 ? 1 : 0;
       expect(bodies.filter((body) => body.action === "maintenance")).toHaveLength(shared);
-      expect(schedule.monitor).toHaveBeenCalledTimes(shared);
+      // The check of the accounts and the phone alerts.
+      expect(schedule.monitor).toHaveBeenCalledTimes(shared * 2);
       expect(schedule.cleanup).toHaveBeenCalledTimes(shared);
     }
   });

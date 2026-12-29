@@ -11,6 +11,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Smartphone,
   Sparkles,
   Trash2,
   Trophy,
@@ -356,6 +357,9 @@ export function AgoniaAlerts(
               {busy === "read_all" ? "Marcando…" : "Marcar todos como lidos"}
             </Button>
           )}
+          <Link to="/avanca/settings#avisos" className="button button-secondary">
+            <Smartphone className="h-4 w-4" aria-hidden="true" /> Receber no celular
+          </Link>
           <ConnectAccount onConnected={connected} />
         </div>
       </header>
@@ -395,6 +399,16 @@ export function AgoniaAlerts(
           </div>
         ))}
       </section>
+
+      {!unavailable && !!monitor.data?.restricted?.length && (
+        <section aria-label="Contas restringidas pelo Instagram" className="space-y-2 rounded-xl border border-border bg-card p-4">
+          <strong>O Instagram restringiu {monitor.data.restricted.length === 1 ? "1 conta" : `${monitor.data.restricted.length} contas`}</strong>
+          <p className="break-words text-sm">{monitor.data.restricted.map((account) => `@${account.username.replace(/^@/, "")}`).join(", ")}</p>
+          <p className="text-sm text-muted-foreground">
+            Abra o Instagram em cada uma e resolva o aviso que aparecer. Enquanto isso, o Avança tenta de novo a cada hora.
+          </p>
+        </section>
+      )}
 
       {!uncertain && waiting > 0 && (
         <p className="text-sm text-muted-foreground" role="status">

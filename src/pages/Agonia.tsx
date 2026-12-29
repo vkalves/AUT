@@ -62,6 +62,7 @@ import { ConnectAccount } from "@/features/instagram-publisher/ConnectAccount";
 import Flows from "@/features/instagram-publisher/Flows";
 import { AgoniaAlerts } from "@/components/agonia/AgoniaAlerts";
 import { useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
+import { PhoneAlerts } from "@/features/phone-alerts/PhoneAlerts";
 import { accountHealthState, healthLabels, monitorRequest } from "@/features/instagram-publisher/monitor";
 import { loadFlowData } from "@/features/instagram-publisher/flows-api";
 import {
@@ -2890,6 +2891,8 @@ export default function Agonia() {
                 </button>
               </div>
             </div>
+
+            <PhoneAlerts userId={user?.id} />
           </div>
         </>
       )}
