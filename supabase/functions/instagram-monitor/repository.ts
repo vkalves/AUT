@@ -113,7 +113,7 @@ export function createMonitorRepository(
     },
     async status(userId) {
       // Active problems must not disappear behind a newer resolved-history limit.
-      const [health, active, resolved, accountNames] = await Promise.all([
+      const [health, active, resolved, accountNames, requests] = await Promise.all([
         pages<Record<string, unknown>>((from, to) =>
           db.from("ig_account_health").select(
             "account_id,state,candidate,failures,checked_at,last_healthy_at,error_code",
@@ -138,6 +138,8 @@ export function createMonitorRepository(
             userId,
           ).order("id").range(from, to)
         ).catch(() => [] as { id: string; username: string }[]),
+        // Only a number on the menu: it never holds the alerts back.
+        Promise.resolve(db.rpc("ig_flow_requests_waiting", { p_user: userId })).then(({ data }) => Number(data) || 0, () => 0),
       ]);
       const usernameById = new Map(
         accountNames
@@ -155,6 +157,7 @@ export function createMonitorRepository(
           withUsername,
         ),
         history_limit: 100,
+        requests,
       };
     },
     async read(userId, id) {

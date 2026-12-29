@@ -19,7 +19,7 @@ describe("administration API authentication and authorization",()=>{
   });
   it("rejects directory reads and edits by non-admins even with spoofed admin fields",async()=>{
     const {db,handler}=setup();
-    for(const action of ["users","update_access","update_storage_limit","pending_accounts","approve_account"]) expect((await handler(request({action,is_admin:true,p_actor:target,user_id:target,connection_allowed:true,max_accounts:999}))).status).toBe(403);
+    for(const action of ["users","update_access","update_storage_limit","pending_accounts","approve_account","suspend_account"]) expect((await handler(request({action,is_admin:true,p_actor:target,user_id:target,connection_allowed:true,max_accounts:999}))).status).toBe(403);
     expect(db.rpc.mock.calls.every(([name])=>name==="avanca_user_access")).toBe(true);
   });
   it("uses the verified administrator as the audit actor when saving a target",async()=>{
@@ -37,6 +37,21 @@ describe("administration API authentication and authorization",()=>{
     expect(db.rpc.mock.calls.every(([name])=>name==="avanca_user_access")).toBe(true);
     expect((await handler(request({action:"approve_account",user_id:target,status:"approved",p_actor:target}))).status).toBe(200);
     expect(db.rpc).toHaveBeenLastCalledWith("avanca_admin_review_account",{p_actor:actor,p_target:target,p_status:"approved"});
+  });
+  it("suspends using the verified actor and says why it was refused",async()=>{
+    const {db,handler}=setup(true);
+    for(const body of [{user_id:"bad-id",suspended:true},{user_id:target},{user_id:target,suspended:"yes"}])
+      expect((await handler(request({action:"suspend_account",...body}))).status).toBe(400);
+    expect(db.rpc.mock.calls.every(([name])=>name==="avanca_user_access")).toBe(true);
+    db.rpc.mockImplementation(async name=>({data:name==="avanca_user_access"?{is_admin:true} as never:{flows:2,posts:1} as never,error:null}));
+    const response=await handler(request({action:"suspend_account",user_id:target,suspended:true,p_actor:target}));
+    expect(await response.json()).toEqual({ok:true,flows:2,posts:1});
+    expect(db.rpc).toHaveBeenLastCalledWith("avanca_admin_suspend_account",{p_actor:actor,p_target:target,p_suspend:true});
+    for(const message of ["account_not_pending","cannot_suspend_admin"]){
+      db.rpc.mockImplementation(async name=>({data:name==="avanca_user_access"?{is_admin:true} as never:null as never,error:name==="avanca_user_access"?null:{message} as never}));
+      const refused=await handler(request({action:"suspend_account",user_id:target,suspended:true}));
+      expect(refused.status).toBe(409);expect(await refused.json()).toEqual({error:message});
+    }
   });
   it("paginates the pending queue and reports a decision already made",async()=>{
     const {db,handler}=setup(true);

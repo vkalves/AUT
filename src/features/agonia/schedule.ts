@@ -23,8 +23,6 @@ export type AccountMetaMap = Record<
     customName?: string;
     folder?: string;
     activeSince?: string;
-    modelName?: string;
-    metaAppId?: string;
     lastCheckedAt?: string;
   }
 >;

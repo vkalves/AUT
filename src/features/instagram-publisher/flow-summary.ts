@@ -18,6 +18,8 @@ export function stoppedReason(flow: Pick<Flow, "state" | "last_error">) {
     return "O robô parou porque nenhuma conta consegue postar. Reconecte uma delas ou adicione outra, e ele volta sozinho.";
   if (flow.last_error === "no_available_media")
     return "O robô parou porque acabaram as mídias que podem ser postadas. Adicione novas, e ele volta sozinho.";
+  if (flow.last_error === "account_suspended")
+    return "O fluxo parou quando a administração suspendeu seu acesso. Confira os horários e retome quando quiser.";
   return "O robô não conseguiu preparar o próximo ciclo. Confira os horários em Editar e retome o fluxo.";
 }
 

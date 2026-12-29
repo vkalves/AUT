@@ -68,6 +68,9 @@ function checked<T>({ data, error }: { data: T; error: unknown }): T {
       "invalid_trial_media",
       "invalid_schedule",
       "last_flow_account",
+      "cannot_retry",
+      "retry_shared_account",
+      "request_gone",
     ].includes(String(error.message))
   ) throw new Error(String(error.message));
   if (error) throw new Error("database_error");
@@ -508,6 +511,11 @@ async function flowEntry(user: string, id: unknown, owner = user) {
   if (!RECEIVES.includes(snapshot.state)) throw new Error("campaign_not_active");
   return { id, snapshot, library: await flowLibrary(user, snapshot.settings) };
 }
+function idList(ids: unknown): string[] {
+  if (!Array.isArray(ids) || !ids.length || ids.some((value) => typeof value !== "string" || !UUID.test(value)))
+    throw new Error("invalid_accounts");
+  return ids;
+}
 /** `user` owns the flow; `owner`, the accounts. They differ when an invitation is accepted. */
 async function enterFlow(
   user: string,
@@ -516,9 +524,7 @@ async function enterFlow(
   body: { account_ids?: unknown; media?: unknown; start?: unknown },
   commit: (accounts: string[], plan: Record<string, unknown>) => Promise<unknown>,
 ) {
-  const ids = body.account_ids;
-  if (!Array.isArray(ids) || !ids.length || ids.some((value) => typeof value !== "string" || !UUID.test(value)))
-    throw new Error("invalid_accounts");
+  const ids = idList(body.account_ids);
   const options = {
     media: body.media === "remaining" ? "remaining" as const : "all" as const,
     // Without a choice, the two-hour rule decides at the moment of the entry.
@@ -677,6 +683,53 @@ async function reconcilePublications(deadline: number) {
     }
   }));
 }
+/** Sends a failed post again, only when it cannot come out twice. `accepted`: the doubts the person already answered. */
+async function retryPost(user: string, id: unknown, accepted: unknown[]) {
+  const post = typeof id !== "string" ? null : checked(
+    await db.from("ig_publication_jobs")
+      .select("account_id,format,status,media_urls,cover_url,container_id,publish_started,flow_dispatch_at,locked_at,flow_id,flow_base_at,flow_origin,shared_account_owner")
+      .eq("id", id).eq("user_id", user).maybeSingle(),
+  );
+  if (!post || !["failed", "uncertain"].includes(post.status)) throw new Error("cannot_retry");
+  if (post.shared_account_owner) throw new Error("retry_shared_account");
+  const link = checked(
+    await db.from("ig_publisher_connections").select("reconnect_required").eq("account_id", post.account_id).eq("user_id", user).maybeSingle(),
+  );
+  if (!link || link.reconnect_required) throw new Error("account_not_connected");
+  // Meta was already told to publish it. Its answer may have been lost, so ask before sending again.
+  if (post.status === "uncertain" || post.publish_started) {
+    let state = "";
+    try {
+      const { c, token } = await credential(post.account_id);
+      if (post.container_id) {
+        state = (await graph(post.container_id, token, { fields: "status_code" }, false, c.provider, Date.now() + 25_000)).status_code ?? "";
+      }
+    } catch { /* No answer about this post: the person has to look at the profile. */ }
+    if (state === "PUBLISHED") {
+      checked(await db.from("ig_publication_jobs").update({
+        status: "published", published_at: post.flow_dispatch_at ?? post.locked_at ?? new Date().toISOString(),
+        error_code: null, last_error_details: null,
+      }).eq("id", id).eq("user_id", user).eq("status", post.status));
+      return { ok: true, status: "published" };
+    }
+    // EXPIRED and ERROR are final: Meta says it was never published.
+    if (!["EXPIRED", "ERROR"].includes(state)) {
+      const sent = Date.parse(post.flow_dispatch_at ?? post.locked_at ?? "");
+      if (Date.now() - sent < 3_600_000) throw new Error("retry_too_early");
+      if (state !== "FINISHED" && !accepted.includes("retry_unconfirmed")) throw new Error("retry_unconfirmed");
+    }
+  }
+  // Deleted flows used to leave no trace of whether the Reel was a trial.
+  if (post.format === "Reel" && !post.flow_id && post.flow_base_at && !post.flow_origin &&
+    !accepted.includes("retry_deleted_flow")) throw new Error("retry_deleted_flow");
+  await Promise.all([...post.media_urls, ...(post.cover_url ? [post.cover_url] : [])].map(async (value: string) => {
+    if (!value.startsWith("storage://")) return;
+    const { error } = await fileStorage.from("instagram-publisher").createSignedUrl(value.slice(10), 60);
+    if (error) throw new Error(Number(error.statusCode) === 404 ? "retry_media_missing" : "storage_error");
+  }));
+  const at = checked(await db.rpc("ig_retry_post", { p_user: user, p_id: id, p_container: post.container_id }));
+  return { ok: true, status: "scheduled", scheduled_at: at };
+}
 // Renew every Instagram Login token in its last 30 days. Best effort: a failure
 // keeps the current token and tries again the next day.
 async function refreshTokens() {
@@ -816,7 +869,8 @@ async function processJob(partition: WorkerPartition, deadline: number, dedicate
         });
         return { processed: 0, claimed: true };
       }
-      const flowSettings = (flowRow?.settings ?? null) as Partial<FlowInput> | null;
+      // A flow post sent again on its own keeps the rules of the flow it left.
+      const flowSettings = (flowRow?.settings ?? job.flow_origin ?? null) as Partial<FlowInput> | null;
       const trialFlow = flowSettings?.trialReels === true;
       // A trial flow must never leak a normal post. The database trigger and the
       // flow builder already force Reel, but a legacy or hand-edited job must
@@ -833,7 +887,7 @@ async function processJob(partition: WorkerPartition, deadline: number, dedicate
       // A new capability per publication makes Meta download through a fresh
       // server-side cleaning pass, including existing flows and later cycles.
       // Polling an existing container must never recreate it or publish twice.
-      const deliveryUrl = job.flow_id
+      const deliveryUrl = job.flow_id || job.flow_origin?.clean
         ? (value: string) => deliverClean(value, job.id, deadline)
         : signed;
       const urls = await Promise.all(job.media_urls.map(deliveryUrl));
@@ -1952,6 +2006,7 @@ Deno.serve(async (req) => {
       if (!rows?.length) return reply({ error: "cannot_cancel" }, 409);
       return reply({ ok: true });
     }
+    if (body.action === "retry_post") return reply(await retryPost(user.id, body.id, Array.isArray(body.accepted) ? body.accepted : []));
     if (body.action === "cancel_scheduled") {
       // The whole queue in one statement, not only the rows the screen loaded.
       const rows = checked(
@@ -2074,14 +2129,27 @@ Deno.serve(async (req) => {
           ),
         );
       }
-      const target = checked(
-        await db.rpc("ig_flow_invite_target", { p_user: user.id, p_code: code }),
-      ) as { id: string; user_id: string };
-      // Who receives the invitation only offers accounts: the flow decides the rest.
-      return reply(await enterFlow(target.user_id, target.id, user.id, { account_ids: body.account_ids },
-        async (accounts, plan) => checked(await db.rpc("ig_join_flow", {
-          p_user: user.id, p_code: code, p_accounts: accounts, p_jobs: plan,
+      // Who receives the invitation only offers accounts: the owner of the flow answers.
+      return reply(checked(await db.rpc("ig_request_flow_entry", {
+        p_user: user.id, p_code: code, p_accounts: idList(body.account_ids),
+      })));
+    }
+    if (body.action === "list_flow_requests") {
+      return reply(checked(await db.rpc("ig_flow_join_requests_of", { p_user: user.id })));
+    }
+    if (body.action === "accept_flow_request") {
+      const person = body.person_id;
+      if (typeof person !== "string" || !UUID.test(person)) throw new Error("request_gone");
+      return reply(await enterFlow(user.id, body.id, person, { account_ids: body.account_ids },
+        async (accounts, plan) => checked(await db.rpc("ig_admit_flow", {
+          p_user: user.id, p_id: body.id, p_owner: person, p_accounts: accounts, p_jobs: plan,
         }))));
+    }
+    if (body.action === "drop_flow_requests") {
+      if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Error("invalid_flow");
+      return reply({ ok: true, dropped: checked(await db.rpc("ig_drop_flow_requests", {
+        p_user: user.id, p_id: body.id, p_accounts: idList(body.account_ids),
+      })) });
     }
     if (body.action === "add_flow_media") {
       return reply(await replan(() => appendFlowMedia(user.id, body.id, body.media_ids, body.position), ["flow_changed", "media_already_used"]));
@@ -2104,11 +2172,8 @@ Deno.serve(async (req) => {
     }
     if (body.action === "remove_flow_accounts") {
       if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Error("invalid_flow");
-      const ids = body.account_ids;
-      if (!Array.isArray(ids) || !ids.length || ids.some((value) => typeof value !== "string" || !UUID.test(value)))
-        throw new Error("invalid_accounts");
       return reply(checked(await db.rpc("ig_remove_flow_accounts", {
-        p_user: user.id, p_id: body.id, p_accounts: ids,
+        p_user: user.id, p_id: body.id, p_accounts: idList(body.account_ids),
       })));
     }
     if (body.action === "create_flow") {

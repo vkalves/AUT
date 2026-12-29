@@ -117,6 +117,14 @@ const messages: Record<string, string> = {
   library_access_denied: "O acesso a esta biblioteca foi retirado.",
   media_unavailable: "Esta mídia não está mais disponível.",
   cannot_cancel: "A postagem já está em processamento ou foi encerrada.",
+  request_gone: "Este pedido não existe mais. Atualize a lista.",
+  cannot_retry: "Este post mudou de situação. Atualize a lista.",
+  retry_shared_account: "Esta conta é de outra pessoa: só o fluxo pode postar nela.",
+  retry_too_early: "O envio é recente e ainda pode aparecer no Instagram. Espere uma hora e tente de novo.",
+  retry_media_missing: "O arquivo deste post não está mais guardado. Envie a mídia em um post novo.",
+  retry_unconfirmed: "O Instagram não disse se este post saiu. Confira na conta antes de enviar de novo.",
+  retry_deleted_flow: "Este post era de um fluxo que já foi apagado.",
+  storage_error: "Não foi possível abrir o arquivo agora. Tente de novo em instantes.",
   meta_190: "Token expirado ou inválido. Atualize a conexão.",
   unknown_action: "O servidor ainda está recebendo esta novidade. Tente de novo em alguns minutos.",
   duplicate_conflict: "Este rascunho já foi agendado. Atualize a fila.",
@@ -347,6 +355,9 @@ export async function cancelAllScheduled(drafts: Post[], userId: string): Promis
   return total;
 }
 
+/** Puts a post that failed back in the queue. The server checks first that it did not go out. */
+export const retryPost = (id: string, accepted: string[] = []) =>
+  publisherRequest<{ ok: boolean; status: "scheduled" | "published"; scheduled_at?: string }>("retry_post", { id, accepted });
 export async function cancelPost(post: Post, userId: string) {
   if (post.source === "job") {
     await publisherRequest("cancel", { id: post.id });

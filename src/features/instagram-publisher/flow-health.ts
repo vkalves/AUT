@@ -140,6 +140,7 @@ export function flowHealth(
   const [tone, title]: [FlowHealth["tone"], string] = paused
     ? ["paused", flow.last_error === "no_available_media" ? "Parado: acabaram as mídias"
         : flow.last_error === "no_available_accounts" ? "Parado: nenhuma conta consegue postar"
+          : flow.last_error === "account_suspended" ? "Parado: o acesso foi suspenso"
           : flow.last_error ? "Parado: precisa de revisão" : "Fluxo pausado: nada é postado até você retomar"]
     : !rows.length
       ? ["stopped", "Parado: nenhuma conta neste fluxo"]

@@ -96,6 +96,7 @@ import {
 import { playConfirmation, unlockAudio } from "./sound";
 import { AddFlowAccountsDialog } from "./AddFlowAccountsDialog";
 import { AppendFlowMediaDialog } from "./AppendFlowMediaDialog";
+import { FlowRequests } from "./FlowRequests";
 import { FlowSharingDialog } from "./FlowSharingDialog";
 import { LibrarySharingDialog } from "./LibrarySharingDialog";
 import { DuplicateMediaDialog } from "./DuplicateMediaDialog";
@@ -1351,6 +1352,12 @@ export default function Flows({
           </div>
         )}
       </div>
+
+      {user && <FlowRequests userId={user.id} onChanged={() => {
+        void query.refetch();
+        void cache.invalidateQueries({ queryKey: ["ig-flow-participants", user.id] });
+        void onCreated();
+      }} />}
 
       {/* Aviso enxuto de atenção apenas quando alguma campanha pausou com erro */}
       {workspace === "composer" && campaignStats.needsAttention > 0 && (

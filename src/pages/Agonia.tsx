@@ -3,8 +3,6 @@ import { ON_TIME, publicationWait } from "@/features/instagram-publisher/publica
 import { MediaPreview } from "@/features/instagram-publisher/MediaPreview";
 import { mediaLabel } from "@/features/instagram-publisher/media-label";
 import { InsightsPermissionNotice } from "@/features/instagram-publisher/InsightsPermissionNotice";
-import { loginRequest } from "@/features/instagram-publisher/login";
-import type { MetaConfig } from "@/features/meta-developer/meta-apps";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -69,6 +67,7 @@ import { loadFlowData } from "@/features/instagram-publisher/flows-api";
 import {
   cancelAllScheduled,
   cancelPost,
+  retryPost,
   connections,
   queueCounts,
   listAccounts,
@@ -302,6 +301,8 @@ export default function Agonia() {
     };
   }, [countsQuery.data, posts]);
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retryDoubt, setRetryDoubt] = useState<{ post: Post; code: string; accepted: string[] } | null>(null);
   const [cancellingAll, setCancellingAll] = useState(false);
 
   const photoQueryKey = ["instagram-account-photos", user?.id, accounts.map((a) => a.id).join(",")];
@@ -359,10 +360,6 @@ export default function Agonia() {
 
   // Settings & Local Persistence
   const [settings, setSettings] = useState(() => loadSettings(user?.id));
-  const metaConfig = useQuery({ queryKey: ["meta-apps", user?.id],
-    queryFn: () => loginRequest<MetaConfig>("apps"), enabled: !!user, staleTime: 30000 });
-  const metaApps = useMemo(() => metaConfig.data?.apps || [], [metaConfig.data]);
-  const [selectedAppId, setSelectedAppId] = useState<string>("");
   const [accountMeta, setAccountMeta] = useState<AccountMetaMap>(() =>
     loadAccountMeta(user?.id),
   );
@@ -386,7 +383,6 @@ export default function Agonia() {
   } | null>(null);
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
-  const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
 
   // Meta App form state
 
@@ -608,13 +604,6 @@ export default function Agonia() {
     }
   }, [accounts]);
 
-  const activeMetaApp = useMemo(
-    () =>
-      metaApps.find((a) => a.id === selectedAppId) ||
-      metaApps.find((a) => a.active) ||
-      metaApps[0],
-    [metaApps, selectedAppId],
-  );
 
   const accountNames = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.username])),
@@ -680,18 +669,9 @@ export default function Agonia() {
   const flowNames = useMemo(() => new Map((flowsQuery.data?.flows ?? []).map((flow) => [flow.id, flow.name])), [flowsQuery.data?.flows]);
   const noOpenFlow = !!flowsQuery.data && !flowsQuery.data.flows.some((flow) => !flow.state || flow.state === "active" || flow.state === "paused");
   const inviteToConnect = firstConnectionVisit && postsQuery.isSuccess && !posts.length && !accountsQuery.isPending && !accountsQuery.isError && accounts.length === 0;
-  // Filtro por modelo e por pasta no Ranking de Contas
-  const MODEL_OPTIONS = [
-    { id: "all", label: "Todas as contas" },
-    { id: "bianca-rossi", label: "Bianca Rossi" },
-    { id: "sara-isabel", label: "Sara Isabel" },
-    { id: "leticia-torres", label: "Letícia Torres" },
-  ] as const;
-  const [selectedModel, setSelectedModel] = useState<string>("all");
   const [selectedDashboardFolder, setSelectedDashboardFolder] = useState<string>("*");
-  const selectedModelLabel =
-    MODEL_OPTIONS.find((m) => m.id === selectedModel)?.label ?? "Todas as contas";
-
+  // A folder that was renamed or deleted no longer has a button to leave it.
+  const rankingFolder = selectedDashboardFolder === "" || allKnownFolders.includes(selectedDashboardFolder) ? selectedDashboardFolder : "*";
   const getRankBadge = (pos: number) => (
     <span className="rank-pos-badge" title={`${pos}º Lugar no ranking`}>
       {pos}
@@ -750,14 +730,11 @@ export default function Agonia() {
       id: acc.id,
       username: acc.username,
       shared: acc.shared,
-      model: accountMeta[acc.id]?.modelName ?? null,
       folder: accountMeta[acc.id]?.folder?.trim() || "",
     }));
-    const target = MODEL_OPTIONS.find((m) => m.id === selectedModel)?.label.toLowerCase();
-    const byModel = selectedModel === "all" ? rankedAccounts : rankedAccounts.filter((acc) => acc.model?.toLowerCase() === selectedModel || acc.model?.toLowerCase() === target);
-    const filtered = selectedDashboardFolder === "*" ? byModel : byModel.filter((acc) => acc.folder === selectedDashboardFolder);
+    const filtered = rankingFolder === "*" ? rankedAccounts : rankedAccounts.filter((acc) => acc.folder === rankingFolder);
     return { ...accountViewsRanking(filtered, viewsReport.data), accountIds: filtered.map(account => account.id) };
-  }, [dashboardAccounts, accountMeta, viewsReport.data, selectedModel, selectedDashboardFolder]);
+  }, [dashboardAccounts, accountMeta, viewsReport.data, rankingFolder]);
 
 
   async function refreshAll() {
@@ -794,24 +771,21 @@ export default function Agonia() {
     await refreshAll();
   }
 
-  function saveModelForAccount(accountId: string, username: string) {
-    if (!user) return;
-    const value = (
-      modelDrafts[accountId] ??
-      accountMeta[accountId]?.modelName ??
-      ""
-    ).trim();
-    const next: AccountMetaMap = {
-      ...accountMeta,
-      [accountId]: {
-        ...accountMeta[accountId],
-        modelName: value || "Sem modelo",
-        metaAppId: activeMetaApp?.id,
-      },
-    };
-    setAccountMeta(next);
-    saveAccountMeta(user.id, next);
-    toast.success(`Modelo salvo para @${username}`);
+  async function retryOne(post: Post, accepted: string[] = []) {
+    if (retrying) return;
+    setRetrying(post.id);
+    try {
+      const result = await retryPost(post.id, accepted);
+      if (result.status === "published") toast.info("Este post já tinha saído no Instagram. A lista foi corrigida e nada foi enviado de novo.");
+      else toast.success("Post de volta na fila. Ele sai nos próximos minutos.");
+    } catch (err) {
+      const code = (err as { code?: string }).code ?? "";
+      if (["retry_unconfirmed", "retry_deleted_flow"].includes(code)) setRetryDoubt({ post, code, accepted });
+      else toast.error(err instanceof Error ? err.message : "Não foi possível tentar de novo.");
+    } finally {
+      setRetrying(null);
+    }
+    await refreshAll();
   }
 
   function saveNameForAccount(accountId: string, username: string) {
@@ -1337,7 +1311,7 @@ export default function Agonia() {
             <div className="home-card-head">
               <h2><Trophy aria-hidden="true" /> Ranking por visualizações
                 {/* The card above already has the total of every account. */}
-                {(selectedModel !== "all" || selectedDashboardFolder !== "*") && <span className="home-muted" title="Visualizações dos vídeos consultados">{accountViewsMetrics.totalViews?.toLocaleString("pt-BR") ?? "—"} no filtro</span>}
+                {rankingFolder !== "*" && <span className="home-muted" title="Visualizações dos vídeos consultados">{accountViewsMetrics.totalViews?.toLocaleString("pt-BR") ?? "—"} no filtro</span>}
               </h2>
               <Link to="/avanca/visualizacoes">Ver ranking <ArrowRight aria-hidden="true" /></Link>
             </div>
@@ -1352,10 +1326,7 @@ export default function Agonia() {
               </div>
             ) : accountViewsMetrics.rows.length === 0 ? (
               <div className="home-empty">
-                Nenhuma conta vinculada à modelo <strong>{selectedModelLabel}</strong> ainda.
-                <p className="text-xs text-muted-foreground mt-1">
-                  Confira a classificação das contas ou selecione Todas as contas.
-                </p>
+                Nenhuma conta {rankingFolder ? <>na pasta <strong>{rankingFolder}</strong></> : "sem pasta"}.
               </div>
             ) : (
               <div
@@ -1402,61 +1373,27 @@ export default function Agonia() {
             {viewsReport.data && accountViewsMetrics.partial && <p className="text-xs text-muted-foreground">Consulta parcial: há mais vídeos ou métricas indisponíveis. Carregue mais vídeos; se o acesso estiver indisponível, confira a permissão de insights e reconecte a conta.</p>}
             {viewsReport.data && <p className="text-xs text-muted-foreground">Números de {new Date(viewsReport.data.checked_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}. Cada conta é atualizada a cada 30 minutos.</p>}
 
-            {/* Filtro de Ranking por Modelo e Pasta */}
-            <div className="ranking-filter-bar" role="tablist" aria-label="Filtrar ranking por modelo">
-              <span className="ranking-filter-label">Filtrar por modelo:</span>
-              <div className="ranking-filter-tabs">
-                {MODEL_OPTIONS.map((m) => (
+            {/* The list of folders is the person's own: they are created and renamed in Instagram. */}
+            <div className="ranking-filter-bar" role={allKnownFolders.length ? "tablist" : undefined} aria-label="Filtrar ranking por pasta">
+              <span className="ranking-filter-label">Filtrar por pasta:</span>
+              {allKnownFolders.length > 0 && <div className="ranking-filter-tabs">
+                {([["*", "Todas as contas"], ...allKnownFolders.map((folder) => [folder, folder]), ["", "Sem pasta"]]).map(([id, label]) => (
                   <button
-                    key={m.id}
+                    key={id || "sem-pasta"}
                     type="button"
                     role="tab"
-                    aria-selected={selectedModel === m.id}
-                    className={`ranking-filter-tab ${selectedModel === m.id ? "is-active" : ""}`}
-                    onClick={() => setSelectedModel(m.id)}
+                    aria-selected={rankingFolder === id}
+                    className={`ranking-filter-tab ${rankingFolder === id ? "is-active" : ""}`}
+                    onClick={() => setSelectedDashboardFolder(id)}
                   >
-                    {m.label}
+                    {label}
                   </button>
                 ))}
-              </div>
+              </div>}
+              <Link to="/avanca/instagram" className="home-muted underline underline-offset-4">
+                {allKnownFolders.length ? "Editar pastas" : "Crie uma pasta para cada modelo na tela Instagram"}
+              </Link>
             </div>
-            {allKnownFolders.length > 0 && (
-              <div className="ranking-filter-bar" role="tablist" aria-label="Filtrar ranking por pasta">
-                <span className="ranking-filter-label">Filtrar por pasta:</span>
-                <div className="ranking-filter-tabs">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedDashboardFolder === "*"}
-                    className={`ranking-filter-tab ${selectedDashboardFolder === "*" ? "is-active" : ""}`}
-                    onClick={() => setSelectedDashboardFolder("*")}
-                  >
-                    Todas as pastas
-                  </button>
-                  {allKnownFolders.map((folder) => (
-                    <button
-                      key={folder}
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedDashboardFolder === folder}
-                      className={`ranking-filter-tab ${selectedDashboardFolder === folder ? "is-active" : ""}`}
-                      onClick={() => setSelectedDashboardFolder(folder)}
-                    >
-                      {folder}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedDashboardFolder === ""}
-                    className={`ranking-filter-tab ${selectedDashboardFolder === "" ? "is-active" : ""}`}
-                    onClick={() => setSelectedDashboardFolder("")}
-                  >
-                    Sem pasta
-                  </button>
-                </div>
-              </div>
-            )}
 
             {accountViewsMetrics.best && (
               <div className="performance-highlights">
@@ -1963,25 +1900,6 @@ export default function Agonia() {
                     </button>
                   </div>
 
-                  {metaApps.length > 1 && <div className="reel-destination-app">
-                    <div className="meta-app-picker">
-                      <span className="meta-app-picker-label">
-                        App Meta para publicar
-                      </span>
-                      <select
-                        className="ops-filter"
-                        value={activeMetaApp?.id || ""}
-                        onChange={(e) => setSelectedAppId(e.target.value)}
-                      >
-                        {metaApps.map((app) => (
-                          <option key={app.id} value={app.id}>
-                            {app.name} ({accounts.length})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>}
-
                   <div className="field">
                     <p className="muted reel-accounts-count">
                       {reelTargets.length} de {accounts.length} conta(s)
@@ -1991,7 +1909,6 @@ export default function Agonia() {
                       groups={accountFolderGroups}
                       selected={reelAccountIds}
                       disconnected={disconnected}
-                      note={(id) => accountMeta[id]?.modelName}
                       onChange={setReelAccountIds}
                     />
                   </div>
@@ -2053,25 +1970,6 @@ export default function Agonia() {
                 onSubmit={handlePublishStories}
                 className="ws-stack"
               >
-                {metaApps.length > 1 && <div className="panel stories-app-filter">
-                  <div className="meta-app-picker">
-                    <span className="meta-app-picker-label">
-                      App Meta para publicar Stories
-                    </span>
-                    <select
-                      className="ops-filter"
-                      value={activeMetaApp?.id || ""}
-                      onChange={(e) => setSelectedAppId(e.target.value)}
-                    >
-                      {metaApps.map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.name} ({accounts.length})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>}
-
                 <div className="panel">
                   <div className="panel-header">
                     <h2 className="panel-title">Contas <span className="muted">{storyTargets.length} de {accounts.length}</span></h2>
@@ -2735,6 +2633,17 @@ export default function Agonia() {
                                       Cancelar
                                     </button>
                                   )}
+                                  {/* Only the person's own accounts: a shared one posts through the flow alone. */}
+                                  {isFailure && post.source === "job" && knownUsername && (
+                                    <button
+                                      type="button"
+                                      className="ig-accounts-text-button"
+                                      disabled={retrying !== null}
+                                      onClick={() => void retryOne(post)}
+                                    >
+                                      {retrying === post.id ? "Conferindo…" : "Tentar de novo"}
+                                    </button>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -3074,6 +2983,24 @@ export default function Agonia() {
         </>
       )}
 
+      <AlertDialog open={!!retryDoubt} onOpenChange={(open) => !open && setRetryDoubt(null)}>
+        <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{retryDoubt?.code === "retry_deleted_flow" ? "Este post era de um fluxo apagado" : "Confira no Instagram antes"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {retryDoubt?.code === "retry_deleted_flow"
+                ? "Ele vai sair agora como um Reel normal, para todos verem. Se era um Reel Teste, não envie por aqui."
+                : `O Instagram não disse se este post saiu. Abra @${accountNames.get(retryDoubt?.post.account_id ?? "") ?? ""} e veja se ele está lá. Se estiver, não envie: ele sairia duas vezes.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => retryDoubt && void retryOne(retryDoubt.post, [...retryDoubt.accepted, retryDoubt.code])}>
+              {retryDoubt?.code === "retry_deleted_flow" ? "Enviar assim mesmo" : "Não está lá, enviar de novo"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={confirmCancelAll} onOpenChange={setConfirmCancelAll}>
         <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
           <AlertDialogHeader>

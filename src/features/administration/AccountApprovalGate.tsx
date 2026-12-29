@@ -27,13 +27,14 @@ export function AccountApprovalGate({ children }: { children: ReactNode }) {
     );
   }
   if (access.data?.account_status !== "approved") {
-    const rejected = access.data?.account_status === "rejected";
+    const [title, text] = {
+      rejected: ["Cadastro não aprovado", "Seu cadastro não foi aprovado pela administração. Entre em contato com o responsável pelo site."],
+      suspended: ["Acesso suspenso", "A administração suspendeu seu acesso e suas publicações estão paradas. Suas contas, fluxos e mídias continuam guardados. Entre em contato com o responsável pelo site."],
+    }[access.data?.account_status as string] ?? ["Aguardando aprovação", "Recebemos seu cadastro. Um administrador precisa aprovar sua conta para liberar o acesso."];
     return (
       <AuthLayout>
-        <h2>{rejected ? "Cadastro não aprovado" : "Aguardando aprovação"}</h2>
-        <p className="auth-card-description">{rejected
-          ? "Seu cadastro não foi aprovado pela administração. Entre em contato com o responsável pelo site."
-          : "Recebemos seu cadastro. Um administrador precisa aprovar sua conta para liberar o acesso."}</p>
+        <h2>{title}</h2>
+        <p className="auth-card-description">{text}</p>
         <div className="auth-form">
           <button className="auth-submit" disabled={access.isFetching} onClick={() => void access.refetch()}>Verificar novamente</button>
           <button className="auth-text-button" onClick={() => void signOut()}>Sair</button>

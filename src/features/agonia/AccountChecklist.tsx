@@ -4,11 +4,10 @@ import type { PublisherAccount } from "@/features/instagram-publisher/api";
 interface Group { folder: string; label: string; accounts: PublisherAccount[] }
 
 /** The accounts that will receive the post. A disconnected one is shown but cannot be chosen. */
-export function AccountChecklist({ groups, selected, disconnected, note, onChange }: {
+export function AccountChecklist({ groups, selected, disconnected, onChange }: {
   groups: Group[];
   selected: string[];
   disconnected: Set<string>;
-  note?: (id: string) => string | undefined;
   onChange: (ids: string[]) => void;
 }) {
   if (!groups.some((group) => group.accounts.length)) return <div className="empty">Nenhuma conta conectada.</div>;
@@ -38,7 +37,6 @@ export function AccountChecklist({ groups, selected, disconnected, note, onChang
             <div className="account-folder-list">
               {group.accounts.map((account) => {
                 const off = disconnected.has(account.id);
-                const text = off ? "Desconectada" : note?.(account.id);
                 return (
                   <label key={account.id} className="account-option">
                     <input
@@ -50,7 +48,7 @@ export function AccountChecklist({ groups, selected, disconnected, note, onChang
                     />
                     <span>
                       <strong>@{account.username}</strong>
-                      {text && <small>{text}</small>}
+                      {off && <small>Desconectada</small>}
                     </span>
                   </label>
                 );

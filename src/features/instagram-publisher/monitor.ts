@@ -31,6 +31,8 @@ export type MonitorData = {
   health: AccountHealth[];
   alerts: AccountAlert[];
   history_limit?: number;
+  /** Accounts waiting for this person to let them in a flow. */
+  requests?: number;
 };
 export type RefreshResult = { status: "checked" | "recent" | "busy" };
 export type RefreshAllResult = { checked: number; skipped: number };
