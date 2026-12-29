@@ -180,7 +180,7 @@ describe("Fluxos interface", () => {
     const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
     const account = (id: string, state = "ready", all = 100, remaining = 40) => ({ id, username: id, state, all, remaining });
     const entry = (changes = {}) => ({
-      split: false, loop: false, time_zone: null, times: { skip: at(3), next: at(1) }, videos: { all: 100, remaining: 40 }, movable: 0,
+      split: false, loop: false, time_zone: null, times: { skip: at(3), next: at(1) }, start: "skip", videos: { all: 100, remaining: 40 }, movable: 0,
       accounts: [account("ana", "in_flow", 0, 0), account("bia"), account("bea"), account("caio", "ready", 80, 0), account("dri", "permissions", 0, 0), account("eva", "reconnect", 0, 0)], ...changes,
     });
     const active = { id: "f1", name: "Loja", state: "active", cycle: 1, settings: { accountIds: ["ana"], mediaIds: ["m"], kind: "posts", repeat: "once", gapMinutes: 60, distribution: "all" } };
@@ -200,6 +200,8 @@ describe("Fluxos interface", () => {
       const dialog = await open();
       fireEvent.click(await dialog.findByRole("checkbox", { name: "@bia" }));
       expect(dialog.getByRole("status")).toHaveTextContent(/1 conta, 100 vídeos\. Primeira postagem/);
+      expect(dialog.getByRole("radio", { name: /Depois da próxima postagem/ })).toBeChecked();
+      expect(dialog.getByText(/Faltam 2 horas ou menos: começa na seguinte/)).toBeInTheDocument();
       fireEvent.click(dialog.getByRole("checkbox", { name: "@caio" }));
       expect(dialog.getByRole("status")).toHaveTextContent(/2 contas, de 80 a 100 vídeos em cada uma/);
       expect(dialog.getByText("recebe 80 de 100 vídeos")).toBeInTheDocument();
@@ -213,6 +215,15 @@ describe("Fluxos interface", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^1 conta adicionada\. Primeira postagem: /));
       expect(mocks.create).not.toHaveBeenCalled();
+    });
+    it("já entra na próxima quando faltam mais de 2 horas e deixa a regra com o servidor", async () => {
+      const dialog = await open(entry({ times: { skip: at(8), next: at(3) }, start: "next" }));
+      expect(await dialog.findByRole("radio", { name: /Junto com a próxima/ })).toBeChecked();
+      expect(dialog.getByText(/Faltam mais de 2 horas: já posta na próxima/)).toBeInTheDocument();
+      fireEvent.click(dialog.getByRole("checkbox", { name: "@bia" }));
+      mocks.sync.mockResolvedValue({ added: 1, queued: 100, first_at: at(3), refused: [] });
+      fireEvent.click(dialog.getByRole("button", { name: "Adicionar 1 conta" }));
+      await waitFor(() => expect(mocks.sync).toHaveBeenCalledWith("f1", ["bia"], { media: "all" }));
     });
     it("explica por que as outras não entram, com o caminho para resolver", async () => {
       const dialog = await open();

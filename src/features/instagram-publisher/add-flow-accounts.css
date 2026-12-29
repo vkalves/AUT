@@ -35,13 +35,14 @@
 .fa-choices label:has(:focus-visible) { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .fa-choices input { flex: none; accent-color: hsl(var(--foreground)); }
 .fa-choices small { display: block; color: hsl(var(--muted-foreground)); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.fa-choices p { grid-column: 1 / -1; color: hsl(var(--muted-foreground)); font-size: 11.5px; }
 .fa-summary { font-size: 13px; color: hsl(var(--muted-foreground)); }
 .fa-summary strong { color: hsl(var(--foreground)); font-weight: 600; }
 /* What will happen and the button stay in view while the window scrolls. */
 .fa-footer { position: sticky; z-index: 1; bottom: -24px; display: grid; gap: 12px; margin: 0 -24px -24px; padding: 14px 24px 24px; border-top: 1px solid hsl(var(--border)); background: hsl(var(--popover)); }
 .fa-actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 640px) {
-  .fa-list { max-height: 34vh; }
+  .fa-list { max-height: 30vh; }
   .fa-choices { gap: 8px; }
   .fa-choices fieldset { grid-template-columns: 1fr 1fr; }
   .fa-choices legend { grid-column: 1 / -1; }

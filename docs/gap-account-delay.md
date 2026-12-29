@@ -37,7 +37,7 @@ A rotina processa até 100 filas por rodada. Contas indisponíveis aguardam
 recuperação. Não há reenvio automático depois de iniciado o envio à Meta.
 
 Ao adicionar uma conta a um fluxo ativo, ela recebe uma fila própria no ritmo do
-fluxo e começa depois da próxima postagem. As regras estão em
+fluxo e pula a próxima postagem se ela estiver a 2 horas ou menos. As regras estão em
 [Entrada de contas em fluxos ativos](flow-account-entry.md).
 
 Em fluxos com mídias **divididas**, a conta nova não copia a fila de outra: ela

@@ -69,13 +69,15 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
   const [chosen, setChosen] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [media, setMedia] = useState<"all" | "remaining">("all");
-  const [start, setStart] = useState<"skip" | "next">("skip");
+  /** Null until someone picks: the server applies its rule when the accounts join. */
+  const [chosenStart, setStart] = useState<"skip" | "next" | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [refused, setRefused] = useState<{ added: number; starts: string; accounts: { id: string; username: string | null; state: EntryAccountState }[] } | null>(null);
   const lock = useRef(false);
 
   const entry = query.data;
+  const start = chosenStart ?? entry?.start ?? "skip";
   const photos = useMemo(() => new Map(accounts.map((account) => [account.id, account.avatar_url])), [accounts]);
   const { ready, inside, blocked } = useMemo(() => {
     const groups: { ready: FlowEntry["accounts"]; inside: FlowEntry["accounts"]; blocked: FlowEntry["accounts"] } = { ready: [], inside: [], blocked: [] };
@@ -117,7 +119,7 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
     setError("");
     setRefused(null);
     try {
-      const result = await addFlowAccounts(flow.id, selected.map((account) => account.id), { media, start });
+      const result = await addFlowAccounts(flow.id, selected.map((account) => account.id), { media, ...(chosenStart && { start: chosenStart }) });
       onChanged();
       setChosen([]);
       const starts = result.first_at ? `Primeira postagem: ${moment(result.first_at)}.` : "Começa a postar no próximo ciclo.";
@@ -258,6 +260,9 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
                       <span>Depois da próxima postagem<small>{moment(entry.times.skip)}</small></span></label>
                     <label><input type="radio" name="fa-start" checked={start === "next"} onChange={() => setStart("next")} />
                       <span>Junto com a próxima<small>{moment(entry.times.next)}</small></span></label>
+                    {!chosenStart && <p>{start === "next"
+                      ? "Faltam mais de 2 horas: já posta na próxima."
+                      : "Faltam 2 horas ou menos: começa na seguinte."}</p>}
                   </fieldset>
                 )}
               </div>

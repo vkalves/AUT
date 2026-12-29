@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entryOptions, entryTimes, planEntry, type EntrySnapshot } from "../../../supabase/functions/instagram-publisher/flow-entry";
+import { defaultStart, entryOptions, entryTimes, planEntry, type EntrySnapshot } from "../../../supabase/functions/instagram-publisher/flow-entry";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
 
 const user = "10000000-0000-4000-8000-000000000001";
@@ -39,6 +39,37 @@ describe("when a new account starts", () => {
     expect(at(slots, 60)).toEqual([540, 60]);
     expect(at(slots, 0)).toEqual([60, 60]);
     expect(at(slots, null)).toEqual([540, 60]);
+  });
+});
+
+describe("the two-hour rule", () => {
+  const starts = (next: number | null, settings: Partial<FlowInput> = {}) => {
+    const data = snapshot(settings, { next_base: next === null ? null : minutes(next) });
+    // What the screen announces is what happens when nobody picks.
+    const { start, times } = entryOptions(data, library, now);
+    expect(plan(data, { media: "all", start: null }).jobs[0][1]).toBe(after(Date.parse(times[start])));
+    return [start, after(Date.parse(times[start]))];
+  };
+  it("skips the next post only when it is two hours away or less", () => {
+    const gapMinutes = 300;
+    expect(starts(121, { gapMinutes })).toEqual(["next", 121]);
+    expect(starts(120, { gapMinutes })).toEqual(["skip", 420]);
+    expect(starts(5, { gapMinutes })).toEqual(["skip", 305]);
+    expect(defaultStart({ next: now + 120 * 60_000 + 1, skip: 0 }, now)).toBe("next");
+  });
+  it("skips a post that is already going out, or when nothing is planned", () => {
+    expect(starts(-4, { gapMinutes: 90 })).toEqual(["skip", 86]);
+    expect(starts(null, { gapMinutes: 300 })).toEqual(["skip", 301]);
+  });
+  it("applies to fixed times", () => {
+    const slots = { schedule: "slots" as const, slots: ["10:00", "15:00", "21:00"], timeZone: "America/Sao_Paulo" };
+    expect(starts(60, slots)).toEqual(["skip", 360]);
+    expect(starts(360, slots)).toEqual(["next", 360]);
+  });
+  it("gives way to an explicit choice", () => {
+    const far = snapshot({ gapMinutes: 300 }, { next_base: minutes(200) }), near = snapshot({ gapMinutes: 300 }, { next_base: minutes(30) });
+    expect(plan(far, { media: "all", start: "skip" }).jobs[0][1]).toBe(500);
+    expect(plan(near, { media: "all", start: "next" }).jobs[0][1]).toBe(30);
   });
 });
 

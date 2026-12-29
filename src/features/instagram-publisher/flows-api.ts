@@ -520,6 +520,8 @@ export type FlowEntry = {
   loop: boolean;
   time_zone: string | null;
   times: { skip: string; next: string };
+  /** What happens without a choice: the next post is skipped when it is two hours away or less. */
+  start: "skip" | "next";
   videos: { all: number; remaining: number };
   movable: number;
   accounts: { id: string; username: string; state: EntryAccountState; all: number; remaining: number }[];

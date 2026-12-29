@@ -49,7 +49,8 @@ beforeAll(async () => {
   const folder = new URL("supabase/migrations/", root);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(name, folder), "utf8"));
   // Every deploy replays the recent migrations.
-  await db.exec(readFileSync(new URL("20261229000002_flow_account_entry.sql", folder), "utf8"));
+  for (const name of ["20261222000001_flow_review_fixes.sql", "20261229000002_flow_account_entry.sql", "20261229000003_flow_entry_two_hours.sql"])
+    await db.exec(readFileSync(new URL(name, folder), "utf8"));
   for (const user of [owner, friend]) {
     await rows("insert into auth.users(id,email) values($1,$2)", [user, `${user}@test`]);
     await rows("insert into avanca_account_approvals(user_id,status) values($1,'approved') on conflict (user_id) do update set status='approved'", [user]);
@@ -95,6 +96,30 @@ describe("accounts joining an active flow", () => {
     expect(await options()).toMatchObject({ split: false, videos: { all: 6, remaining: 2 } });
     expect(await add([second], { media: "remaining", start: "next" })).toMatchObject({ added: 1, queued: 2 });
     expect((await waiting(second)).map((job) => [Number(job.video), job.minutes])).toEqual([[2, 30], [4, 90]]);
+  });
+  it("joins the next post when it is more than two hours away, and skips it otherwise", async () => {
+    await config({ gapMinutes: 180 });
+    await queue([old, 1, 150], [old, 2, 330]);
+    expect(await options()).toMatchObject({ start: "next" });
+    await add([second]);
+    expect((await waiting(second)).slice(0, 2).map((job) => job.minutes)).toEqual([150, 330]);
+    // A choice made in the window wins.
+    await add([bea], { start: "skip" });
+    expect((await waiting(bea))[0].minutes).toBe(330);
+    await rows("update ig_publication_jobs set flow_base_at=flow_base_at-interval '1 hour',scheduled_at=scheduled_at-interval '1 hour'");
+    expect(await options()).toMatchObject({ start: "skip" });
+    await add([caio]);
+    expect((await waiting(caio))[0].minutes).toBe(270);
+  });
+  it("applies the same rule when the videos are divided", async () => {
+    for (const [next, first] of [[150, 150], [110, 290]]) {
+      await db.exec("delete from ig_publication_jobs");
+      await config({ distribution: "split", gapMinutes: 180 });
+      await queue([old, 1, next], [old, 2, next + 180], [old, 3, next + 360], [old, 4, next + 540]);
+      expect(await add([second])).toMatchObject({ added: 1, queued: 2 });
+      expect((await waiting(second)).map((job) => job.minutes)).toEqual([first, first + 180]);
+      expect([...await videos(old), ...await videos(second)].sort()).toEqual([1, 2, 3, 4]);
+    }
   });
   it("draws the order and the caption of each account instead of repeating one queue", async () => {
     await config({ random: true, caption: "", folderCaptions: { Ofertas: ["a", "b", "c", "d", "e", "f"] } });
@@ -179,12 +204,12 @@ describe("accounts joining an active flow", () => {
     expect(await add([second, bea])).toMatchObject({ added: 2, queued: 11 });
     expect(await videos(second)).toEqual([1, 3, 4, 5, 6]);
   });
-  it("keeps fixed times, one video per time, and skips the next one", async () => {
+  it("keeps fixed times, one video per time", async () => {
     await config({ schedule: "slots", slots: ["09:00", "15:00", "21:00"], timeZone: "America/Sao_Paulo" });
     await rows(`insert into ig_publication_jobs(id,user_id,account_id,flow_id,caption,format,media_urls,flow_base_at,scheduled_at)
       values(gen_random_uuid(),$1,$2,$3,'','Reel',array[$4::text],(current_date+2+time '09:00') at time zone 'America/Sao_Paulo',(current_date+2+time '09:04') at time zone 'America/Sao_Paulo')`, [owner, old, flow, url(1)]);
-    expect(await options()).toMatchObject({ time_zone: "America/Sao_Paulo" });
-    expect(await add([second])).toMatchObject({ added: 1, queued: 6 });
+    expect(await options()).toMatchObject({ time_zone: "America/Sao_Paulo", start: "next" });
+    expect(await add([second], { start: "skip" })).toMatchObject({ added: 1, queued: 6 });
     expect(await rows(`select to_char(flow_base_at at time zone 'America/Sao_Paulo','HH24:MI') as at,(flow_base_at at time zone 'America/Sao_Paulo')::date-current_date as day
       from ig_publication_jobs where account_id=$1 order by flow_base_at`, [second])).toEqual([
       { at: "15:00", day: 2 }, { at: "21:00", day: 2 }, { at: "09:00", day: 3 }, { at: "15:00", day: 3 }, { at: "21:00", day: 3 }, { at: "09:00", day: 4 }]);
