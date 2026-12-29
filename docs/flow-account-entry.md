@@ -12,9 +12,10 @@ capa, lotes e atraso de 1 a 15 minutos. Ela não copia a fila de outra conta.
 
 - **Vídeos:** todos do fluxo (padrão) ou só os que faltam sair. "Os que faltam" são
   os da conta com a maior fila, incluindo os atrasados.
-- **Início:** depois da próxima postagem (padrão) ou junto com ela. O horário segue o
-  ritmo do fluxo. Pular a próxima não descarta vídeo: a fila só começa um horário
-  depois.
+- **Início:** se faltam mais de 2 horas para a próxima postagem do fluxo, a conta já
+  posta nela. Se faltam 2 horas ou menos, pula essa e começa na seguinte. Conta o
+  horário planejado, sem o atraso sorteado. A janela mostra o que vai acontecer e deixa
+  escolher o contrário. Pular não descarta vídeo: a fila só começa um horário depois.
 - **Conta que volta ao fluxo:** continua de onde parou. O que ela já postou neste
   ciclo e o que falhou nela não entram de novo. Em loop, se já tinha postado tudo,
   começa outro ciclo.
@@ -30,13 +31,13 @@ resposta traz as que entraram e, em `refused`, as que ficaram de fora.
 ## Fluxos divididos
 
 A conta nova assume parte dos vídeos que ainda não começaram, tirados do fim das
-filas, a partir do segundo horário previsto. Sem vídeos suficientes para dividir, a
+filas, com a mesma regra das 2 horas para o início. Sem vídeos suficientes para dividir, a
 entrada é recusada em fluxos sem repetição (`no_split_media`); em loop, a conta
 participa do ciclo seguinte.
 
 ## Convite por código
 
-Usa as mesmas regras com o padrão (todos os vídeos, depois da próxima postagem).
+Usa as mesmas regras com o padrão (todos os vídeos e a regra das 2 horas).
 Quem aceita só oferece contas próprias e não vê os dados do fluxo.
 
 ## Banco e publicação
@@ -46,6 +47,9 @@ Quem aceita só oferece contas próprias e não vê os dados do fluxo.
 `ig_join_flow`, restritas a `service_role`. Não altera agendamentos existentes. O plano
 leva a versão das configurações lidas; se algo mudar no meio, nada é gravado e o
 publicador planeja de novo, até três vezes.
+
+`20261229000003_flow_entry_two_hours.sql` aplica a regra das 2 horas aos fluxos
+divididos. Nos outros, ela está em `defaultStart`, em `flow-entry.ts`.
 
 `ig_add_flow_accounts` e `ig_accept_flow_invite` atendem a versão anterior do
 publicador durante a troca e não têm mais uso depois dela. `ig_sync_flow_accounts`

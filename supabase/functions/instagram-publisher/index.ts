@@ -504,7 +504,8 @@ async function enterFlow(
     throw new Error("invalid_accounts");
   const options = {
     media: body.media === "remaining" ? "remaining" as const : "all" as const,
-    start: body.start === "next" ? "next" as const : "skip" as const,
+    // Without a choice, the two-hour rule decides at the moment of the entry.
+    start: body.start === "next" ? "next" as const : body.start === "skip" ? "skip" as const : null,
   };
   for (let attempt = 1; ; attempt++) {
     const { snapshot, library } = await flowEntry(user, id, owner);
