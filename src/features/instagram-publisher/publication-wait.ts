@@ -11,6 +11,8 @@ const FAILURES: Record<string, string> = {
   meta_10: "Falta permissão para publicar nesta conta. Reconecte a conta.",
   meta_200: "Falta permissão para publicar nesta conta. Reconecte a conta.",
   meta_190: "O acesso desta conta venceu. Reconecte a conta.",
+  not_on_profile: "O Instagram não confirmou, e o post não está no perfil. Pode enviar de novo.",
+  media_unavailable: "O arquivo deste post não está mais guardado.",
   meta_100: "O Instagram não aceitou este post ou não encontrou a conta.",
 };
 
@@ -38,6 +40,7 @@ export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_er
     if (post.error_code === "removed_from_flow") return "Cancelada: a conta foi retirada do fluxo.";
     if (post.error_code === "account_suspended") return "Cancelada: o horário passou com o acesso suspenso.";
     if (post.error_code === "flow_entry_skipped") return "Pulada ao entrar no fluxo.";
+    if (post.error_code === "sent_again") return "Repetida: o mesmo vídeo foi reenviado em outro post.";
     if (post.error_code === "media_skipped_after_error") return "Pulada após falha anterior nesta mídia.";
     return "Publicação cancelada.";
   }

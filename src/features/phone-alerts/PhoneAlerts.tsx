@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { phoneStatus, phoneSupport, testPhone, turnPhoneOff, turnPhoneOn } from "./phone";
+import { phoneStatus, phoneSupport, saveSummary, testPhone, turnPhoneOff, turnPhoneOn } from "./phone";
+
+const NIGHT = [17, 18, 19, 20, 21, 22, 23];
 
 /** Turns the notices on or off in this browser. */
 export function PhoneAlerts({ userId }: { userId?: string }) {
@@ -12,6 +14,7 @@ export function PhoneAlerts({ userId }: { userId?: string }) {
   const status = useQuery({ queryKey: ["phone-alerts", userId], queryFn: phoneStatus, enabled: !!userId, retry: false });
   const here = status.data?.here ?? false;
   const others = (status.data?.devices ?? 0) - (here ? 1 : 0);
+  const summary = status.data?.devices ? status.data.summary : undefined;
 
   // Came from the button of the alerts page.
   useEffect(() => {
@@ -75,6 +78,19 @@ export function PhoneAlerts({ userId }: { userId?: string }) {
             )}
           </div>
         </>
+      )}
+      {summary && (
+        <div className="phone-alerts-day">
+          <label>
+            <input type="checkbox" checked={summary.on} disabled={!!busy}
+              onChange={(event) => { const on = event.target.checked; void run("day", () => saveSummary({ on }), on ? "Resumo do dia ligado." : "Resumo do dia desligado."); }} />
+            <span>Resumo do dia: quantos posts saíram, quantos falharam e quais contas pararam</span>
+          </label>
+          {summary.on && <select aria-label="Horário do resumo" value={summary.hour} disabled={!!busy}
+            onChange={(event) => { const hour = Number(event.target.value); void run("day", () => saveSummary({ hour }), `O resumo chega às ${hour}h.`); }}>
+            {[...new Set([...NIGHT, summary.hour])].sort((a, b) => a - b).map((hour) => <option key={hour} value={hour}>às {hour}h</option>)}
+          </select>}
+        </div>
       )}
       {error && <p role="alert" className="phone-alerts-error">{error}</p>}
       {others > 0 && <p className="phone-alerts-help">Também ligado em {others === 1 ? "outro aparelho seu" : `outros ${others} aparelhos seus`}.</p>}

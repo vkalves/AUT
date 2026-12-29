@@ -1,5 +1,6 @@
 import { AVANCA_SITE_ORIGIN } from "../_shared/integration-origins.ts";
 import { validDevice } from "../_shared/web-push.ts";
+import { isValidTimeZone } from "../instagram-publisher/schedule.ts";
 import type { PhoneAlerts } from "./phone-alerts.ts";
 export type MonitorRepository = {
   authenticate: (jwt: string) => Promise<string | null>;
@@ -60,7 +61,10 @@ export function monitorHandler(
         const latest = Date.now() + 120_000;
         const deadline = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, latest) : latest;
         if (body.action === "notify") {
-          return phone ? reply(await phone.notify(deadline)) : reply({ error: "invalid_action" }, 400);
+          if (!phone) return reply({ error: "invalid_action" }, 400);
+          const report = await phone.notify(deadline);
+          // The summary of the day never holds back the notice of a problem.
+          return reply({ ...report, day: await phone.notifyDay(deadline) });
         }
         const result = await repo.worker(deadline);
         return reply(result, result.failures ? 503 : 200);
@@ -92,6 +96,13 @@ export function monitorHandler(
       if (phone && typeof body.action === "string" && body.action.startsWith("phone_")) {
         const endpoint = typeof body.endpoint === "string" && body.endpoint.length <= 1000 ? body.endpoint : undefined;
         if (body.action === "phone_status") return reply(await phone.status(userId, endpoint));
+        if (body.action === "phone_summary") {
+          const { on, hour, time_zone } = body;
+          if ((on !== undefined && typeof on !== "boolean") || (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) ||
+            (time_zone !== undefined && !isValidTimeZone(time_zone))) return reply({ error: "invalid_summary" }, 400);
+          await phone.summary(userId, { on, hour, time_zone });
+          return reply({ ok: true });
+        }
         if (!endpoint) return reply({ error: "invalid_device" }, 400);
         if (body.action === "phone_on") {
           if (!validDevice(body)) return reply({ error: "invalid_device" }, 400);

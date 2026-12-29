@@ -10,6 +10,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const endpoint = "https://fcm.googleapis.com/fcm/send/1";
 let subscription: { endpoint: string; options: object; unsubscribe: () => Promise<boolean>; toJSON: () => object } | null;
+let summary: { on: boolean; hour: number; time_zone: string } | undefined;
 let saved: boolean, permission: NotificationPermission, answer: NotificationPermission;
 const subscribe = vi.fn();
 const calls = () => invoke.mock.calls.map(([, { body }]) => body);
@@ -23,11 +24,14 @@ function browser() {
   vi.stubGlobal("Notification", { get permission() { return permission; }, requestPermission: vi.fn(async () => (permission = answer)) });
 }
 beforeEach(() => {
+  summary = { on: true, hour: 21, time_zone: "America/Sao_Paulo" };
   subscription = null; saved = false; permission = "default"; answer = "granted";
   subscribe.mockReset().mockImplementation(async () => (subscription = {
     endpoint, options: {}, unsubscribe: vi.fn(async () => { subscription = null; return true; }), toJSON: () => ({ endpoint, keys: { p256dh: "P", auth: "A" } }) }));
   invoke.mockReset().mockImplementation(async (_name: string, { body }: { body: Record<string, string> }) => {
-    if (body.action === "phone_status") return { data: { key: "BAAA", devices: saved ? 1 : 0, here: saved && body.endpoint === endpoint }, error: null };
+    if (body.action === "phone_status") return { data: { key: "BAAA", devices: saved ? 1 : 0, here: saved && body.endpoint === endpoint, summary }, error: null };
+    if (body.action === "phone_summary" && !summary) return { data: { error: "invalid_action" }, error: null };
+    if (body.action === "phone_summary") { const { action: _action, ...choice } = body; summary = { ...summary!, ...choice }; }
     if (body.action === "phone_on") saved = true;
     if (body.action === "phone_off") saved = false;
     return { data: body.action === "phone_test" ? { status: "sent" } : { ok: true }, error: null };
@@ -52,6 +56,32 @@ describe("phone alerts panel", () => {
     expect(await screen.findByRole("button", { name: "Ligar neste aparelho" })).toBeInTheDocument();
     expect(calls()).toContainEqual({ action: "phone_off", endpoint });
     expect(subscription).toBeNull();
+  });
+  it("chooses the time of the summary of the day, or turns it off", async () => {
+    browser(); mount();
+    const on = await screen.findByRole("button", { name: "Ligar neste aparelho" });
+    await waitFor(() => expect(on).toBeEnabled());
+    expect(screen.queryByText(/Resumo do dia/)).toBeNull();
+    fireEvent.click(on);
+    const box = await screen.findByRole("checkbox", { name: /Resumo do dia/ });
+    const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(calls()).toContainEqual({ action: "phone_summary", time_zone });
+    fireEvent.change(screen.getByRole("combobox", { name: "Horário do resumo" }), { target: { value: "19" } });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Horário do resumo" })).toHaveValue("19"));
+    expect(calls()).toContainEqual({ action: "phone_summary", hour: 19, time_zone });
+    await waitFor(() => expect(box).toBeEnabled());
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Horário do resumo" })).toBeNull());
+    expect(calls()).toContainEqual({ action: "phone_summary", on: false, time_zone });
+  });
+  it("still turns on while the server does not know the summary", async () => {
+    browser(); summary = undefined; mount();
+    const on = await screen.findByRole("button", { name: "Ligar neste aparelho" });
+    await waitFor(() => expect(on).toBeEnabled());
+    fireEvent.click(on);
+    expect(await screen.findByText("Ligado neste aparelho.")).toBeInTheDocument();
+    expect(screen.queryByText(/Resumo do dia/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
   it("explains a refused permission without registering anything", async () => {
     browser(); answer = "denied"; mount();

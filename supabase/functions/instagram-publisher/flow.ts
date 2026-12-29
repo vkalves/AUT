@@ -4,6 +4,7 @@ import {
   validate,
   validateMedia,
 } from "./model.ts";
+import { type Favor, isGrade, spacedShuffle, turnVideos, type VideoGrade } from "./flow-favor.ts";
 import {
   createSlotPlanner,
   flowStartInstant,
@@ -42,6 +43,10 @@ export type FlowInput = {
   schedule?: "gap" | "slots";
   slots?: string[];
   timeZone?: string;
+  /** A flow that repeats: the videos that perform go out more often and the weak ones stop. */
+  favor?: boolean;
+  /** What the person decided for a video, whatever its numbers say. */
+  favorRules?: Record<string, VideoGrade>;
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isVideo = (url: string) => /\.mp4$/i.test(url.split(/[?#]/, 1)[0]);
@@ -70,6 +75,7 @@ export function* buildFlowJobs(
     starts?: Record<string, number>;
     disabledAccounts?: string[];
     excluded?: { account_id: string; url: string }[];
+    favor?: Favor;
   } = {},
 ) {
   if (
@@ -134,6 +140,14 @@ export function* buildFlowJobs(
       (!Number.isFinite(input.restMinutes) ||
         input.restMinutes < 0 ||
         input.restMinutes > 10080))
+  ) {
+    throw new Error("invalid_campaign");
+  }
+  if (
+    (input.favor !== undefined && typeof input.favor !== "boolean") ||
+    (input.favorRules !== undefined &&
+      (typeof input.favorRules !== "object" || input.favorRules === null ||
+        Array.isArray(input.favorRules) || !Object.values(input.favorRules).every(isGrade)))
   ) {
     throw new Error("invalid_campaign");
   }
@@ -241,8 +255,8 @@ export function* buildFlowJobs(
       });
     } else split = shuffle(media);
   }
-  function accountMedia(accountIndex: number) {
-    if (input.distribution === "all") return shuffle(media);
+  function accountShare(accountIndex: number) {
+    if (input.distribution === "all") return media;
     // Walk only this destination's share, keeping unavailable accounts in
     // the stride so their assignments never move to a different account.
     const items: typeof media = [];
@@ -250,17 +264,26 @@ export function* buildFlowJobs(
     const first = (accountIndex + count - (context.splitOffset ?? 0) % count) % count;
     for (let i = first; i < split.length; i += count)
       items.push(split[i]);
-    return shuffle(items);
+    return items;
+  }
+  /** The videos of an account in the order they go out. */
+  function accountMedia(accountIndex: number, accountId: string, open: (item: typeof media[number]) => boolean) {
+    const share = accountShare(accountIndex);
+    if (!context.favor) return shuffle(share).filter(open);
+    const { verdicts, turns } = context.favor;
+    const items = turnVideos(share.filter(open), verdicts, turns[accountId] ?? 0);
+    if (!input.random) return items;
+    // Each account has its own order, which stays much the same from one turn to the next.
+    const place = new Map(loopSplitOrder(accountId, items.map((item) => item.id)).map((id, position) => [id, position]));
+    return spacedShuffle(items.sort((a, b) => place.get(a.id)! - place.get(b.id)!), random);
   }
   const variations = input.variations.filter((caption) => caption.trim());
   let count = 0;
   for (const [accountIndex, accountId] of input.accountIds.entries()) {
     if (disabled.has(accountId)) continue;
-    const fresh = accountMedia(accountIndex).filter(
-      (item) =>
+    const fresh = accountMedia(accountIndex, accountId, (item) =>
         !excluded.has(`${accountId}\0${item.url}`) &&
-        (!input.avoidReuse || !used.has(`${accountId}\0${item.url}`)),
-    );
+        (!input.avoidReuse || !used.has(`${accountId}\0${item.url}`)));
     const offset = context.offsets?.[accountId] ?? 0;
     const batch = input.batchSize || 500;
     const rest = (input.restMinutes || 0) * 60000;

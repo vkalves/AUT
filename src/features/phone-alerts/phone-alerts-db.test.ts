@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleRestRequest } from "../../../infra/aws/lambda/api-gateway";
 import { createAwsClient } from "../../integrations/aws/client";
-import { composeNotice, createPhoneAlerts, type PhoneEvent } from "../../../supabase/functions/instagram-monitor/phone-alerts";
+import { composeDay, composeNotice, createPhoneAlerts, type PhoneEvent } from "../../../supabase/functions/instagram-monitor/phone-alerts";
 import { createMonitorRepository } from "../../../supabase/functions/instagram-monitor/repository";
 import { toBase64Url } from "../../../supabase/functions/_shared/web-push";
 
@@ -33,7 +33,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(new URL("infra/aws/rds-bootstrap.sql", root), "utf8"));
   const folder = new URL("supabase/migrations/", root);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(name, folder), "utf8"));
-  await db.exec(readFileSync(new URL("20270101000004_phone_alerts.sql", folder), "utf8"));
+  for (const name of ["20270101000004_phone_alerts.sql", "20270101000006_day_summary.sql"]) await db.exec(readFileSync(new URL(name, folder), "utf8"));
   for (const user of [owner, friend]) {
     await rows("insert into auth.users(id,email) values($1,$2)", [user, `${user}@test`]);
     await rows("insert into avanca_account_approvals(user_id,status) values($1,'approved') on conflict (user_id) do update set status='approved'", [user]);
@@ -57,7 +57,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   status = 201;
   transport.mockClear();
-  await db.exec(`delete from avanca_push_devices; delete from avanca_push_told; delete from ig_account_alerts; delete from ig_flow_join_requests; delete from ig_publication_jobs;
+  await db.exec(`delete from avanca_push_devices; delete from avanca_push_told; delete from avanca_push_summary; delete from ig_account_alerts; delete from ig_flow_join_requests; delete from ig_publication_jobs;
     update ig_publisher_connections set paused=false,restricted_at=null,publish_retry_at='-infinity'; update avanca_account_approvals set status='approved';`);
 });
 afterAll(async () => { await db.close(); });
@@ -65,7 +65,7 @@ afterAll(async () => { await db.close(); });
 describe("phone alerts", () => {
   it("keeps one identity for the site and tells the page only the public half", async () => {
     const [first, second] = [await phone.status(owner), await phone.status(friend)];
-    expect(first).toEqual({ key: expect.stringMatching(/^B[\w-]{86}$/), devices: 0, here: false });
+    expect(first).toEqual({ key: expect.stringMatching(/^B[\w-]{86}$/), devices: 0, here: false, summary: { on: true, hour: 21, time_zone: "America/Sao_Paulo" } });
     expect(second.key).toBe(first.key);
     expect(await rows("select count(*)::int n from vault.secrets where name='avanca_push_key'")).toEqual([{ n: 1 }]);
     const [{ secret }] = await rows<{ secret: string }>("select secret from vault.secrets where name='avanca_push_key'");
@@ -169,7 +169,99 @@ describe("phone alerts", () => {
   });
 });
 
+describe("the summary of the day", () => {
+  const nights = async () => (await rows<{ due: Record<string, unknown>[] }>("select avanca_summary_due() due"))[0].due;
+  /** Puts the clock of the person at `hour` and a half now, in a zone of its own. */
+  async function clock(hour: number, user = owner) {
+    const [{ zone }] = await rows<{ zone: string }>(`select name as zone from pg_timezone_names where name like 'Etc/GMT%'
+      and extract(hour from now() at time zone name)=$1 limit 1`, [hour]);
+    await rows("select avanca_summary_set($1,null,null,$2)", [user, zone]);
+    return zone;
+  }
+  const old = () => rows("update avanca_push_devices set created_at=now()-interval '5 days'");
+  const post = (status: string, minutes: number, account = ana, user = owner) => rows(
+    `insert into ig_publication_jobs(id,user_id,account_id,format,caption,media_urls,scheduled_at,status,published_at)
+     values(gen_random_uuid(),$1,$2,'Reel','x',array['https://x.test/1.mp4'],now()-make_interval(mins=>$4::int),$3::text,case when $3::text='published' then now()-make_interval(mins=>$4::int) end)`, [user, account, status, minutes]);
+
+  it("tells once at night what went out, what failed and who stopped", async () => {
+    await phone.register(owner, device(1)); await old();
+    await clock(20);
+    await post("published", 30); await post("published", 60); await post("failed", 40); await post("uncertain", 50);
+    await post("published", 60 * 26); await post("failed", 60 * 26); await post("published", 30, theirs, friend); await post("scheduled", -30);
+    await rows("update ig_publisher_connections set reconnect_required=(account_id=$1)", [bia]);
+    expect(await phone.notifyDay()).toEqual({ people: 0, sent: 0 });
+    await clock(21);
+    const [night] = await nights();
+    expect(night).toMatchObject({ user_id: owner, published: 2, failed: 1, uncertain: 1, stopped: ["bia"] });
+    await rows("update avanca_push_summary set tried_at=null");
+    expect(await phone.notifyDay()).toEqual({ people: 1, sent: 1 });
+    await rows("update avanca_push_summary set tried_at=null");
+    expect(await phone.notifyDay()).toEqual({ people: 0, sent: 0 });
+    await rows("update avanca_push_summary set told_on=told_on-1");
+    expect(await nights()).toHaveLength(1);
+    await rows("update ig_publisher_connections set reconnect_required=false");
+  });
+  it("tries again when the phone was not reached, for three hours", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await phone.register(owner, device(1)); await old(); await post("published", 1);
+    await clock(21);
+    status = 500;
+    expect(await phone.notifyDay()).toEqual({ people: 1, sent: 0 });
+    status = 201;
+    expect(await phone.notifyDay()).toEqual({ people: 0, sent: 0 });
+    await rows("update avanca_push_summary set tried_at=now()-interval '11 minutes'");
+    expect(await phone.notifyDay()).toEqual({ people: 1, sent: 1 });
+    await rows("update avanca_push_summary set tried_at=null,told_on=null");
+    await clock(0);
+    expect(await nights()).toEqual([]);
+    vi.restoreAllMocks();
+  });
+  it("says nothing about an empty day, and does not count it again", async () => {
+    await phone.register(owner, device(1)); await old();
+    await clock(21);
+    expect(await phone.notifyDay()).toEqual({ people: 1, sent: 0 });
+    expect(transport).not.toHaveBeenCalled();
+    await rows("update avanca_push_summary set tried_at=null");
+    expect(await phone.notifyDay()).toEqual({ people: 0, sent: 0 });
+  });
+  it("respects who turned it off, changed the time, just arrived or lost access", async () => {
+    await phone.register(owner, device(1)); await post("published", 1);
+    await clock(21);
+    // Turned on at 21h30: the first summary comes tomorrow.
+    expect(await nights()).toEqual([]);
+    await old();
+    await phone.summary(owner, { on: false });
+    expect(await nights()).toEqual([]);
+    await phone.summary(owner, { on: true, hour: 22 });
+    expect(await nights()).toEqual([]);
+    expect((await phone.status(owner)).summary).toMatchObject({ on: true, hour: 22 });
+    await phone.summary(owner, { hour: 21 });
+    await rows("update avanca_account_approvals set status='suspended' where user_id=$1", [owner]);
+    expect(await nights()).toEqual([]);
+    await rows("update avanca_account_approvals set status='approved'");
+    expect(await nights()).toHaveLength(1);
+  });
+  it("is on at 21h in Brazil for who never chose, and refuses a zone that does not exist", async () => {
+    expect((await phone.status(friend)).summary).toEqual({ on: true, hour: 21, time_zone: "America/Sao_Paulo" });
+    await expect(phone.summary(owner, { time_zone: "Lua/Norte" })).rejects.toThrow("database_error");
+    expect(await rows("select 1 from avanca_push_summary")).toEqual([]);
+    for (const fn of ["avanca_summary_set(uuid,boolean,integer,text)", "avanca_summary_due(integer)"])
+      expect((await rows<{ ok: boolean }>("select has_function_privilege('authenticated',$1,'execute') ok", [`public.${fn}`]))[0].ok).toBe(false);
+  });
+});
+
 describe("text of a notice", () => {
+  it("sums the day up", () => {
+    expect(composeDay({ published: 1310, failed: 4, uncertain: 0, stopped: ["ana", "bia"] })).toEqual({
+      title: "Hoje 1.310 posts saíram", body: "4 falharam\n2 contas paradas: @ana, @bia", url: "/avanca/alertas" });
+    expect(composeDay({ published: 1, failed: 1, uncertain: 2, stopped: [] })).toEqual({
+      title: "Hoje 1 post saiu", body: "1 falhou e 2 ficaram sem confirmação", url: "/avanca/scheduled" });
+    expect(composeDay({ published: 8, failed: 0, uncertain: 0, stopped: [] })).toEqual({
+      title: "Hoje 8 posts saíram", body: "Nenhuma falha e nenhuma conta parada.", url: "/avanca/dashboard" });
+    expect(composeDay({ published: 0, failed: 0, uncertain: 0, stopped: ["ana"] })).toMatchObject({ title: "Hoje nenhum post saiu", body: "1 conta parada: @ana" });
+    expect(composeDay({ published: 0, failed: 0, uncertain: 0, stopped: [] })).toBeNull();
+  });
+
   const event = (kind: PhoneEvent["kind"], username: string, extra: Partial<PhoneEvent> = {}): PhoneEvent => ({ kind, username, account_id: username, ...extra });
   it("says what happened and opens the right page", () => {
     expect(composeNotice([event("stopped", "ana", { state: "reconnect" })])).toEqual({

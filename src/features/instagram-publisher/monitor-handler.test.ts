@@ -107,8 +107,9 @@ describe("Instagram monitor endpoint", () => {
   it("answers the phone alerts only for who is signed in, and only for real devices", async () => {
     const { repo } = setup();
     const phone = {
-      status: vi.fn(async () => ({ key: "k", devices: 0, here: false })), register: vi.fn(async () => {}), remove: vi.fn(async () => {}),
+      status: vi.fn(async () => ({ key: "k", devices: 0, here: false, summary: { on: true, hour: 21, time_zone: "UTC" } })), register: vi.fn(async () => {}), remove: vi.fn(async () => {}),
       test: vi.fn(async () => "sent" as const), notify: vi.fn(async () => ({ people: 1, sent: 1, removed: 0, undelivered: 0 })),
+      summary: vi.fn(async () => {}), notifyDay: vi.fn(async () => ({ people: 0, sent: 0 })),
     };
     const handler = monitorHandler(repo, new Set(), phone);
     const send = (body: unknown, headers: Record<string, string> = { Authorization: "Bearer user-jwt" }) =>
@@ -123,6 +124,12 @@ describe("Instagram monitor endpoint", () => {
     expect((await send({ action: "phone_on", ...device, user_id: "attacker" })).status).toBe(200);
     expect(phone.register).toHaveBeenCalledWith(user, device);
     expect((await send({ action: "phone_off" })).status).toBe(400);
+    expect(phone.notifyDay).toHaveBeenCalledOnce();
+    expect((await send({ action: "phone_summary", hour: 19, time_zone: "America/Sao_Paulo", user_id: "attacker" })).status).toBe(200);
+    expect(phone.summary).toHaveBeenCalledWith(user, { on: undefined, hour: 19, time_zone: "America/Sao_Paulo" });
+    for (const wrong of [{ hour: 24 }, { hour: "19" }, { on: "yes" }, { time_zone: "Lua/Norte" }, { hour: null }])
+      expect((await send({ action: "phone_summary", ...wrong })).status).toBe(400);
+    expect(phone.summary).toHaveBeenCalledOnce();
     expect(await (await send({ action: "phone_test", endpoint: device.endpoint })).json()).toEqual({ status: "sent" });
     // Without the feature the page hears that the server does not know it.
     expect(await (await setup().request({ action: "phone_status" })).json()).toEqual({ error: "invalid_action" });

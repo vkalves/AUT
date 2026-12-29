@@ -10,17 +10,19 @@ import { firstPosts, type FlowEdit } from "../../../supabase/functions/instagram
 import { flowMoment, useFlowHealth, type FlowAccountState } from "./flow-health";
 import { useRhythm } from "./flow-rhythm";
 import { count, rhythmOf } from "./flow-summary";
-import { editFlow, removeFlowAccounts, type Flow } from "./flows-api";
+import { editFlow, removeFlowAccounts, type Flow, type Media } from "./flows-api";
+import { FlowVideos, type FavorChoice } from "./FlowVideos";
 import { InstagramAccountAvatar } from "./InstagramAccountAvatar";
 import { RestFields, RhythmFields } from "./RhythmFields";
 import "./add-flow-accounts.css";
 import "./edit-flow.css";
 
-export type EditTab = "accounts" | "rhythm" | "texts";
+export type EditTab = "accounts" | "rhythm" | "videos" | "texts";
 type Props = {
   flow: Flow;
   userId: string;
   accounts: { id: string; username: string; avatar_url?: string | null }[];
+  library: Media[];
   onClose: () => void;
   onChanged: () => void;
   onAddAccounts: () => void;
@@ -42,7 +44,7 @@ const SEPARATOR = "\n---\n";
 const parts = (text: string) => text.split(SEPARATOR).map((part) => part.trim()).filter(Boolean);
 
 /** Everything that can change in a flow without creating it again. */
-export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onAddAccounts }: Props) {
+export function EditFlowDialog({ flow, userId, accounts, library, onClose, onChanged, onAddAccounts }: Props) {
   // What the person started from: the page reloads the flow while the window is open.
   const [initial] = useState(flow);
   const cfg = initial.settings;
@@ -84,6 +86,11 @@ export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onA
   const waiting = rows?.reduce((sum, row) => sum + row.pending, 0) ?? 0;
   const first = newRhythm && next && rows?.some((row) => row.pending) ? firstPosts(next, rows, cfg.startAt)[0] : undefined;
 
+  // Videos that perform
+  const [favor, setFavor] = useState<FavorChoice>(() => ({ on: !!cfg.favor, rules: cfg.favorRules ?? {} }));
+  const newFavor = favor.on !== !!cfg.favor || !same(Object.entries(favor.rules).sort(), Object.entries(cfg.favorRules ?? {}).sort());
+  const allStopped = favor.on && cfg.mediaIds.every((id) => favor.rules[id] === "stop");
+
   // Name and texts
   const [name, setName] = useState(initial.name);
   const [caption, setCaption] = useState(cfg.caption);
@@ -94,6 +101,7 @@ export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onA
     ...(name.trim() && name.trim() !== initial.name && { name: name.trim() }),
     ...(newRhythm && { rhythm: next! }),
     ...(repeat !== (cfg.repeat ?? "once") && { repeat }),
+    ...(newFavor && { favor }),
     ...(newTexts && { texts: { caption, variations: parts(variations) } }),
   };
   const dirty = Object.keys(changes).length > 0;
@@ -138,8 +146,8 @@ export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onA
           <DialogDescription className="break-words">{initial.name || "Campanha sem nome"}</DialogDescription>
         </DialogHeader>
 
-        <div className="ig-segmented-full" role="group" aria-label="O que editar">
-          {([["accounts", `Contas (${members.length})`], ["rhythm", "Horários"], ["texts", cfg.kind === "posts" ? "Textos" : "Nome"]] as const).map(([id, label]) => (
+        <div className="ig-segmented-full ef-tabs" role="group" aria-label="O que editar">
+          {([["accounts", `Contas (${members.length})`], ["rhythm", "Horários"], ...(cfg.kind === "posts" ? [["videos", "Vídeos"] as const] : []), ["texts", cfg.kind === "posts" ? "Textos" : "Nome"]] as const).map(([id, label]) => (
             <button key={id} type="button" aria-pressed={tab === id} disabled={saving} onClick={() => { setTab(id); setError(""); }}>{label}</button>
           ))}
         </div>
@@ -190,7 +198,7 @@ export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onA
 
         {tab === "rhythm" && (
           <div className="ef-section">
-            <RhythmFields id="edit" rhythm={rhythm} />
+            <RhythmFields id="edit" rhythm={rhythm} accountIds={flow.settings.accountIds} />
             <fieldset disabled={saving} className="ig-check-list border-0 p-0 m-0">
               <legend className="sr-only">Repetição e descanso</legend>
               <label className="ig-check-row">
@@ -200,6 +208,10 @@ export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onA
               <RestFields id="edit" rhythm={rhythm} />
             </fieldset>
           </div>
+        )}
+
+        {tab === "videos" && (
+          <FlowVideos flow={initial} library={library} value={favor} loop={repeat === "loop"} disabled={saving} onChange={setFavor} />
         )}
 
         {tab === "texts" && (
@@ -260,7 +272,7 @@ export function EditFlowDialog({ flow, userId, accounts, onClose, onChanged, onA
               </>
             ) : <>
               <Button variant="outline" disabled={saving} onClick={onClose}>Cancelar</Button>
-              <Button disabled={saving || !dirty || rhythm.invalid || !name.trim()} onClick={() => void save()}>{saving ? "Salvando…" : "Salvar"}</Button>
+              <Button disabled={saving || !dirty || rhythm.invalid || allStopped || !name.trim()} onClick={() => void save()}>{saving ? "Salvando…" : "Salvar"}</Button>
             </>}
           </div>
         </div>

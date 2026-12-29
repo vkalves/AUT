@@ -1,11 +1,14 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export type PhoneSupport = "ok" | "install_first" | "unsupported";
-export type PhoneStatus = { key: string; devices: number; here: boolean };
+export type SummaryChoice = { on: boolean; hour: number; time_zone: string };
+/** `summary` is missing while the server is still the one from before it. */
+export type PhoneStatus = { key: string; devices: number; here: boolean; summary?: SummaryChoice };
 
 const messages: Record<string, string> = {
   blocked: "Os avisos estão bloqueados neste navegador. Libere as notificações deste site nas configurações dele e tente de novo.",
   dismissed: "Você precisa permitir as notificações para receber os avisos.",
+  invalid_summary: "Escolha um horário da lista.",
   invalid_action: "O servidor ainda está recebendo esta novidade. Tente de novo em alguns minutos.",
   invalid_device: "Este navegador usa um serviço de avisos que o site não reconhece. Tente pelo Chrome, Edge, Firefox ou Safari.",
   not_found: "Este aparelho não está mais ligado. Ative os avisos de novo.",
@@ -68,6 +71,12 @@ export async function turnPhoneOn(): Promise<void> {
   subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
   const { endpoint, keys } = subscription.toJSON();
   await ask("phone_on", { endpoint, p256dh: keys?.p256dh, auth: keys?.auth });
+  // The summary of the day follows the clock of who turned it on. Without it, Brazil's.
+  await saveSummary({}).catch(() => undefined);
+}
+
+export async function saveSummary(choice: Partial<Pick<SummaryChoice, "on" | "hour">>): Promise<void> {
+  await ask("phone_summary", { ...choice, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 }
 
 export async function turnPhoneOff(): Promise<void> {

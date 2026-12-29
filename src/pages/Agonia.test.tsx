@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { toast } from "sonner";
-const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), page: vi.fn(), cancel: vi.fn(), prefs: vi.fn(), retry: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), page: vi.fn(), cancel: vi.fn(), prefs: vi.fn(), retry: vi.fn(), keep: vi.fn(), monitor: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "visual-qa", email: "qa@example.test", user_metadata: { display_name: "Teste" } }, signOut: vi.fn() }) }));
 vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/api")>(),
@@ -16,8 +16,10 @@ vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
 vi.mock("@/features/agonia/preferences", () => ({ useSavePreferences: () => mocks.prefs, shrinkPhoto: async (photo: string) => photo }));
 vi.mock("@/features/instagram-publisher/flows-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/flows-api")>(),
+  keepInLibrary: mocks.keep,
   loadFlowData: vi.fn().mockResolvedValue({ media: [], flows: [], prefs: { folders: [], captions: [] }, report: { flows: [], usage: [] } }),
 }));
+vi.mock("@/features/instagram-publisher/monitor", async importOriginal => ({ ...await importOriginal<typeof import("@/features/instagram-publisher/monitor")>(), monitorRequest: mocks.monitor }));
 vi.mock("@/features/instagram-publisher/InstagramAlerts", () => ({ useInstagramMonitor: () => ({ data: { alerts: [], health: [] } }), InstagramAlerts: () => null }));
 vi.mock("@/features/instagram-publisher/useInstagramAnalytics", () => ({ useInstagramAnalytics: (...args: unknown[]) => mocks.analytics(...args) }));
 vi.mock("@/features/instagram-publisher/usePublishedReelsToday", () => ({ usePublishedReelsToday: (...args: unknown[]) => mocks.publishedToday(...args) }));
@@ -40,7 +42,7 @@ function show(section: string) {
     <Route path="/avanca" element={<h1>Dashboard</h1>} />
   </Routes></MemoryRouter></QueryClientProvider>);
 }
-beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockReset().mockResolvedValue({}); mocks.page.mockReset().mockRejectedValue(new Error("sem servidor")); mocks.cancel.mockReset().mockResolvedValue(undefined); mocks.prefs.mockReset().mockResolvedValue(undefined); mocks.counts.mockRejectedValue(new Error("sem servidor")); });
+beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockReset().mockResolvedValue({}); mocks.page.mockReset().mockRejectedValue(new Error("sem servidor")); mocks.cancel.mockReset().mockResolvedValue(undefined); mocks.prefs.mockReset().mockResolvedValue(undefined); mocks.counts.mockRejectedValue(new Error("sem servidor")); mocks.keep.mockReset().mockResolvedValue(true); mocks.monitor.mockReset().mockResolvedValue({ health: [], alerts: [], restricted: [] }); });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); });
 
 describe("Avança — controles dos fluxos existentes", () => {
@@ -161,7 +163,7 @@ describe("Avança — controles dos fluxos existentes", () => {
     fireEvent.change(screen.getByLabelText(/^Vídeos/), { target: { files: [file] } });
     fireEvent.change(screen.getByLabelText(/Legenda principal/), { target: { value: "Publicação de teste" } });
     fireEvent.change(screen.getByLabelText("Quando publicar"), { target: { value: "schedule" } });
-    fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "America/Sao_Paulo" } });
+    fireEvent.change(screen.getByLabelText("Fuso horário"), { target: { value: "America/Sao_Paulo" } });
     fireEvent.change(screen.getByLabelText("Data e hora"), { target: { value: "2030-01-10T12:00" } });
     expect(screen.getByRole("checkbox", { name: /conta_teste/ })).toBeChecked();
     expect(screen.getByRole("button", { name: "Agendar Reel" })).toBeEnabled();
@@ -171,7 +173,44 @@ describe("Avança — controles dos fluxos existentes", () => {
       media_urls: ["storage://visual-qa/test.mp4"], scheduled_at: "2030-01-10T15:00:00.000Z", status: "scheduled",
     })));
     expect(mocks.upload).toHaveBeenCalledWith([file], "visual-qa", expect.any(Function));
+    // The video stays in the library too.
+    expect(mocks.keep.mock.calls).toEqual([[["storage://visual-qa/test.mp4"], "visual-qa", "posts"]]);
     await screen.findByRole("heading", { name: "Agendamentos" });
+  });
+  it("publica o Story mesmo se a biblioteca não guardar o arquivo", async () => {
+    mocks.keep.mockResolvedValue(false);
+    const info = vi.spyOn(toast, "info");
+    onTestFinished(() => info.mockRestore());
+    const { container } = show("stories");
+    await screen.findByText("@conta_teste");
+    fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File(["x"], "s.mp4", { type: "video/mp4" })] } });
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ format: "Story", media_urls: ["storage://visual-qa/test.mp4"] })));
+    expect(mocks.keep).toHaveBeenCalledWith(["storage://visual-qa/test.mp4"], "visual-qa", "stories");
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("não ficou guardado na biblioteca"));
+  });
+  it("diz quais contas têm problema ao verificar todas, e o que fazer em cada uma", async () => {
+    vi.mocked(listAccounts).mockResolvedValue(["a", "b", "c", "d"].map((id) => ({ id, user_id: "visual-qa", username: `conta_${id}` })));
+    onTestFinished(() => { vi.mocked(listAccounts).mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]); });
+    mocks.request.mockImplementation(async (action: string, values: { account_id?: string }) => {
+      if (action === "verify" && values.account_id === "b") throw Object.assign(new Error("Token expirado ou inválido."), { code: "meta_190" });
+      if (action === "verify" && values.account_id === "d") throw Object.assign(new Error("Não foi possível concluir."), { unanswered: true });
+      return {};
+    });
+    // "c" answers, but Instagram refuses its posts.
+    mocks.monitor.mockResolvedValue({ health: [], alerts: [], restricted: [{ account_id: "c", username: "conta_c", restricted_at: "" }, { account_id: "x", username: "alheia", restricted_at: "" }] });
+    show("instagram");
+    const more = await screen.findByRole("button", { name: "Mais ações das contas" });
+    await waitFor(() => expect(screen.getAllByText(/conta_d/).length).toBeGreaterThan(0));
+    fireEvent.keyDown(more, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Verificar saúde das contas" }));
+    const dialog = await screen.findByRole("dialog", { name: "3 contas com problema" }, { timeout: 4000 });
+    expect(dialog).toHaveTextContent("A outra está funcionando.");
+    expect(dialog).toHaveTextContent(/O acesso venceu\. Reconecte a conta\. 1@conta_b/);
+    expect(dialog).toHaveTextContent(/O Instagram está recusando os posts\..*1@conta_c/);
+    expect(dialog).toHaveTextContent(/Não deu para verificar agora\..*1@conta_d/);
+    expect(dialog).not.toHaveTextContent("alheia");
+    expect(within(dialog).getByRole("link", { name: "Reconectar contas" })).toHaveAttribute("href", "/avanca/conectar");
   });
   it("manda o Reel no mesmo horário para as contas conectadas e reenvia só o que faltou", async () => {
     const link = (id: string, off = false) => ({ account_id: id, paused: false, reconnect_required: off }) as Connection;
