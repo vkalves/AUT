@@ -21,6 +21,7 @@ import {
   Layers,
   Code2,
   MoreHorizontal,
+  Search,
   ExternalLink,
   type LucideIcon,
 } from "lucide-react";
@@ -55,6 +56,7 @@ const agoniaSections: NavSection[] = [
     items: [
       { title: "Dashboard", path: "/avanca", icon: LayoutDashboard, exact: true },
       { title: "Modo Fluxo", path: "/avanca/fluxos", icon: Layers },
+      { title: "Explorar nicho", path: "/avanca/explorar", icon: Search },
       { title: "Baixar mídias", path: "/avanca/baixar-midias", icon: Download },
       { title: "Conectar", path: "/avanca/conectar", icon: PlugZap },
       { title: "Meta Developer", path: "/avanca/meta-developer", icon: Code2 },
