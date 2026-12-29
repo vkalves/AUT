@@ -59,15 +59,10 @@ import { RemoveInstagramAccount } from "@/features/instagram-publisher/RemoveIns
 import type { PublisherAccount } from "@/features/instagram-publisher/api";
 import { ConnectAccount } from "@/features/instagram-publisher/ConnectAccount";
 import Flows from "@/features/instagram-publisher/Flows";
-import { useFlowHealth } from "@/features/instagram-publisher/flow-health";
 import { AgoniaAlerts } from "@/components/agonia/AgoniaAlerts";
 import { useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
 import { accountHealthState, healthLabels, monitorRequest } from "@/features/instagram-publisher/monitor";
-import {
-  cancelFlow,
-  deleteFlow,
-  loadFlowData,
-} from "@/features/instagram-publisher/flows-api";
+import { loadFlowData } from "@/features/instagram-publisher/flows-api";
 import {
   cancelAllScheduled,
   cancelPost,
@@ -108,7 +103,7 @@ import { AccountsOrganizer } from "@/features/instagram-publisher/AccountsOrgani
 import { useAccountOrganization } from "@/features/instagram-publisher/useAccountOrganization";
 import type { OrganizerAccount } from "@/features/instagram-publisher/account-organization";
 import "@/features/agonia/agonia.css";
-import { DashboardNext, DashboardNow, DashboardPublications, DashboardRecent, DashboardViewsChart } from "@/features/agonia/DashboardOverview";
+import { DashboardNext, DashboardNoFlow, DashboardPublications, DashboardRecent, DashboardViewsChart } from "@/features/agonia/DashboardOverview";
 import { useDashboardActivity } from "@/features/agonia/dashboard-activity";
 import "@/features/agonia/dashboard.css";
 
@@ -297,8 +292,6 @@ export default function Agonia() {
   }, [countsQuery.data, posts]);
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [cancellingAll, setCancellingAll] = useState(false);
-  const [flowToEnd, setFlowToEnd] = useState<{ id: string; name: string; paused: boolean; pending: number; action: "cancel" | "delete" } | null>(null);
-  const [endingFlow, setEndingFlow] = useState(false);
 
   const photoQueryKey = ["instagram-account-photos", user?.id, accounts.map((a) => a.id).join(",")];
   const [photoRefreshBusy, setPhotoRefreshBusy] = useState(false);
@@ -352,16 +345,6 @@ export default function Agonia() {
       );
     });
   }, [accounts, healthMap, links]);
-
-  const activeFlows = useMemo(
-    () =>
-      flowsQuery.data?.flows.filter(
-        (f) => !f.state || f.state === "active" || f.state === "paused",
-      ) ?? [],
-    [flowsQuery.data?.flows],
-  );
-
-  const flowHealthQuery = useFlowHealth(user?.id, section === "dashboard" && activeFlows.length > 0);
 
   // Settings & Local Persistence
   const [settings, setSettings] = useState(() => loadSettings(user?.id));
@@ -611,17 +594,8 @@ export default function Agonia() {
 
   const activityQuery = useDashboardActivity(user?.id, section === "dashboard", settings.timezone);
   const flowNames = useMemo(() => new Map((flowsQuery.data?.flows ?? []).map((flow) => [flow.id, flow.name])), [flowsQuery.data?.flows]);
+  const noOpenFlow = !!flowsQuery.data && !flowsQuery.data.flows.some((flow) => !flow.state || flow.state === "active" || flow.state === "paused");
   const inviteToConnect = firstConnectionVisit && postsQuery.isSuccess && !posts.length && !accountsQuery.isPending && !accountsQuery.isError && accounts.length === 0;
-  const flowCards = activeFlows.slice(0, 3).map((flow) => {
-    const summary = flowsQuery.data?.report?.flows.find((item) => item.id === flow.id);
-    const jobs = posts.filter((p) => p.flow_id === flow.id);
-    return {
-      flow,
-      published: summary?.published ?? jobs.filter((p) => p.status === "published").length,
-      pending: summary?.pending ?? jobs.filter((p) => p.status === "scheduled").length,
-    };
-  });
-
   // Filtro por modelo e por pasta no Ranking de Contas
   const MODEL_OPTIONS = [
     { id: "all", label: "Todas as contas" },
@@ -1225,22 +1199,9 @@ export default function Agonia() {
             <span className="home-connect-arrow"><ArrowRight aria-hidden="true" /></span>
           </Link>}
 
-          {/* 1. SITUAÇÃO DOS FLUXOS */}
-          {!inviteToConnect && (
-            <DashboardNow
-              flows={flowCards}
-              more={activeFlows.length - flowCards.length}
-              state={flowsQuery.data ? "ready" : flowsQuery.isError ? "error" : "pending"}
-              onRetry={() => void flowsQuery.refetch()}
-              health={flowHealthQuery.data}
-              healthFailed={flowHealthQuery.isError}
-              onRetryHealth={() => void flowHealthQuery.refetch()}
-              accounts={accounts}
-              accountsReady={accountsQuery.isSuccess}
-              queued={stats.scheduled}
-              ending={endingFlow}
-              onEnd={({ flow, pending }, action) => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action })}
-            />
+          {/* 1. SÓ QUANDO NADA ESTÁ PROGRAMADO: os fluxos em si ficam no Modo Fluxo */}
+          {!inviteToConnect && noOpenFlow && (
+            <DashboardNoFlow connect={accountsQuery.isSuccess && !accounts.length} queued={stats.scheduled} />
           )}
 
           {/* 2. NÚMEROS */}
@@ -3292,58 +3253,6 @@ export default function Agonia() {
             </div>
           </div>
         </>
-      )}
-
-      {flowToEnd && (
-        <AlertDialog open onOpenChange={(open) => !open && setFlowToEnd(null)}>
-          <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {flowToEnd.action === "delete" ? "Apagar" : "Cancelar"} {flowToEnd.name ? `o fluxo “${flowToEnd.name}”` : "este fluxo"}?
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {flowToEnd.pending > 0
-                  ? `${flowToEnd.pending.toLocaleString("pt-BR")} envio(s) na fila serão cancelados e as contas param de postar por ele. `
-                  : "As contas param de postar por ele. "}
-                {flowToEnd.action === "delete"
-                  ? "Não é possível desfazer."
-                  : "Um fluxo cancelado não pode ser retomado."}{" "}
-                O que já foi publicado continua no Instagram.
-                {!flowToEnd.paused && " Para só dar um tempo, use “Pausar campanha” no Modo Fluxo."}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Voltar</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                onClick={async () => {
-                  const { id, action } = flowToEnd;
-                  setEndingFlow(true);
-                  try {
-                    await (action === "delete" ? deleteFlow(id) : cancelFlow(id));
-                    await refreshAll();
-                    await flowsQuery.refetch();
-                    toast.success(
-                      action === "delete"
-                        ? "Fluxo apagado com sucesso."
-                        : "Fluxo cancelado e envios pendentes interrompidos.",
-                    );
-                  } catch (error) {
-                    toast.error(
-                      error instanceof Error
-                        ? error.message
-                        : `Não foi possível ${action === "delete" ? "apagar" : "cancelar"} o fluxo.`,
-                    );
-                  } finally {
-                    setEndingFlow(false);
-                  }
-                }}
-              >
-                {flowToEnd.action === "delete" ? "Apagar fluxo" : "Cancelar fluxo"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
       )}
 
       <AlertDialog open={confirmCancelAll} onOpenChange={setConfirmCancelAll}>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,38 +52,17 @@ describe("Avança — controles dos fluxos existentes", () => {
     // 209 jobs in the server plus the scheduled draft, which is not a job.
     expect(await screen.findByText("210 na fila")).toBeInTheDocument();
   });
-  it("resume a saúde do fluxo ativo no Dashboard", async () => {
+  it.each(["active", "paused"] as const)("não mostra no Dashboard um fluxo %s: ele fica só no Modo Fluxo", async (state) => {
     const now = new Date().toISOString();
     vi.mocked(loadFlowData).mockResolvedValueOnce({ media: [], prefs: { user_id: "visual-qa", folders: [], captions: [] }, report: null, followers: {},
-      flows: [{ id: "f", name: "Principal", state: "active", cycle: 1, created_at: now, settings: { accountIds: ["a"], gapMinutes: 60, repeat: "loop", schedule: "gap" } as unknown as FlowInput }] });
-    mocks.request.mockImplementation(async (action: string) => action === "flow_health" ? { checked_at: now, flows: { f: [{ account_id: "a", shared: false, username: null,
-      state: "reconnect", until: null, pending: 3, posted_day: 0, failed_day: 0, last_at: now, last_base: now, next_base: now }] } } : {});
+      flows: [{ id: "f", name: "Principal", state, cycle: 1, created_at: now, settings: { accountIds: ["a"], gapMinutes: 60, repeat: "loop", schedule: "gap" } as unknown as FlowInput }] });
     show("dashboard");
-    const health = await screen.findByRole("region", { name: "Saúde do fluxo Principal" });
-    await waitFor(() => expect(health).toHaveTextContent("Parado: nenhuma conta consegue postar"));
-  });
-  it.each([["Cancelar", "cancel_flow", "não pode ser retomado"], ["Apagar", "delete_flow", "Não é possível desfazer"]])("%s um fluxo no Dashboard só depois de confirmar", async (verb, action, warning) => {
-    const now = new Date().toISOString();
-    vi.mocked(loadFlowData).mockResolvedValueOnce({ media: [], prefs: { user_id: "visual-qa", folders: [], captions: [] }, followers: {},
-      report: { flows: [{ id: "f", published: 791, pending: 18461 }], usage: [] } as unknown as FlowData["report"],
-      flows: [{ id: "f", name: "Principal", state: "active", cycle: 1, created_at: now, settings: { accountIds: ["a"], gapMinutes: 60, repeat: "loop", schedule: "gap" } as unknown as FlowInput }] });
-    const sent = () => mocks.request.mock.calls.filter(([name]) => name === "cancel_flow" || name === "delete_flow");
-    show("dashboard");
-    const open = async () => {
-      fireEvent.keyDown(await screen.findByRole("button", { name: "Mais ações de Principal" }), { key: "Enter" });
-      fireEvent.click(await screen.findByRole("menuitem", { name: `${verb} fluxo` }));
-    };
-    await open();
-    const first = await screen.findByRole("alertdialog", { name: `${verb} o fluxo “Principal”?` });
-    expect(first).toHaveTextContent("18.461 envio(s) na fila serão cancelados");
-    expect(first).toHaveTextContent(warning);
-    fireEvent.click(within(first).getByRole("button", { name: "Voltar" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(sent()).toEqual([]);
-
-    await open();
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: `${verb} fluxo` }));
-    await waitFor(() => expect(sent()).toEqual([[action, { id: "f" }]]));
+    await waitFor(() => expect(loadFlowData).toHaveBeenCalled());
+    await screen.findByText("Próximas postagens");
+    await act(async () => {});
+    expect(screen.queryByText("Principal")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Situação dos fluxos" })).not.toBeInTheDocument();
+    expect(mocks.request.mock.calls.some(([name]) => name === "flow_health")).toBe(false);
   });
   it("mostra em Agendamentos o total da fila, não o tamanho da lista carregada", async () => {
     mocks.counts.mockResolvedValue({ scheduled: 17350, scheduled_today: 498, queued_accounts: 83, published: 0, published_today: 0, failed: 0, cancelled: 0 });
@@ -152,16 +131,17 @@ describe("Avança — controles dos fluxos existentes", () => {
     let finish: (data: FlowData) => void = () => {};
     vi.mocked(loadFlowData).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     show("dashboard");
-    const now = within(await screen.findByRole("region", { name: "Situação dos fluxos" }));
-    expect(now.getByText("Verificando seus fluxos…")).toBeInTheDocument();
+    await screen.findByText("Próximas postagens");
+    expect(screen.queryByText("Nenhum fluxo ativo")).not.toBeInTheDocument();
     finish({ media: [], prefs: { user_id: "visual-qa", folders: [], captions: [] }, report: null, followers: {}, flows: [] });
-    expect(await now.findByRole("heading", { name: "Nenhum fluxo ativo" })).toBeInTheDocument();
-    expect(now.getByRole("link", { name: "Criar fluxo" })).toHaveAttribute("href", "/avanca/fluxos");
+    expect(await screen.findByRole("heading", { name: "Nenhum fluxo ativo" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Criar fluxo" })).toHaveAttribute("href", "/avanca/fluxos");
   });
   it("não diz que falta fluxo quando a consulta dos fluxos falhou", async () => {
     vi.mocked(loadFlowData).mockRejectedValueOnce(new Error("sem rede"));
     show("dashboard");
-    expect(await screen.findByText(/Não foi possível carregar seus fluxos agora/)).toBeInTheDocument();
+    await screen.findByText("Próximas postagens");
+    await act(async () => {});
     expect(screen.queryByText("Nenhum fluxo ativo")).not.toBeInTheDocument();
   });
   it("mostra as métricas que já chegaram enquanto as outras contas respondem", async () => {

@@ -27,7 +27,7 @@ O endpoint `instagram-reel-import` exige JWT válido e conta aprovada. URLs de e
 
 ## Dashboard
 
-A situação do fluxo aparece no topo. Sem fluxo ativo nem pausado, a tela diz isso e leva a criar um.
+Os fluxos ativos e pausados aparecem só no Modo Fluxo. O Dashboard fala de fluxo apenas quando não há nenhum ativo nem pausado, e leva a criar um.
 
 - Publicadas, falhas, o que ainda sai hoje e as próximas rodadas vêm de `ig_dashboard_activity` (ação `dashboard_activity`), no fuso das configurações. As listas da tela só trazem as primeiras linhas e não servem para contar.
 - As próximas rodadas e o "ainda hoje" ignoram fluxos pausados e contas pausadas ou a reconectar.
@@ -35,7 +35,7 @@ A situação do fluxo aparece no topo. Sem fluxo ativo nem pausado, a tela diz i
 
 ## Saúde do fluxo
 
-Em **Campanhas**, cada fluxo ativo ou pausado mostra se está tudo certo, quantas contas estão prontas, a última rodada, a próxima postagem e o total das últimas 24 horas. O Dashboard repete o resumo em uma linha.
+Em **Campanhas**, cada fluxo ativo ou pausado mostra se está tudo certo, quantas contas estão prontas, a última rodada, a próxima postagem e o total das últimas 24 horas.
 
 - A situação de cada conta vem de `ig_flow_health` (ação `flow_health`) e segue `ig_flow_destination_ready`, a regra que o robô usa antes de postar.
 - Uma conta aparece como atrasada quando passa 45 minutos do horário seguinte ao da última postagem dela (somando o descanso entre lotes).
