@@ -1,12 +1,9 @@
 import { useState } from "react";
 import { MediaPreview } from "@/features/instagram-publisher/MediaPreview";
-import { AlertTriangle, ArrowRight, Ban, BarChart3, CalendarClock, Check, Film, MoreHorizontal, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, ArrowRight, BarChart3, CalendarClock, Check, Film, Zap } from "lucide-react";
 import { Link } from "react-router-dom";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Post } from "@/features/instagram-publisher/model";
-import type { Flow } from "@/features/instagram-publisher/flows-api";
-import { FlowHealthPanel } from "@/features/instagram-publisher/FlowHealthPanel";
-import { flowMoment, type FlowHealthReport } from "@/features/instagram-publisher/flow-health";
+import { flowMoment } from "@/features/instagram-publisher/flow-health";
 import { healthLabels, type AccountAlert } from "@/features/instagram-publisher/monitor";
 import type { AnalyticsReport } from "@/features/instagram-publisher/useInstagramAnalytics";
 import {
@@ -89,79 +86,20 @@ export function DashboardViewsChart({ report, accountIds }: { report?: Analytics
   );
 }
 
-export type FlowCard = { flow: Flow; published: number; pending: number };
-
-/** The first thing to read: is anything going out by itself, and does it need the person? */
-export function DashboardNow({ flows, more, state, onRetry, health, healthFailed, onRetryHealth, accounts, accountsReady, queued, ending, onEnd }: {
-  flows: FlowCard[];
-  more: number;
-  state: "pending" | "error" | "ready";
-  onRetry: () => void;
-  health?: FlowHealthReport;
-  healthFailed: boolean;
-  onRetryHealth: () => void;
-  accounts: { id: string; username: string }[];
-  accountsReady: boolean;
-  queued: number;
-  ending: boolean;
-  onEnd: (card: FlowCard, action: "cancel" | "delete") => void;
-}) {
-  if (!flows.length) {
-    const connect = accountsReady && !accounts.length;
-    return (
-      <section className={`home-card home-now${state === "ready" ? " is-empty" : ""}`} aria-label="Situação dos fluxos">
-        {state === "pending" ? <p className="home-muted" role="status">Verificando seus fluxos…</p> : state === "error" ? (
-          <p className="home-muted" role="alert">Não foi possível carregar seus fluxos agora. <button type="button" className="home-text-btn" onClick={onRetry}>Tentar novamente</button></p>
-        ) : <>
-          <span className="home-now-icon"><AlertTriangle aria-hidden="true" /></span>
-          <div>
-            <h2>{connect ? "Nenhuma conta conectada" : "Nenhum fluxo ativo"}</h2>
-            <p>
-              {connect ? "Conecte uma conta do Instagram para começar a programar seus vídeos."
-                : "Você não tem fluxo ativo nem pausado. Crie um para programar os vídeos da biblioteca nas suas contas."}
-              {!connect && queued > 0 && ` ${queued === 1 ? "A publicação que já está" : `As ${number.format(queued)} publicações que já estão`} na fila ${queued === 1 ? "continua programada" : "continuam programadas"}.`}
-            </p>
-          </div>
-          <Link className="home-btn is-primary" to={connect ? "/avanca/conectar" : "/avanca/fluxos"}>{connect ? "Conectar conta" : "Criar fluxo"}</Link>
-        </>}
-      </section>
-    );
-  }
+/** Only when nothing goes out by itself: the flows themselves are in the Modo Fluxo screen. */
+export function DashboardNoFlow({ connect, queued }: { connect: boolean; queued: number }) {
   return (
-    <section className="home-card home-now" aria-label="Situação dos fluxos">
-      {flows.map((card) => {
-        const { flow, published, pending } = card;
-        const slots = flow.settings.slots?.length ?? 0;
-        return (
-          <article key={flow.id} className="home-flow">
-            <div className="home-flow-head">
-              <h2>{flow.name || "Fluxo sem nome"}</h2>
-              <span className={`badge ${flow.state === "paused" ? "badge-yellow" : "badge-green"}`}>{flow.state === "paused" ? "Pausado" : "Ativo"}</span>
-              <p>
-                {flow.settings.schedule === "slots" ? `${slots} ${slots === 1 ? "horário" : "horários"} por dia` : `a cada ${flow.settings.gapMinutes || 60} min`}
-                {flow.settings.repeat === "loop" && ` · ciclo ${flow.cycle || 1}`}
-                {` · ${number.format(published)} publicados`}
-                {flows.length > 1 && ` · ${number.format(pending)} na fila`}
-              </p>
-              <div className="home-flow-actions">
-                <Link className="home-flow-open" to="/avanca/fluxos">Abrir fluxo <ArrowRight aria-hidden="true" /></Link>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button type="button" disabled={ending} aria-label={`Mais ações de ${flow.name || "Fluxo sem nome"}`} title="Mais ações"><MoreHorizontal aria-hidden="true" /></button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => onEnd(card, "cancel")}><Ban size={14} aria-hidden="true" /> Cancelar fluxo</DropdownMenuItem>
-                    <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onEnd(card, "delete")}><Trash2 size={14} aria-hidden="true" /> Apagar fluxo</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-            <FlowHealthPanel compact={flows.length > 1 ? "line" : "problems"} flow={flow} rows={health && (health.flows[flow.id] ?? [])} accounts={accounts}
-              checkedAt={health?.checked_at} failed={healthFailed} onRetry={onRetryHealth} />
-          </article>
-        );
-      })}
-      {more > 0 && <Link className="home-text-btn" to="/avanca/fluxos">e mais {more} {more === 1 ? "fluxo" : "fluxos"}</Link>}
+    <section className="home-card home-noflow" aria-label="Situação dos fluxos">
+      <span className="home-noflow-icon"><AlertTriangle aria-hidden="true" /></span>
+      <div>
+        <h2>{connect ? "Nenhuma conta conectada" : "Nenhum fluxo ativo"}</h2>
+        <p>
+          {connect ? "Conecte uma conta do Instagram para começar a programar seus vídeos."
+            : "Você não tem fluxo ativo nem pausado. Crie um para programar os vídeos da biblioteca nas suas contas."}
+          {!connect && queued > 0 && ` ${queued === 1 ? "A publicação que já está" : `As ${number.format(queued)} publicações que já estão`} na fila ${queued === 1 ? "continua programada" : "continuam programadas"}.`}
+        </p>
+      </div>
+      <Link className="home-btn is-primary" to={connect ? "/avanca/conectar" : "/avanca/fluxos"}>{connect ? "Conectar conta" : "Criar fluxo"}</Link>
     </section>
   );
 }

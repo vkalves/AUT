@@ -42,6 +42,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { AccountChecklist } from "@/features/agonia/AccountChecklist";
+import { UnsentPosts, type Unsent } from "@/features/agonia/UnsentPosts";
+import { planPosts, sendPosts, type PlannedPost } from "@/features/agonia/send-posts";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -59,21 +62,17 @@ import { RemoveInstagramAccount } from "@/features/instagram-publisher/RemoveIns
 import type { PublisherAccount } from "@/features/instagram-publisher/api";
 import { ConnectAccount } from "@/features/instagram-publisher/ConnectAccount";
 import Flows from "@/features/instagram-publisher/Flows";
-import { useFlowHealth } from "@/features/instagram-publisher/flow-health";
 import { AgoniaAlerts } from "@/components/agonia/AgoniaAlerts";
 import { useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
 import { accountHealthState, healthLabels, monitorRequest } from "@/features/instagram-publisher/monitor";
-import {
-  cancelFlow,
-  deleteFlow,
-  loadFlowData,
-} from "@/features/instagram-publisher/flows-api";
+import { loadFlowData } from "@/features/instagram-publisher/flows-api";
 import {
   cancelAllScheduled,
   cancelPost,
   connections,
   queueCounts,
   listAccounts,
+  listFailedPosts,
   listQueuePosts,
   publisherRequest,
   savePost,
@@ -91,7 +90,6 @@ import {
 import type { Post } from "@/features/instagram-publisher/model";
 import {
   TIMEZONES,
-  buildSchedule,
   clampInterval,
   groupAccountsByFolder,
   loadAccountMeta,
@@ -108,7 +106,7 @@ import { AccountsOrganizer } from "@/features/instagram-publisher/AccountsOrgani
 import { useAccountOrganization } from "@/features/instagram-publisher/useAccountOrganization";
 import type { OrganizerAccount } from "@/features/instagram-publisher/account-organization";
 import "@/features/agonia/agonia.css";
-import { DashboardNext, DashboardNow, DashboardPublications, DashboardRecent, DashboardViewsChart } from "@/features/agonia/DashboardOverview";
+import { DashboardNext, DashboardNoFlow, DashboardPublications, DashboardRecent, DashboardViewsChart } from "@/features/agonia/DashboardOverview";
 import { useDashboardActivity } from "@/features/agonia/dashboard-activity";
 import "@/features/agonia/dashboard.css";
 
@@ -297,8 +295,6 @@ export default function Agonia() {
   }, [countsQuery.data, posts]);
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [cancellingAll, setCancellingAll] = useState(false);
-  const [flowToEnd, setFlowToEnd] = useState<{ id: string; name: string; paused: boolean; pending: number; action: "cancel" | "delete" } | null>(null);
-  const [endingFlow, setEndingFlow] = useState(false);
 
   const photoQueryKey = ["instagram-account-photos", user?.id, accounts.map((a) => a.id).join(",")];
   const [photoRefreshBusy, setPhotoRefreshBusy] = useState(false);
@@ -353,16 +349,6 @@ export default function Agonia() {
     });
   }, [accounts, healthMap, links]);
 
-  const activeFlows = useMemo(
-    () =>
-      flowsQuery.data?.flows.filter(
-        (f) => !f.state || f.state === "active" || f.state === "paused",
-      ) ?? [],
-    [flowsQuery.data?.flows],
-  );
-
-  const flowHealthQuery = useFlowHealth(user?.id, section === "dashboard" && activeFlows.length > 0);
-
   // Settings & Local Persistence
   const [settings, setSettings] = useState(() => loadSettings(user?.id));
   const metaConfig = useQuery({ queryKey: ["meta-apps", user?.id],
@@ -411,6 +397,7 @@ export default function Agonia() {
   const [reelAccountIds, setReelAccountIds] = useState<string[]>([]);
   const [reelBusy, setReelBusy] = useState(false);
   const [reelProgress, setReelProgress] = useState("");
+  const [unsentReels, setUnsentReels] = useState<Unsent | null>(null);
 
   // Stories Composer state
   const [storyFile, setStoryFile] = useState<File | null>(null);
@@ -419,6 +406,8 @@ export default function Agonia() {
   const [storyScheduledAt, setStoryScheduledAt] = useState(defaultDateTimeLocal);
   const [storyAccountIds, setStoryAccountIds] = useState<string[]>([]);
   const [storyBusy, setStoryBusy] = useState(false);
+  const [storyProgress, setStoryProgress] = useState("");
+  const [unsentStories, setUnsentStories] = useState<Unsent | null>(null);
 
   // Scheduled & Published filters/pagination
   const [schedFolderFilter, setSchedFolderFilter] = useState("*");
@@ -432,6 +421,11 @@ export default function Agonia() {
   const [pubFormatFilter, setPubFormatFilter] = useState("all");
   const [pubSearch, setPubSearch] = useState("");
   const [pubPage, setPubPage] = useState(1);
+  const failedQuery = useQuery({
+    queryKey: ["instagram-publisher", user?.id, "failed"],
+    queryFn: () => listFailedPosts(user!.id),
+    enabled: !!user && section === "reels" && pubTab === "failed",
+  });
 
   // Diagnostic Reel Test state
   const [diagAccountId, setDiagAccountId] = useState("");
@@ -601,6 +595,17 @@ export default function Agonia() {
     [accounts, accountMeta, allKnownFolders],
   );
 
+  // A post to a disconnected account is refused, so these cannot be chosen.
+  const disconnected = useMemo(() => new Set(links.filter((link) => link.reconnect_required).map((link) => link.account_id)), [links]);
+  const reelTargets = accounts.map((a) => a.id).filter((id) => reelAccountIds.includes(id) && !disconnected.has(id));
+  const storyTargets = accounts.map((a) => a.id).filter((id) => storyAccountIds.includes(id) && !disconnected.has(id));
+  const reachable = accounts.filter((a) => !disconnected.has(a.id)).map((a) => a.id);
+
+  const reelCount = reelMode === "repeat" ? Math.max(1, Math.min(20, reelRepeatCount)) : reelVideos.length;
+  const reelFirst = reelMode === "schedule" ? "no horário marcado" : "agora";
+  const reelPlan = `${reelCount} ${reelCount === 1 ? "vídeo" : "vídeos"} em ${reelTargets.length} ${reelTargets.length === 1 ? "conta" : "contas"}: ${
+    reelCount === 1 ? `sai ${reelFirst} em todas` : `o primeiro sai ${reelFirst} em todas, os outros ${reelInterval > 0 ? `a cada ${reelInterval} min` : "logo em seguida"}`}.`;
+
   const stats = useMemo(() => {
     return {
       connected: accounts.length,
@@ -611,17 +616,8 @@ export default function Agonia() {
 
   const activityQuery = useDashboardActivity(user?.id, section === "dashboard", settings.timezone);
   const flowNames = useMemo(() => new Map((flowsQuery.data?.flows ?? []).map((flow) => [flow.id, flow.name])), [flowsQuery.data?.flows]);
+  const noOpenFlow = !!flowsQuery.data && !flowsQuery.data.flows.some((flow) => !flow.state || flow.state === "active" || flow.state === "paused");
   const inviteToConnect = firstConnectionVisit && postsQuery.isSuccess && !posts.length && !accountsQuery.isPending && !accountsQuery.isError && accounts.length === 0;
-  const flowCards = activeFlows.slice(0, 3).map((flow) => {
-    const summary = flowsQuery.data?.report?.flows.find((item) => item.id === flow.id);
-    const jobs = posts.filter((p) => p.flow_id === flow.id);
-    return {
-      flow,
-      published: summary?.published ?? jobs.filter((p) => p.status === "published").length,
-      pending: summary?.pending ?? jobs.filter((p) => p.status === "scheduled").length,
-    };
-  });
-
   // Filtro por modelo e por pasta no Ranking de Contas
   const MODEL_OPTIONS = [
     { id: "all", label: "Todas as contas" },
@@ -990,13 +986,43 @@ export default function Agonia() {
     );
   }
 
+  // Leaving now would drop the accounts still being scheduled.
+  const sending = reelBusy || storyBusy;
+  useEffect(() => {
+    if (!sending) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [sending]);
+
+  /** Schedules what it can; what is left stays on the screen to be sent again. */
+  async function deliver(planned: PlannedPost[], before: Unsent | null, progress: (text: string) => void, keep: (left: Unsent | null) => void) {
+    const { sent, unsent } = await sendPosts(planned, savePost, {
+      onProgress: (done, total) => progress(`Agendando ${done} de ${total}…`),
+    });
+    await refreshAll();
+    const left = [...before?.items ?? [], ...unsent];
+    keep(left.length ? { sent: (before?.sent ?? 0) + sent, items: left } : null);
+    if (unsent.length) {
+      toast.warning(`${unsent.length} ${unsent.length === 1 ? "post não foi agendado" : "posts não foram agendados"}. Veja o motivo na tela.`);
+      return;
+    }
+    toast.success(`${sent} ${sent === 1 ? "post enviado" : "posts enviados"} para a fila de publicação.`);
+    navigate("/avanca/scheduled");
+  }
+
+  /** When the first video goes out. A chosen time that has passed is refused before any upload. */
+  function startTime(chosen: boolean, local: string, timezone: string) {
+    if (!chosen) return Date.now();
+    const start = Date.parse(localToUtcIso(local, timezone));
+    if (start <= Date.now()) throw new Error("Escolha um horário futuro.");
+    return start;
+  }
+
   async function handlePublishReels(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
-    const targets = accounts
-      .map((a) => a.id)
-      .filter((id) => reelAccountIds.includes(id));
-    if (!targets.length) {
+    if (!reelTargets.length) {
       toast.error("Selecione ao menos uma conta de destino.");
       return;
     }
@@ -1007,57 +1033,23 @@ export default function Agonia() {
 
     setReelBusy(true);
     try {
+      const startMs = startTime(reelMode === "schedule", reelScheduledAt, reelTimezone);
       const urls = await uploadMedia(reelVideos, user.id, setReelProgress);
       const coverUrl = reelCover
         ? (await uploadMedia([reelCover], user.id, setReelProgress))[0] ?? null
         : null;
-      const startIso =
-        reelMode === "schedule"
-          ? localToUtcIso(reelScheduledAt, reelTimezone)
-          : new Date(Date.now() + 15_000).toISOString();
-      const captions = parseCaptionVariants(reelCaption, reelVariants);
-      const stepMs = clampInterval(reelInterval) * 60_000;
-      const startMs = Date.parse(startIso);
-
-      const videosToPublish =
-        reelMode === "repeat"
-          ? Array.from(
-              { length: Math.max(1, Math.min(20, reelRepeatCount)) },
-              (_, i) => urls[i % urls.length],
-            )
-          : urls;
-
-      let jobIndex = 0;
-      for (let vIdx = 0; vIdx < videosToPublish.length; vIdx++) {
-        const mediaUrl = videosToPublish[vIdx];
-        for (let aIdx = 0; aIdx < targets.length; aIdx++) {
-          const accountId = targets[aIdx];
-          const chosenCaption = captions[jobIndex % captions.length] || "";
-          const scheduledAt = new Date(
-            startMs + jobIndex * stepMs,
-          ).toISOString();
-          await savePost({
-            id: crypto.randomUUID(),
-            user_id: user.id,
-            account_id: accountId,
-            format: "Reel",
-            caption: chosenCaption,
-            media_urls: [mediaUrl],
-            ...(coverUrl ? { cover_url: coverUrl } : {}),
-            scheduled_at: scheduledAt,
-            status: "scheduled",
-          });
-          jobIndex += 1;
-        }
-      }
-
-      await refreshAll();
+      const planned = planPosts({
+        userId: user.id, format: "Reel", accountIds: reelTargets, coverUrl,
+        mediaUrls: reelMode === "repeat"
+          ? Array.from({ length: Math.max(1, Math.min(20, reelRepeatCount)) }, (_, i) => urls[i % urls.length])
+          : urls,
+        captions: parseCaptionVariants(reelCaption, reelVariants),
+        // The upload takes a while: the interval counts from the moment the first one can go.
+        startMs: Math.max(startMs, Date.now()), intervalMinutes: reelInterval,
+      });
       setReelVideos([]);
       setReelCover(null);
-      toast.success(
-        `${jobIndex} Reel(s) enviado(s) para a fila de publicação oficial!`,
-      );
-      navigate("/avanca/scheduled");
+      await deliver(planned, unsentReels, setReelProgress, setUnsentReels);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Não foi possível agendar o Reel.",
@@ -1071,10 +1063,7 @@ export default function Agonia() {
   async function handlePublishStories(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
-    const targets = accounts
-      .map((a) => a.id)
-      .filter((id) => storyAccountIds.includes(id));
-    if (!targets.length) {
+    if (!storyTargets.length) {
       toast.error("Selecione ao menos uma conta para o Story.");
       return;
     }
@@ -1085,30 +1074,13 @@ export default function Agonia() {
 
     setStoryBusy(true);
     try {
-      const urls = await uploadMedia([storyFile], user.id);
-      const startIso =
-        storyMode === "schedule"
-          ? localToUtcIso(storyScheduledAt, storyTimezone)
-          : new Date(Date.now() + 15_000).toISOString();
-      const schedule = buildSchedule(targets, startIso, settings.intervalMinutes);
-
-      for (const item of schedule) {
-        await savePost({
-          id: crypto.randomUUID(),
-          user_id: user.id,
-          account_id: item.accountId,
-          format: "Story",
-          caption: "",
-          media_urls: urls,
-          scheduled_at: item.scheduledAt,
-          status: "scheduled",
-        });
-      }
-
-      await refreshAll();
+      const startMs = startTime(storyMode === "schedule", storyScheduledAt, storyTimezone);
+      const planned = planPosts({
+        userId: user.id, format: "Story", accountIds: storyTargets,
+        mediaUrls: await uploadMedia([storyFile], user.id, setStoryProgress), startMs, intervalMinutes: 0,
+      });
       setStoryFile(null);
-      toast.success(`Story enviado para ${schedule.length} conta(s)!`);
-      navigate("/avanca/scheduled");
+      await deliver(planned, unsentStories, setStoryProgress, setUnsentStories);
     } catch (err) {
       toast.error(
         err instanceof Error
@@ -1117,6 +1089,17 @@ export default function Agonia() {
       );
     } finally {
       setStoryBusy(false);
+      setStoryProgress("");
+    }
+  }
+
+  async function retryUnsent(left: Unsent, busy: (value: boolean) => void, progress: (text: string) => void, keep: (value: Unsent | null) => void) {
+    busy(true);
+    try {
+      await deliver(left.items.map((item) => item.post), { sent: left.sent, items: [] }, progress, keep);
+    } finally {
+      busy(false);
+      progress("");
     }
   }
 
@@ -1225,22 +1208,9 @@ export default function Agonia() {
             <span className="home-connect-arrow"><ArrowRight aria-hidden="true" /></span>
           </Link>}
 
-          {/* 1. SITUAÇÃO DOS FLUXOS */}
-          {!inviteToConnect && (
-            <DashboardNow
-              flows={flowCards}
-              more={activeFlows.length - flowCards.length}
-              state={flowsQuery.data ? "ready" : flowsQuery.isError ? "error" : "pending"}
-              onRetry={() => void flowsQuery.refetch()}
-              health={flowHealthQuery.data}
-              healthFailed={flowHealthQuery.isError}
-              onRetryHealth={() => void flowHealthQuery.refetch()}
-              accounts={accounts}
-              accountsReady={accountsQuery.isSuccess}
-              queued={stats.scheduled}
-              ending={endingFlow}
-              onEnd={({ flow, pending }, action) => setFlowToEnd({ id: flow.id, name: flow.name, paused: flow.state === "paused", pending, action })}
-            />
+          {/* 1. SÓ QUANDO NADA ESTÁ PROGRAMADO: os fluxos em si ficam no Modo Fluxo */}
+          {!inviteToConnect && noOpenFlow && (
+            <DashboardNoFlow connect={accountsQuery.isSuccess && !accounts.length} queued={stats.scheduled} />
           )}
 
           {/* 2. NÚMEROS */}
@@ -1689,6 +1659,11 @@ export default function Agonia() {
             </div>
           </header>
 
+          {unsentReels && (
+            <UnsentPosts unsent={unsentReels} accounts={accountNames} busy={reelBusy} onDismiss={() => setUnsentReels(null)}
+              onRetry={() => void retryUnsent(unsentReels, setReelBusy, setReelProgress, setUnsentReels)} />
+          )}
+
           <form onSubmit={handlePublishReels} className="reel-composer">
             <div className="reel-composer-layout">
               <div className="reel-composer-main">
@@ -1913,14 +1888,10 @@ export default function Agonia() {
                       type="button"
                       className="link"
                       onClick={() =>
-                        setReelAccountIds(
-                          reelAccountIds.length === accounts.length
-                            ? []
-                            : accounts.map((a) => a.id),
-                        )
+                        setReelAccountIds(reelTargets.length === reachable.length ? [] : reachable)
                       }
                     >
-                      {reelAccountIds.length === accounts.length
+                      {reelTargets.length === reachable.length
                         ? "Desmarcar todas"
                         : "Selecionar todas"}
                     </button>
@@ -1947,80 +1918,16 @@ export default function Agonia() {
 
                   <div className="field">
                     <p className="muted reel-accounts-count">
-                      {reelAccountIds.length} de {accounts.length} conta(s)
+                      {reelTargets.length} de {accounts.length} conta(s)
                       selecionadas
                     </p>
-                    {accounts.length === 0 ? (
-                      <div className="empty">Nenhuma conta conectada.</div>
-                    ) : (
-                      <div className="account-folders">
-                        {accountFolderGroups.map((group) => {
-                          const groupIds = group.accounts.map((a) => a.id);
-                          const selectedInGroup = groupIds.filter((id) =>
-                            reelAccountIds.includes(id),
-                          ).length;
-                          const allSelectedInGroup =
-                            groupIds.length > 0 && selectedInGroup === groupIds.length;
-                          return (
-                            <div
-                              key={group.folder || "__no_folder__"}
-                              className="account-folder"
-                            >
-                              <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
-                                <span className="flex items-center gap-1.5 text-xs font-medium text-white/90">
-                                  <Folder size={13} className="text-emerald-400" />
-                                  {group.label}{" "}
-                                  <small className="text-muted-foreground">
-                                    ({selectedInGroup}/{group.accounts.length})
-                                  </small>
-                                </span>
-                                <button
-                                  type="button"
-                                  className="link text-xs"
-                                  aria-label={`${allSelectedInGroup ? "Desmarcar pasta" : "Selecionar pasta"} ${group.label}`}
-                                  onClick={() =>
-                                    setReelAccountIds((prev) =>
-                                      allSelectedInGroup
-                                        ? prev.filter((id) => !groupIds.includes(id))
-                                        : [...new Set([...prev, ...groupIds])],
-                                    )
-                                  }
-                                >
-                                  {allSelectedInGroup
-                                    ? "Desmarcar"
-                                    : "Selecionar"}
-                                </button>
-                              </div>
-                              <div className="account-folder-list">
-                                {group.accounts.map((acc) => {
-                                  const checked = reelAccountIds.includes(acc.id);
-                                  const model = accountMeta[acc.id]?.modelName;
-                                  return (
-                                    <label key={acc.id} className="account-option">
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={(e) =>
-                                          setReelAccountIds((prev) =>
-                                            e.target.checked
-                                              ? [...prev, acc.id]
-                                              : prev.filter((id) => id !== acc.id),
-                                          )
-                                        }
-                                      />
-                                      <span>
-                                        <strong>@{acc.username}</strong>
-                                        {model && <small>{model}</small>}
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                    <AccountChecklist
+                      groups={accountFolderGroups}
+                      selected={reelAccountIds}
+                      disconnected={disconnected}
+                      note={(id) => accountMeta[id]?.modelName}
+                      onChange={setReelAccountIds}
+                    />
                   </div>
                 </section>
 
@@ -2030,7 +1937,7 @@ export default function Agonia() {
                       ? reelProgress
                       : reelVideos.length === 0
                         ? "Escolha o vídeo para continuar."
-                        : `${reelVideos.length} ${reelVideos.length === 1 ? "vídeo" : "vídeos"} em ${reelAccountIds.length} ${reelAccountIds.length === 1 ? "conta" : "contas"}${reelMode === "sequence" ? `: o primeiro sai agora, os outros a cada ${reelInterval} min` : ""}`}
+                        : reelPlan}
                   </p>
                   <button
                     type="submit"
@@ -2038,7 +1945,7 @@ export default function Agonia() {
                     disabled={
                       reelBusy ||
                       reelVideos.length === 0 ||
-                      reelAccountIds.length === 0
+                      reelTargets.length === 0
                     }
                   >
                     {reelBusy ? (
@@ -2047,7 +1954,7 @@ export default function Agonia() {
                       <Play className="h-4 w-4" />
                     )}
                     {reelMode === "sequence"
-                      ? `Iniciar sequência (${reelVideos.length * reelAccountIds.length})`
+                      ? `Iniciar sequência (${reelVideos.length * reelTargets.length})`
                       : reelMode === "schedule"
                         ? "Agendar Reel"
                         : "Publicar agora"}
@@ -2068,6 +1975,11 @@ export default function Agonia() {
               <h1 className="page-title">Novo Story</h1>
             </div>
           </header>
+
+          {unsentStories && (
+            <UnsentPosts unsent={unsentStories} accounts={accountNames} busy={storyBusy} onDismiss={() => setUnsentStories(null)}
+              onRetry={() => void retryUnsent(unsentStories, setStoryBusy, setStoryProgress, setUnsentStories)} />
+          )}
 
           <div className="stories-layout">
             <main>
@@ -2096,93 +2008,23 @@ export default function Agonia() {
 
                 <div className="panel">
                   <div className="panel-header">
-                    <h2 className="panel-title">Contas <span className="muted">{storyAccountIds.length} de {accounts.length}</span></h2>
-                        <button
-                          type="button"
-                          className="link"
-                          onClick={() =>
-                            setStoryAccountIds(
-                              storyAccountIds.length === accounts.length
-                                ? []
-                                : accounts.map((a) => a.id),
-                            )
-                          }
-                        >
-                          {storyAccountIds.length === accounts.length
-                            ? "Desmarcar todas"
-                            : "Selecionar todas"}
-                        </button>
+                    <h2 className="panel-title">Contas <span className="muted">{storyTargets.length} de {accounts.length}</span></h2>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => setStoryAccountIds(storyTargets.length === reachable.length ? [] : reachable)}
+                    >
+                      {storyTargets.length === reachable.length ? "Desmarcar todas" : "Selecionar todas"}
+                    </button>
                   </div>
-                      <div className="stories-account-panel">
-                        {accounts.length === 0 ? (
-                          <div className="empty">Nenhuma conta conectada.</div>
-                        ) : (
-                          <div
-                            className="account-folders"
-                          >
-                            {accountFolderGroups.map((group) => {
-                              const groupIds = group.accounts.map((a) => a.id);
-                              const selectedInGroup = groupIds.filter((id) =>
-                                storyAccountIds.includes(id),
-                              ).length;
-                              const allSelectedInGroup =
-                                groupIds.length > 0 && selectedInGroup === groupIds.length;
-                              return (
-                                <div
-                                  key={group.folder || "__no_folder__"}
-                                  className="account-folder"
-                                >
-                                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
-                                    <span className="flex items-center gap-1.5 text-xs font-medium text-white/90">
-                                      <Folder size={13} className="text-emerald-400" />
-                                      {group.label}{" "}
-                                      <small className="text-muted-foreground">
-                                        ({selectedInGroup}/{group.accounts.length})
-                                      </small>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="link text-xs"
-                                      aria-label={`${allSelectedInGroup ? "Desmarcar pasta" : "Selecionar pasta"} ${group.label}`}
-                                      onClick={() =>
-                                        setStoryAccountIds((prev) =>
-                                          allSelectedInGroup
-                                            ? prev.filter((id) => !groupIds.includes(id))
-                                            : [...new Set([...prev, ...groupIds])],
-                                        )
-                                      }
-                                    >
-                                      {allSelectedInGroup
-                                        ? "Desmarcar"
-                                        : "Selecionar"}
-                                    </button>
-                                  </div>
-                                  <div className="account-folder-list">
-                                    {group.accounts.map((acc) => (
-                                      <label key={acc.id} className="account-option">
-                                        <input
-                                          type="checkbox"
-                                          checked={storyAccountIds.includes(acc.id)}
-                                          onChange={(e) =>
-                                            setStoryAccountIds((prev) =>
-                                              e.target.checked
-                                                ? [...prev, acc.id]
-                                                : prev.filter((id) => id !== acc.id),
-                                            )
-                                          }
-                                        />
-                                        <span>
-                                          <strong>@{acc.username}</strong>
-                                        </span>
-                                      </label>
-                                    ))}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
+                  <div className="stories-account-panel">
+                    <AccountChecklist
+                      groups={accountFolderGroups}
+                      selected={storyAccountIds}
+                      disconnected={disconnected}
+                      onChange={setStoryAccountIds}
+                    />
+                  </div>
                 </div>
 
                 <div className="panel stories-send">
@@ -2248,15 +2090,18 @@ export default function Agonia() {
                         />
                       </div>
                     )}
+                  <p className="field-help">
+                    {storyProgress || `Sai ${storyMode === "schedule" ? "no horário marcado" : "agora"} em todas as contas escolhidas.`}
+                  </p>
                   <button
                     type="submit"
                     className="button button-primary"
                     disabled={
-                      storyBusy || !storyFile || storyAccountIds.length === 0
+                      storyBusy || !storyFile || storyTargets.length === 0
                     }
                   >
                     {storyBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-                    Publicar Story em {storyAccountIds.length} conta(s)
+                    {storyMode === "schedule" ? "Agendar" : "Publicar"} Story em {storyTargets.length} conta(s)
                   </button>
                   </div>
                 </div>
@@ -2667,7 +2512,8 @@ export default function Agonia() {
 
           {(() => {
             const term = pubSearch.trim().toLowerCase();
-            const filtered = posts
+            const listed = pubTab === "failed" ? failedQuery.data ?? posts : posts;
+            const filtered = listed
               .filter((p) => {
                 if (pubTab === "all" && p.status === "cancelled") return false;
                 if (pubTab === "scheduled" && p.status !== "scheduled" && p.status !== "processing") return false;
@@ -2699,6 +2545,8 @@ export default function Agonia() {
                 return tb - ta;
               });
 
+            const partial = !!countsQuery.data && (pubTab === "failed" ? !failedQuery.data && totals.failed > filtered.length
+              : totals.active + totals.cancelled > posts.length);
             const pageSize = 25;
             const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
             const safePage = Math.min(pubPage, totalPages);
@@ -2908,9 +2756,9 @@ export default function Agonia() {
                   )}
 
                   {filtered.length > 0 && <div className="pagination">
-                    <span className="muted" title={countsQuery.data && totals.active + totals.cancelled > posts.length ? "A lista traz só os próximos agendados e os mais recentes; os totais das abas contam tudo." : undefined}>
+                    <span className="muted" title={partial ? "A lista traz só os próximos agendados e os mais recentes; os totais das abas contam tudo." : undefined}>
                       Página {safePage} de {totalPages}
-                      {countsQuery.data && totals.active + totals.cancelled > posts.length && " · só os registros mais próximos"}
+                      {partial && " · só os registros mais próximos"}
                     </span>
                     <div className="pagination-actions">
                       <button
@@ -3292,58 +3140,6 @@ export default function Agonia() {
             </div>
           </div>
         </>
-      )}
-
-      {flowToEnd && (
-        <AlertDialog open onOpenChange={(open) => !open && setFlowToEnd(null)}>
-          <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {flowToEnd.action === "delete" ? "Apagar" : "Cancelar"} {flowToEnd.name ? `o fluxo “${flowToEnd.name}”` : "este fluxo"}?
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {flowToEnd.pending > 0
-                  ? `${flowToEnd.pending.toLocaleString("pt-BR")} envio(s) na fila serão cancelados e as contas param de postar por ele. `
-                  : "As contas param de postar por ele. "}
-                {flowToEnd.action === "delete"
-                  ? "Não é possível desfazer."
-                  : "Um fluxo cancelado não pode ser retomado."}{" "}
-                O que já foi publicado continua no Instagram.
-                {!flowToEnd.paused && " Para só dar um tempo, use “Pausar campanha” no Modo Fluxo."}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Voltar</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                onClick={async () => {
-                  const { id, action } = flowToEnd;
-                  setEndingFlow(true);
-                  try {
-                    await (action === "delete" ? deleteFlow(id) : cancelFlow(id));
-                    await refreshAll();
-                    await flowsQuery.refetch();
-                    toast.success(
-                      action === "delete"
-                        ? "Fluxo apagado com sucesso."
-                        : "Fluxo cancelado e envios pendentes interrompidos.",
-                    );
-                  } catch (error) {
-                    toast.error(
-                      error instanceof Error
-                        ? error.message
-                        : `Não foi possível ${action === "delete" ? "apagar" : "cancelar"} o fluxo.`,
-                    );
-                  } finally {
-                    setEndingFlow(false);
-                  }
-                }}
-              >
-                {flowToEnd.action === "delete" ? "Apagar fluxo" : "Cancelar fluxo"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
       )}
 
       <AlertDialog open={confirmCancelAll} onOpenChange={setConfirmCancelAll}>

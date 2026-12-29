@@ -1816,6 +1816,14 @@
   width: 100%;
 }
 
+/* O que não foi agendado, com o motivo */
+.agonia-root .unsent-posts { display: grid; gap: 10px; margin-bottom: 16px; padding: 16px; border-color: hsl(var(--warning) / 0.45); font-size: 13px; line-height: 1.5; }
+.agonia-root .unsent-posts ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.agonia-root .unsent-posts li { color: hsl(var(--muted-foreground)); }
+.agonia-root .unsent-posts li strong { color: hsl(var(--foreground)); font-weight: 600; }
+.agonia-root .unsent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agonia-root .account-option:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+
 /* Stories */
 .agonia-root .stories-topbar {
   align-items: flex-end;

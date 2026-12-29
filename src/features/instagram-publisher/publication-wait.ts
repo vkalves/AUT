@@ -3,6 +3,17 @@ import type { Flow } from "./flows-api";
 import type { Connection } from "./api";
 /** What a publication says when nothing is in its way. */
 export const ON_TIME = "Pronto para o horário agendado.";
+const FAILURES: Record<string, string> = {
+  meta_25: "O Instagram restringiu esta conta. Abra o app nela e resolva o aviso.",
+  account_restricted: "O Instagram restringiu esta conta. Abra o app nela e resolva o aviso.",
+  container_ERROR: "O Instagram não conseguiu processar este vídeo.",
+  media_processing_timeout: "O Instagram demorou demais para processar este vídeo.",
+  meta_10: "Falta permissão para publicar nesta conta. Reconecte a conta.",
+  meta_200: "Falta permissão para publicar nesta conta. Reconecte a conta.",
+  meta_190: "O acesso desta conta venceu. Reconecte a conta.",
+  meta_100: "O Instagram não aceitou este post ou não encontrou a conta.",
+};
+
 export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_error">, connection?: Connection, now = Date.now()): string {
   if (post.status === "published") return `${post.format} publicado pela Meta.`;
   if (post.status === "uncertain") return "Confirmando resultado com a Meta. Não reenvie para evitar duplicação.";
@@ -29,6 +40,6 @@ export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_er
     if (post.error_code === "media_skipped_after_error") return "Pulada após falha anterior nesta mídia.";
     return "Publicação cancelada.";
   }
-  if (post.error_code) return `Erro: ${post.error_code}`;
+  if (post.error_code) return FAILURES[post.error_code] ?? `O Instagram recusou este post (código ${post.error_code}).`;
   return "Rascunho ainda não agendado.";
 }

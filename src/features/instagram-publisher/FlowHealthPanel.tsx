@@ -34,11 +34,9 @@ type Props = {
   checkedAt?: string;
   failed?: boolean;
   onRetry?: () => void;
-  /** For the dashboard: one line, with or without the list of what needs the person. */
-  compact?: "line" | "problems";
 };
 
-export function FlowHealthPanel({ flow, rows, accounts, checkedAt, failed, onRetry, compact }: Props) {
+export function FlowHealthPanel({ flow, rows, accounts, checkedAt, failed, onRetry }: Props) {
   const label = `Saúde do fluxo ${flow.name || "sem nome"}`;
   if (!rows) {
     return (
@@ -59,22 +57,6 @@ export function FlowHealthPanel({ flow, rows, accounts, checkedAt, failed, onRet
   const lastAt = rows.map((row) => row.last_at).filter((at): at is string => !!at)
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
-  if (compact) {
-    return (
-      <section className={`fh-brief is-${health.tone}`} aria-label={label}>
-        <p className="fh-line" title={checkedAt && `Verificado às ${new Date(checkedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}>
-          <span className="fh-dot" aria-hidden="true" />
-          <strong>{health.title}</strong>
-          <span>{health.ready === health.total ? health.total : `${health.ready} de ${health.total}`} {health.total === 1 ? "conta pronta" : "contas prontas"}</span>
-          {round && <span>{round.running ? "Rodada" : "Última rodada"} {flowMoment(round.at, zone, now)}: {roundText}{round.running ? " até agora" : ""}</span>}
-          {next && <span>Próxima {nextText}</span>}
-        </p>
-        {compact === "problems" && health.problems.length > 0 && (
-          <ul className="fh-problems">{health.problems.map((problem) => <Problem key={problem.kind} problem={problem} />)}</ul>
-        )}
-      </section>
-    );
-  }
   return (
     <section className={`fh-panel is-${health.tone}`} aria-label={label}>
       <header>
