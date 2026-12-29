@@ -67,10 +67,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
-      <Toaster />
-      <Sonner />
       <OAuthPopupListener />
       <BrowserRouter>
+        {/* Inside the router: a notice can carry a link. */}
+        <Toaster />
+        <Sonner />
         <AuthProvider>
           <WelcomeAnimation />
           <Suspense fallback={<AppLoading />}>

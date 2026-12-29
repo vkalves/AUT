@@ -320,17 +320,3 @@ export function localToUtcIso(local: string, timeZone: string) {
   guess = wall - offsetMinutes(guess, timeZone) * 60000;
   return new Date(guess).toISOString();
 }
-
-/** Distribui as contas a partir de `startIso`, uma a cada `intervalMinutes`. */
-export function buildSchedule(
-  accountIds: string[],
-  startIso: string,
-  intervalMinutes: number,
-) {
-  const start = Date.parse(startIso);
-  const step = clampInterval(intervalMinutes) * 60000;
-  return accountIds.map((accountId, index) => ({
-    accountId,
-    scheduledAt: new Date(start + index * step).toISOString(),
-  }));
-}

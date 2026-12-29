@@ -140,7 +140,7 @@ export async function publisherRequest<T = { ok: boolean }>(
     );
     // No code means the publisher never answered (gateway timeout, network):
     // the request may still be running on the server.
-    throw code ? failure : Object.assign(failure, { unanswered: true });
+    throw Object.assign(failure, code ? { code } : { unanswered: true });
   }
   if (data?.error)
     throw new Error(messages[data.error] || "Não foi possível concluir.");
@@ -195,9 +195,10 @@ const QUEUE_JOB_COLUMNS =
 
 /**
  * Fast bounded loader for the Agendamentos screen.
- * Fetches drafts, upcoming scheduled/processing jobs, recent published jobs,
- * and recent failed/uncertain/cancelled jobs in parallel so accounts with
- * tens of thousands of historical flow jobs never time out or render empty.
+ * Fetches drafts, upcoming scheduled/processing jobs, and the recent published,
+ * failed and cancelled jobs in parallel so accounts with tens of thousands of
+ * historical flow jobs never time out or render empty. Failures have their own
+ * request: thousands of cancelled jobs would push all of them out of the list.
  */
 export async function listQueuePosts(userId: string): Promise<Post[]> {
   const jobsDb = supabase as unknown as SupabaseClient<{
@@ -215,7 +216,7 @@ export async function listQueuePosts(userId: string): Promise<Post[]> {
     };
   }>;
 
-  const [draftsRes, activeRes, publishedRes, otherRes] = await Promise.all([
+  const [draftsRes, activeRes, publishedRes, failedRes, cancelledRes] = await Promise.all([
     db
       .from("instagram_publication_drafts")
       .select("*")
@@ -240,19 +241,27 @@ export async function listQueuePosts(userId: string): Promise<Post[]> {
       .from("ig_publication_jobs")
       .select(QUEUE_JOB_COLUMNS)
       .eq("user_id", userId)
-      .in("status", ["failed", "uncertain", "cancelled"])
+      .in("status", ["failed", "uncertain"])
+      .order("created_at", { ascending: false })
+      .range(0, 149),
+    jobsDb
+      .from("ig_publication_jobs")
+      .select(QUEUE_JOB_COLUMNS)
+      .eq("user_id", userId)
+      .eq("status", "cancelled")
       .order("created_at", { ascending: false })
       .range(0, 149),
   ]);
 
-  if (activeRes.error || publishedRes.error || otherRes.error) {
+  if (activeRes.error || publishedRes.error || failedRes.error || cancelledRes.error) {
     throw new Error("Não foi possível carregar a fila.");
   }
 
   const jobRows = [
     ...((activeRes.data ?? []) as unknown as Post[]),
     ...((publishedRes.data ?? []) as unknown as Post[]),
-    ...((otherRes.data ?? []) as unknown as Post[]),
+    ...((failedRes.data ?? []) as unknown as Post[]),
+    ...((cancelledRes.data ?? []) as unknown as Post[]),
   ];
   const seen = new Set<string>();
   const jobs: Post[] = [];
@@ -267,6 +276,18 @@ export async function listQueuePosts(userId: string): Promise<Post[]> {
     .map((p) => ({ ...p, source: "draft" as const }));
 
   return [...drafts, ...jobs];
+}
+
+/** Every failure, for the tab that lists them. The shared list only brings the latest ones. */
+export async function listFailedPosts(userId: string): Promise<Post[]> {
+  const jobs = await readPages<Post>(async (from, to) => {
+    const result = await (supabase as unknown as SupabaseClient).from("ig_publication_jobs").select(QUEUE_JOB_COLUMNS)
+      .eq("user_id", userId).in("status", ["failed", "uncertain"])
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to);
+    if (result.error || !result.data) throw new Error("Não foi possível carregar as falhas.");
+    return result.data as unknown as Post[];
+  });
+  return jobs.map((post) => ({ ...post, source: "job" as const }));
 }
 
 export async function savePost(post: Omit<Post, "created_at" | "updated_at">) {

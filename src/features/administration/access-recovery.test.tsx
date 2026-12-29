@@ -49,6 +49,20 @@ it("preserva o rascunho se a verificação periódica falhar e depois se recuper
   expect(screen.getByLabelText("Rascunho")).toBe(input);
 });
 
+it("mantém a página de quem já foi aprovado enquanto a verificação não responde", async () => {
+  invoke.mockResolvedValueOnce(approved).mockResolvedValue(network);
+  mount();
+  await tick();
+  const input = screen.getByLabelText("Rascunho");
+  fireEvent.change(input,{target:{value:"Trabalho em andamento"}});
+  await tick(120_000);
+  expect(screen.getByLabelText("Rascunho")).toBe(input);
+  expect(input).toHaveValue("Trabalho em andamento");
+  invoke.mockResolvedValue({data:{account_status:"rejected"}});
+  await tick(40_000);
+  expect(screen.queryByLabelText("Rascunho")).toBeNull();
+});
+
 it("não libera a primeira visita durante as tentativas e permite recuperação manual", async () => {
   invoke.mockResolvedValue(network);
   mount();

@@ -9,19 +9,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/storage", () => ({ storage: {} }));
 vi.mock("@/features/x/clean-media", () => ({ cleanMedia: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: (table: string) => {
-  let user = "";
+  let user = "", statuses: string[] | null = null;
   const query = {
     select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
     eq: (column: string, value: string) => { if (column === "user_id") user = value; return query; },
+    in: (_column: string, values: string[]) => { statuses = values; return query; },
     range: async (from: number, to: number) => {
       mocks.pages.push({ table, from, to, user });
       if (table === "ig_publication_jobs" && from === mocks.failFrom) return { data: null, error: new Error("offline") };
-      return { data: (mocks.tables[table] ?? []).slice(from, to + 1), error: null };
+      return { data: (mocks.tables[table] ?? []).filter((row) => !statuses || statuses.includes((row as Post).status)).slice(from, to + 1), error: null };
     },
   };
   return query;
 } } }));
-import { listPosts } from "./api";
+import { listFailedPosts, listPosts } from "./api";
 const job = (id: string, account = "existing"): Post => ({
   id, user_id: "owner", account_id: account, caption: "", format: "Reel", media_urls: [],
   scheduled_at: "2026-11-14T12:00:00Z", status: "scheduled", created_at: "2026-11-13T12:00:00Z", updated_at: "2026-11-13T12:00:00Z",
@@ -47,5 +48,14 @@ describe("complete publication queue", () => {
     mocks.tables.ig_publication_jobs = Array.from({ length: 501 }, (_, i) => job(String(i)));
     mocks.failFrom = 500;
     await expect(listPosts("owner")).rejects.toThrow("Não foi possível carregar a fila");
+  });
+  it("lists every failure even when thousands of cancelled posts are more recent", async () => {
+    mocks.tables.ig_publication_jobs = [
+      ...Array.from({ length: 2000 }, (_, i) => ({ ...job(`cancelled-${i}`), status: "cancelled" })),
+      ...Array.from({ length: 633 }, (_, i) => ({ ...job(`failed-${i}`), status: i % 5 ? "failed" : "uncertain" })),
+    ];
+    const result = await listFailedPosts("owner");
+    expect(result).toHaveLength(633);
+    expect(result.every((post) => post.source === "job")).toBe(true);
   });
 });

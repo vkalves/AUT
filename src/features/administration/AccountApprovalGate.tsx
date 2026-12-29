@@ -9,7 +9,10 @@ export function AccountApprovalGate({ children }: { children: ReactNode }) {
   if (access.isPending) return <p role="status">{access.failureCount
     ? "Tentando verificar seu acesso novamente…"
     : "Verificando aprovação da conta…"}</p>;
-  if (access.isError) {
+  // The server checks the approval again on every request, so a check without an answer
+  // must not take the page, and what was typed in it, from someone already approved.
+  const unanswered = access.isError && "temporary" in access.error && access.data?.account_status === "approved";
+  if (access.isError && !unanswered) {
     return (
       <AuthLayout>
         <h2>Não foi possível verificar seu acesso</h2>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSchedule, clampInterval, localToUtcIso } from "./schedule";
+import { clampInterval, localToUtcIso } from "./schedule";
 
 describe("agonia schedule", () => {
   it("converte horário de São Paulo (UTC-3) para UTC", () => {
@@ -22,14 +22,6 @@ describe("agonia schedule", () => {
   });
   it("rejeita data inválida", () => {
     expect(() => localToUtcIso("amanhã", "UTC")).toThrow();
-  });
-  it("distribui contas com intervalo", () => {
-    const rows = buildSchedule(["a", "b", "c"], "2026-11-10T12:00:00.000Z", 5);
-    expect(rows.map((r) => r.scheduledAt)).toEqual([
-      "2026-11-10T12:00:00.000Z",
-      "2026-11-10T12:05:00.000Z",
-      "2026-11-10T12:10:00.000Z",
-    ]);
   });
   it("limita o intervalo", () => {
     expect(clampInterval(-4)).toBe(0);

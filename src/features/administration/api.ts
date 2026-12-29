@@ -43,7 +43,8 @@ export async function adminRequest<T>(action: string, values: Record<string, unk
   if (data?.error) throw new Error(messages[data.error] || "Não foi possível concluir a solicitação.");
   return data;
 }
-class TemporaryAccessError extends Error {}
+/** The check got no answer. It says nothing about the account. */
+class TemporaryAccessError extends Error { readonly temporary = true; }
 
 // Keep retries local to this read. Administrative mutations must never be replayed.
 async function checkAccess(): Promise<UserAccess> {

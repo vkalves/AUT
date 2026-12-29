@@ -1,16 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { webcrypto } from "node:crypto";
-const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), failed: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "visual-qa", email: "qa@example.test", user_metadata: { display_name: "Teste" } }, signOut: vi.fn() }) }));
 vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/api")>(),
   listAccounts: vi.fn().mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]),
   connections: vi.fn().mockResolvedValue([{ account_id: "a", paused: false, reconnect_required: false }]),
   listPosts: vi.fn().mockResolvedValue([]), listQueuePosts: vi.fn().mockResolvedValue([]), savePost: mocks.save, publisherRequest: mocks.request, uploadMedia: mocks.upload,
-  queueCounts: mocks.counts, cancelAllScheduled: mocks.cancelAll,
+  queueCounts: mocks.counts, listFailedPosts: mocks.failed, cancelAllScheduled: mocks.cancelAll,
 }));
 vi.mock("@/features/instagram-publisher/flows-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/flows-api")>(),
@@ -22,7 +22,7 @@ vi.mock("@/features/instagram-publisher/usePublishedReelsToday", () => ({ usePub
 vi.mock("@/features/instagram-publisher/account-api", () => ({ loadAccountPhotos: vi.fn().mockResolvedValue([]) }));
 import Agonia from "./Agonia";
 import { loadSettings, saveAccountFolders, saveAccountMeta } from "@/features/agonia/schedule";
-import { listAccounts, listQueuePosts } from "@/features/instagram-publisher/api";
+import { connections, listAccounts, listQueuePosts, type Connection } from "@/features/instagram-publisher/api";
 import type { Post } from "@/features/instagram-publisher/model";
 import { loadFlowData } from "@/features/instagram-publisher/flows-api";
 import type { FlowInput } from "../../supabase/functions/instagram-publisher/flow";
@@ -38,7 +38,7 @@ function show(section: string) {
     <Route path="/avanca" element={<h1>Dashboard</h1>} />
   </Routes></MemoryRouter></QueryClientProvider>);
 }
-beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockResolvedValue({}); mocks.counts.mockRejectedValue(new Error("sem servidor")); });
+beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockReset().mockResolvedValue({}); mocks.failed.mockResolvedValue([]); mocks.counts.mockRejectedValue(new Error("sem servidor")); });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); });
 
 describe("Avança — controles dos fluxos existentes", () => {
@@ -170,6 +170,60 @@ describe("Avança — controles dos fluxos existentes", () => {
     })));
     expect(mocks.upload).toHaveBeenCalledWith([file], "visual-qa", expect.any(Function));
     await screen.findByRole("heading", { name: "Agendamentos" });
+  });
+  it("manda o Reel no mesmo horário para as contas conectadas e reenvia só o que faltou", async () => {
+    const link = (id: string, off = false) => ({ account_id: id, paused: false, reconnect_required: off }) as Connection;
+    vi.mocked(listAccounts).mockResolvedValue(["a", "b", "c", "d"].map((id) => ({ id, user_id: "visual-qa", username: `conta_${id}` })));
+    vi.mocked(connections).mockResolvedValue([link("a"), link("b", true)]);
+    onTestFinished(() => {
+      vi.mocked(listAccounts).mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]);
+      vi.mocked(connections).mockResolvedValue([link("a")]);
+    });
+    let down = true;
+    mocks.save.mockImplementation(async (post: Post) => { if (down && post.account_id === "c") throw Object.assign(new Error("Reconecte sua conta antes de agendar."), { code: "account_not_connected" }); });
+    show("reels-new");
+    await screen.findByText("Desconectada");
+    expect(screen.getByRole("checkbox", { name: /conta_b/ })).toBeDisabled();
+    expect(screen.getByText("3 de 4 conta(s) selecionadas")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Quando publicar"), { target: { value: "now" } });
+    fireEvent.change(screen.getByLabelText(/^Vídeos/), { target: { files: [new File(["x"], "teste.mp4", { type: "video/mp4" })] } });
+    expect(screen.getByText("1 vídeo em 3 contas: sai agora em todas.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Publicar agora" }));
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("1 de 3 posts não foi agendado");
+    expect(notice).toHaveTextContent("@conta_c");
+    const sent = () => mocks.save.mock.calls.map(([post]) => post as Post);
+    expect(sent().map((post) => post.account_id).sort()).toEqual(["a", "c", "d"]);
+    const times = sent().map((post) => Date.parse(post.scheduled_at!));
+    expect(Math.max(...times) - Math.min(...times)).toBeLessThan(2000);
+
+    down = false;
+    const refused = sent().find((post) => post.account_id === "c")!.id;
+    fireEvent.click(within(notice).getByRole("button", { name: "Tentar de novo" }));
+    await screen.findByRole("heading", { name: "Agendamentos" });
+    expect(sent().slice(3).map((post) => post.id)).toEqual([refused]);
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+  });
+  it("recusa um horário que já passou antes de enviar a mídia", async () => {
+    show("reels-new");
+    await screen.findByText("@conta_teste");
+    fireEvent.change(screen.getByLabelText(/^Vídeos/), { target: { files: [new File(["x"], "teste.mp4", { type: "video/mp4" })] } });
+    fireEvent.change(screen.getByLabelText("Quando publicar"), { target: { value: "schedule" } });
+    fireEvent.change(screen.getByLabelText("Data e hora"), { target: { value: "2020-01-10T12:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Agendar Reel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Agendar Reel" })).toBeEnabled());
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+  it("mostra em Falharam as falhas do servidor, com o motivo, e não só as da lista curta", async () => {
+    const now = new Date().toISOString();
+    mocks.failed.mockResolvedValue([{ id: "f", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "failed",
+      created_at: now, updated_at: now, source: "job", error_code: "meta_25" }]);
+    show("reels");
+    fireEvent.click(await screen.findByRole("button", { name: /^Falharam/ }));
+    expect(await screen.findByText("O Instagram restringiu esta conta. Abra o app nela e resolva o aviso.")).toBeInTheDocument();
+    expect(mocks.failed).toHaveBeenCalledWith("visual-qa");
   });
   it("mantém os quatro modos do Reel, campos condicionais e bloqueio sem mídia", async () => {
     show("reels-new");
