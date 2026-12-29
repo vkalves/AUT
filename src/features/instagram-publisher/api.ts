@@ -17,6 +17,8 @@ export type PublisherAccount = {
   created_at?: string;
   notes?: string | null;
   folder?: string | null;
+  /** Name given by the person. Null until the first time it is saved. */
+  custom_name?: string | null;
 };
 type AccountFoldersRow = {
   user_id: string;
@@ -278,16 +280,25 @@ export async function listQueuePosts(userId: string): Promise<Post[]> {
   return [...drafts, ...jobs];
 }
 
-/** Every failure, for the tab that lists them. The shared list only brings the latest ones. */
-export async function listFailedPosts(userId: string): Promise<Post[]> {
-  const jobs = await readPages<Post>(async (from, to) => {
-    const result = await (supabase as unknown as SupabaseClient).from("ig_publication_jobs").select(QUEUE_JOB_COLUMNS)
-      .eq("user_id", userId).in("status", ["failed", "uncertain"])
-      .order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to);
-    if (result.error || !result.data) throw new Error("Não foi possível carregar as falhas.");
-    return result.data as unknown as Post[];
+export type PostFilter = {
+  statuses: Post["status"][];
+  /** Only these accounts; left out when all of them count. */
+  accounts?: string[];
+  /** Every account but these: "Sem pasta" also has the accounts that are not listed. */
+  except?: string[];
+  format?: string;
+  search?: string;
+  /** The next to leave first; otherwise the most recent first. */
+  upcoming?: boolean;
+};
+
+/** One page of the posts that match, taken from the whole queue and not from what is loaded. */
+export async function listPostPage(filter: PostFilter, page: number, size: number): Promise<{ total: number; posts: Post[] }> {
+  const result = await publisherRequest<{ total: number; posts: Post[] }>("list_posts", {
+    ...filter, limit: size, offset: (page - 1) * size,
   });
-  return jobs.map((post) => ({ ...post, source: "job" as const }));
+  if (typeof result?.total !== "number" || !Array.isArray(result.posts)) throw new Error("Não foi possível carregar a lista.");
+  return { total: result.total, posts: result.posts.map((post) => ({ ...post, source: "job" as const })) };
 }
 
 export async function savePost(post: Omit<Post, "created_at" | "updated_at">) {
@@ -371,8 +382,9 @@ export async function listAccounts(
     const rows = pages.flatMap((page) => page.data as unknown as PublisherAccount[]);
     return groups.length > 1 ? rows.sort((a, b) => a.username.localeCompare(b.username)) : rows;
   }
-  // Older databases have no folder column.
-  const accounts = await read("id,user_id,username,avatar_url,created_at,notes,folder") ??
+  // Older databases do not have the last columns.
+  const accounts = await read("id,user_id,username,avatar_url,created_at,notes,folder,custom_name") ??
+    await read("id,user_id,username,avatar_url,created_at,notes,folder") ??
     await read("id,user_id,username,avatar_url,created_at,notes");
   if (!accounts) throw new Error("Não foi possível carregar as contas.");
   return accounts;
@@ -447,6 +459,17 @@ export async function saveAccountsFolderBatch(
   } catch {
     return false;
   }
+}
+
+export async function saveAccountCustomName(userId: string, accountId: string, name: string): Promise<boolean> {
+  if (!userId || !accountId) return false;
+  const { data, error } = await db
+    .from("instagram_accounts")
+    .update({ custom_name: name.trim().slice(0, 80) })
+    .eq("user_id", userId)
+    .eq("id", accountId)
+    .select("id");
+  return !error && !!data?.length;
 }
 
 /** Renames a folder on every account in it; an empty target removes them from it. */

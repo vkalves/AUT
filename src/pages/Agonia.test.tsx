@@ -3,15 +3,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { webcrypto } from "node:crypto";
-const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), failed: vi.fn() }));
+import { toast } from "sonner";
+const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), upload: vi.fn(), analytics: vi.fn(), publishedToday: vi.fn(), counts: vi.fn(), cancelAll: vi.fn(), page: vi.fn(), cancel: vi.fn(), prefs: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "visual-qa", email: "qa@example.test", user_metadata: { display_name: "Teste" } }, signOut: vi.fn() }) }));
 vi.mock("@/features/instagram-publisher/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/api")>(),
   listAccounts: vi.fn().mockResolvedValue([{ id: "a", user_id: "visual-qa", username: "conta_teste" }]),
   connections: vi.fn().mockResolvedValue([{ account_id: "a", paused: false, reconnect_required: false }]),
   listPosts: vi.fn().mockResolvedValue([]), listQueuePosts: vi.fn().mockResolvedValue([]), savePost: mocks.save, publisherRequest: mocks.request, uploadMedia: mocks.upload,
-  queueCounts: mocks.counts, listFailedPosts: mocks.failed, cancelAllScheduled: mocks.cancelAll,
+  queueCounts: mocks.counts, listPostPage: mocks.page, cancelPost: mocks.cancel, cancelAllScheduled: mocks.cancelAll,
 }));
+vi.mock("@/features/agonia/preferences", () => ({ useSavePreferences: () => mocks.prefs, shrinkPhoto: async (photo: string) => photo }));
 vi.mock("@/features/instagram-publisher/flows-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/instagram-publisher/flows-api")>(),
   loadFlowData: vi.fn().mockResolvedValue({ media: [], flows: [], prefs: { folders: [], captions: [] }, report: { flows: [], usage: [] } }),
@@ -21,7 +23,7 @@ vi.mock("@/features/instagram-publisher/useInstagramAnalytics", () => ({ useInst
 vi.mock("@/features/instagram-publisher/usePublishedReelsToday", () => ({ usePublishedReelsToday: (...args: unknown[]) => mocks.publishedToday(...args) }));
 vi.mock("@/features/instagram-publisher/account-api", () => ({ loadAccountPhotos: vi.fn().mockResolvedValue([]) }));
 import Agonia from "./Agonia";
-import { loadSettings, saveAccountFolders, saveAccountMeta } from "@/features/agonia/schedule";
+import { saveAccountFolders, saveAccountMeta, saveSettings } from "@/features/agonia/schedule";
 import { connections, listAccounts, listQueuePosts, type Connection } from "@/features/instagram-publisher/api";
 import type { Post } from "@/features/instagram-publisher/model";
 import { loadFlowData } from "@/features/instagram-publisher/flows-api";
@@ -38,7 +40,7 @@ function show(section: string) {
     <Route path="/avanca" element={<h1>Dashboard</h1>} />
   </Routes></MemoryRouter></QueryClientProvider>);
 }
-beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockReset().mockResolvedValue({}); mocks.failed.mockResolvedValue([]); mocks.counts.mockRejectedValue(new Error("sem servidor")); });
+beforeEach(() => { vi.clearAllMocks(); mocks.publishedToday.mockReturnValue({ data: { count: 0, partial: false } }); mocks.analytics.mockReturnValue({ report: { data: { accounts: [] } }, loadingMore: false, loadMore: vi.fn() }); vi.stubGlobal("crypto", webcrypto); localStorage.clear(); mocks.request.mockResolvedValue({}); mocks.upload.mockResolvedValue(["storage://visual-qa/test.mp4"]); mocks.save.mockReset().mockResolvedValue({}); mocks.page.mockReset().mockRejectedValue(new Error("sem servidor")); mocks.cancel.mockReset().mockResolvedValue(undefined); mocks.prefs.mockReset().mockResolvedValue(undefined); mocks.counts.mockRejectedValue(new Error("sem servidor")); });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.unstubAllGlobals(); });
 
 describe("Avança — controles dos fluxos existentes", () => {
@@ -218,12 +220,56 @@ describe("Avança — controles dos fluxos existentes", () => {
   });
   it("mostra em Falharam as falhas do servidor, com o motivo, e não só as da lista curta", async () => {
     const now = new Date().toISOString();
-    mocks.failed.mockResolvedValue([{ id: "f", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "failed",
-      created_at: now, updated_at: now, source: "job", error_code: "meta_25" }]);
+    mocks.page.mockResolvedValue({ total: 633, posts: [{ id: "f", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "failed",
+      created_at: now, updated_at: now, source: "job", error_code: "meta_25" }] });
     show("reels");
     fireEvent.click(await screen.findByRole("button", { name: /^Falharam/ }));
     expect(await screen.findByText("O Instagram restringiu esta conta. Abra o app nela e resolva o aviso.")).toBeInTheDocument();
-    expect(mocks.failed).toHaveBeenCalledWith("visual-qa");
+    expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ statuses: ["failed", "uncertain"], upcoming: false }), 1, 25);
+    expect(screen.getByText("Página 1 de 26")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ["failed", "uncertain"] }), 2, 25));
+  });
+  it.each([
+    ["scheduled", "Conta", "scheduled", "Nenhum agendamento neste filtro."],
+    ["reels", "Filtrar publicações por conta", "published", "Nenhum registro encontrado neste filtro."],
+  ] as const)("em %s, filtrar por conta procura no servidor e não só na lista carregada", async (section, label, status, empty) => {
+    const now = new Date().toISOString();
+    // The loaded list has nothing of this account.
+    mocks.page.mockImplementation(async ({ accounts }: { accounts?: string[] }) => accounts?.[0] === "a"
+      ? { total: 1, posts: [{ id: "longe", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: ["storage://x/longe.mp4"], scheduled_at: now, published_at: now, status, created_at: now, updated_at: now, source: "job" }] }
+      : { total: 0, posts: [] });
+    show(section);
+    await waitFor(() => expect(within(screen.getByLabelText(label)).getAllByRole("option")).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "a" } });
+    expect(await screen.findByText(section === "scheduled" ? "1 no filtro" : /· 1 no filtro/)).toBeInTheDocument();
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+    expect(mocks.page).toHaveBeenLastCalledWith(expect.objectContaining({ accounts: ["a"] }), 1, section === "scheduled" ? 30 : 25);
+  });
+  it("só diz que não há nada no filtro depois da resposta, e usa a lista carregada se o servidor falhar", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mocks.page.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    show("scheduled");
+    expect(await screen.findByText("Buscando na fila…")).toBeInTheDocument();
+    await act(async () => answer({ total: 0, posts: [] }));
+    expect(await screen.findByText("Nada na fila.")).toBeInTheDocument();
+    cleanup();
+
+    mocks.page.mockReset().mockRejectedValue(new Error("sem servidor"));
+    const now = new Date().toISOString();
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([{ id: "j", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "scheduled", created_at: now, updated_at: now, source: "job" }]);
+    show("scheduled");
+    expect(await screen.findByRole("button", { name: "Cancelar" })).toBeInTheDocument();
+  });
+  it.each(["scheduled", "reels"])("em %s, avisa quando o cancelamento é recusado", async (section) => {
+    const now = new Date().toISOString();
+    vi.mocked(listQueuePosts).mockResolvedValueOnce([{ id: "j", user_id: "visual-qa", account_id: "a", caption: "", format: "Reel", media_urls: [], scheduled_at: now, status: "scheduled", created_at: now, updated_at: now, source: "job" }]);
+    mocks.cancel.mockRejectedValue(new Error("A postagem já está em processamento ou foi encerrada."));
+    const warn = vi.spyOn(toast, "error");
+    onTestFinished(() => warn.mockRestore());
+    show(section);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(warn).toHaveBeenCalledWith("A postagem já está em processamento ou foi encerrada."));
   });
   it("mantém os quatro modos do Reel, campos condicionais e bloqueio sem mídia", async () => {
     show("reels-new");
@@ -265,12 +311,42 @@ describe("Avança — controles dos fluxos existentes", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar agendamentos" }));
     await waitFor(() => expect(mocks.cancelAll).toHaveBeenCalledWith([], "visual-qa"));
   });
-  it("salva configurações pela mesma persistência e recupera os valores", async () => {
+  it("salva configurações no servidor e avisa quando não consegue, sem perder o que foi digitado", async () => {
+    const warn = vi.spyOn(toast, "error");
+    onTestFinished(() => warn.mockRestore());
     show("settings");
     fireEvent.change(screen.getByLabelText("Intervalo padrão entre posts (minutos)"), { target: { value: "30" } });
     fireEvent.change(screen.getByLabelText("Legenda padrão dos Reels"), { target: { value: "Minha legenda" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar configurações" }));
-    await waitFor(() => expect(loadSettings("visual-qa")).toMatchObject({ intervalMinutes: 30, defaultCaption: "Minha legenda" }));
+    await waitFor(() => expect(mocks.prefs).toHaveBeenCalledWith({ settings: { timezone: "America/Sao_Paulo", intervalMinutes: 30, defaultCaption: "Minha legenda" } }));
+    mocks.prefs.mockRejectedValueOnce(new Error("Não foi possível salvar. Nada mudou; tente de novo em instantes."));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Salvar configurações" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Salvar configurações" }));
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(screen.getByLabelText("Legenda padrão dos Reels")).toHaveValue("Minha legenda");
+  });
+  it("não oferece mais as opções que nunca tiveram efeito", () => {
+    show("settings");
+    for (const label of [/Limite diário por usuário/, /Tentativas automáticas/, /Pausar contas com falhas/]) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+  });
+  it("recebe as configurações de outro aparelho sem apagar o que está sendo digitado", () => {
+    show("settings");
+    act(() => saveSettings("visual-qa", { timezone: "UTC", intervalMinutes: 12, defaultCaption: "De outro aparelho" }));
+    expect(screen.getByLabelText("Legenda padrão dos Reels")).toHaveValue("De outro aparelho");
+    fireEvent.change(screen.getByLabelText("Legenda padrão dos Reels"), { target: { value: "Digitando" } });
+    act(() => saveSettings("visual-qa", { timezone: "UTC", intervalMinutes: 20, defaultCaption: "Mais nova" }));
+    expect(screen.getByLabelText("Legenda padrão dos Reels")).toHaveValue("Digitando");
+  });
+  it("salva nome e foto do perfil no servidor", async () => {
+    show("profile");
+    fireEvent.change(screen.getByLabelText("Nome de usuário"), { target: { value: " Ana " } });
+    fireEvent.change(screen.getByLabelText(/Foto de perfil/, { selector: "input" }), { target: { files: [new File(["x"], "eu.png", { type: "image/png" })] } });
+    await screen.findByAltText("Sua foto de perfil");
+    fireEvent.click(screen.getByRole("button", { name: "Salvar perfil" }));
+    await waitFor(() => expect(mocks.prefs).toHaveBeenCalledWith({ display_name: "Ana", avatar: expect.stringMatching(/^data:image\/png;base64,/) }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remover foto" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Remover foto" }));
+    await waitFor(() => expect(mocks.prefs).toHaveBeenLastCalledWith({ avatar: "" }));
   });
   it("não exige pasta obrigatória para contas recém-conectadas sem pasta", async () => {
     show("instagram");

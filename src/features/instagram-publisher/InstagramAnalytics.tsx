@@ -7,9 +7,9 @@ import {
   groupAccountsByFolder,
   loadAccountFolders,
   loadAccountMeta,
-  loadSettings,
   type AccountMetaMap,
 } from "@/features/agonia/schedule";
+import { useSavedSettings } from "@/features/agonia/preferences";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { listAccounts } from "./api";
@@ -65,7 +65,7 @@ export function InstagramAnalytics() {
   const [openAccountId, setOpenAccountId] = useState<string | null>(null);
   const [accountMeta, setAccountMeta] = useState<AccountMetaMap>(() => loadAccountMeta(user?.id));
   const [accountFolders, setAccountFolders] = useState<string[]>(() => loadAccountFolders(user?.id));
-  const timezone = useMemo(() => loadSettings(user?.id).timezone, [user?.id]);
+  const { timezone } = useSavedSettings(user?.id);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -271,7 +271,7 @@ export function InstagramAnalytics() {
 
         <div className="mx-toolbar-actions">
           {report.data && (
-            <span title="Atualiza sozinho a cada 5 minutos">
+            <span title="Cada conta é consultada no Instagram a cada 30 minutos; o botão ao lado consulta na hora">
               Atualizado às{" "}
               {new Date(report.data.checked_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
             </span>

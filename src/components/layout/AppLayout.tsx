@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { AppLayoutContext } from "@/contexts/AppLayoutContext";
 import { loadAgoniaProfile } from "@/features/agonia/schedule";
+import { usePreferencesSync } from "@/features/agonia/preferences";
 import { SilverBrand } from "./SilverBrand";
 import "./app-shell.css";
 import "./workspace-pages.css";
@@ -255,6 +256,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const layoutContext = useMemo(() => ({ setMobileFocusMode }), []);
 
+  usePreferencesSync(user?.id);
   const metadataName = user?.user_metadata?.display_name;
   const fallbackName =
     (typeof metadataName === "string" && metadataName.trim()) ||

@@ -114,6 +114,8 @@ export interface Reconciliation {
   saveFolders: boolean;
   /** Assignments that only this browser knows about, to be sent once. */
   pushAccounts: Array<{ id: string; folder: string }>;
+  /** Names given to accounts that only this browser knows about, to be sent once. */
+  pushNames: Array<{ id: string; name: string }>;
 }
 
 const unique = (values: string[]) => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -127,10 +129,11 @@ export function reconcileOrganization({ remote, localFolders, localMeta, account
   remote: RemoteFolders | null;
   localFolders: string[];
   localMeta: AccountMetaMap;
-  accounts: Array<{ id: string; folder?: string | null }>;
+  accounts: Array<{ id: string; folder?: string | null; custom_name?: string | null }>;
 }): Reconciliation {
   const meta: AccountMetaMap = { ...localMeta };
   const pushAccounts: Reconciliation["pushAccounts"] = [];
+  const pushNames: Reconciliation["pushNames"] = [];
   const assigned: string[] = [];
   const firstSync = remote !== null && !remote.exists;
 
@@ -143,6 +146,11 @@ export function reconcileOrganization({ remote, localFolders, localMeta, account
     else if (server === "" && remote?.exists) folder = "";
     else if (server === "" && firstSync && local) pushAccounts.push({ id: account.id, folder: local });
     if (folder !== local) meta[account.id] = { ...meta[account.id], folder };
+    // Null is "never saved": an empty text means the name was removed on purpose.
+    const localName = localMeta[account.id]?.customName?.trim() || "";
+    if (typeof account.custom_name === "string") {
+      if (account.custom_name !== localName) meta[account.id] = { ...meta[account.id], customName: account.custom_name };
+    } else if (account.custom_name === null && localName) pushNames.push({ id: account.id, name: localName });
     if (folder) assigned.push(folder);
   }
 
@@ -153,9 +161,9 @@ export function reconcileOrganization({ remote, localFolders, localMeta, account
     for (const [id, entry] of Object.entries(meta)) {
       if (!listed.has(id) && entry?.folder && !folders.includes(entry.folder)) meta[id] = { ...entry, folder: "" };
     }
-    return { folders, meta, saveFolders: folders.length !== remote.folders.length, pushAccounts };
+    return { folders, meta, saveFolders: folders.length !== remote.folders.length, pushAccounts, pushNames };
   }
 
   const folders = unique([...(remote?.folders ?? []), ...localFolders, ...assigned]);
-  return { folders, meta, saveFolders: firstSync && folders.length > 0, pushAccounts };
+  return { folders, meta, saveFolders: firstSync && folders.length > 0, pushAccounts, pushNames };
 }

@@ -1002,6 +1002,12 @@ async function processJob(partition: WorkerPartition, deadline: number, dedicate
   }
   return { processed: 1 };
 }
+// Each account is asked again only after this long; the button on the screen asks
+// at once. Every call counts against the hourly limit that publishing also uses.
+const METRICS_FRESH_MS = 30 * 60_000;
+const PUBLISHED_TODAY_FRESH_MS = 15 * 60_000;
+/** API Gateway gives up at 30 seconds: what is left waits for the next request. */
+const PUBLISHED_TODAY_BUDGET_MS = 15_000;
 const ANALYTICS_CACHE_TTL_MS = 90_000;
 const PUBLISHED_TODAY_CACHE_TTL_MS = 60_000;
 const analyticsCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
@@ -1394,6 +1400,67 @@ Deno.serve(async (req) => {
         return null;
       }
     }
+    type AnalyticsAccount = Awaited<ReturnType<typeof listAccessibleAnalyticsAccounts>>[number];
+    // An account that left the person's flow only shows what they published in it.
+    const viewerOf = (account: AnalyticsAccount) =>
+      account.shared && !account.active ? user!.id : account.owner_id;
+    async function savedReadings(accounts: AnalyticsAccount[]) {
+      const readings = new Map<string, { entry: Record<string, unknown>; checked_at: string }>();
+      const viewers = new Map(accounts.map((account) => [account.account_id, viewerOf(account)]));
+      for (let start = 0; start < accounts.length; start += 100) {
+        const { data, error } = await db.from("ig_account_readings")
+          .select("account_id,viewer_id,entry,checked_at")
+          .in("account_id", accounts.slice(start, start + 100).map((account) => account.account_id));
+        // Without the saved copy every account is simply asked again.
+        if (error || !Array.isArray(data)) return readings;
+        for (const row of data) {
+          if (viewers.get(row.account_id) === row.viewer_id) {
+            readings.set(row.account_id, { entry: row.entry, checked_at: new Date(row.checked_at).toISOString() });
+          }
+        }
+      }
+      return readings;
+    }
+    const isFresh = (checkedAt: string | undefined, freshMs: number) =>
+      !!checkedAt && Date.now() - Date.parse(checkedAt) < freshMs;
+    /** Keeps the answer of Instagram; the videos already have their own table. */
+    async function saveReading(account: AnalyticsAccount, entry: Record<string, unknown>) {
+      const { videos: _videos, followers_history: _history, ...rest } = entry;
+      const checkedAt = new Date().toISOString();
+      const { error } = await db.from("ig_account_readings").upsert(
+        { account_id: account.account_id, viewer_id: viewerOf(account), entry: rest, checked_at: checkedAt },
+        { onConflict: "account_id,viewer_id" },
+      );
+      return error ? {} : { saved_at: checkedAt };
+    }
+    async function savedEntry(
+      account: AnalyticsAccount,
+      reading: { entry: Record<string, unknown>; checked_at: string },
+    ) {
+      let allowed: Set<string> | undefined;
+      if (account.shared && !account.active) {
+        const jobs = checked(
+          await db.from("ig_publication_jobs").select("media_id")
+            .eq("user_id", user!.id).eq("account_id", account.account_id)
+            .eq("status", "published").not("media_id", "is", null)
+            .order("published_at", { ascending: false }).limit(1000),
+        ) ?? [];
+        allowed = new Set((jobs as { media_id: string }[]).map((row) => row.media_id));
+      }
+      const [videos, history] = await Promise.all([
+        loadVideoMetricsSnapshots(account.account_id, allowed),
+        loadFollowersHistory(account.owner_id, account.account_id),
+      ]);
+      return {
+        ...reading.entry,
+        account_id: account.account_id,
+        shared: account.shared,
+        videos,
+        followers_history: history,
+        unavailable: false,
+        saved_at: reading.checked_at,
+      };
+    }
     if (body.action === "published_today") {
       const now = Date.now();
       const timezone = typeof body.timezone === "string"
@@ -1407,46 +1474,71 @@ Deno.serve(async (req) => {
       const { start, end } = dayWindow(timezone, now);
       const accessible = (await listAccessibleAnalyticsAccounts(user.id))
         .filter((a) => a.active);
-      const accounts: PublishedTodayReport["accounts"] = [];
-      for (let offset = 0; offset < accessible.length; offset += 4) {
-        accounts.push(
-          ...await Promise.all(
-            accessible.slice(offset, offset + 4).map(async (account) => {
-              try {
-                const { c, token } = await credential(account.account_id);
-                const result = await readPublishedReelsToday(
-                  c.graph_id,
-                  (path, params) =>
-                    graph(path, token, params, false, c.provider),
-                  timezone,
-                  now,
-                );
-                await syncLiveAccountHealth(account.account_id, account.owner_id, { ok: true });
-                return {
-                  account_id: account.account_id,
-                  ...result,
-                  unavailable: false,
-                };
-              } catch (err) {
-                const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
-                  ? err.message
-                  : "network_error";
-                await syncLiveAccountHealth(account.account_id, account.owner_id, {
-                  ok: false,
-                  code,
-                  includePermissions: false,
-                });
-                return {
-                  account_id: account.account_id,
-                  count: null,
-                  complete: false,
-                  unavailable: true,
-                };
-              }
-            }),
-          ),
-        );
+      const startAt = new Date(start).toISOString();
+      type SavedCount = { count: number; complete: boolean; checked_at: string };
+      const savedCounts: Record<string, SavedCount> = {};
+      for (let offset = 0; offset < accessible.length; offset += 500) {
+        const { data } = await db.rpc("ig_published_today_saved", {
+          p_accounts: accessible.slice(offset, offset + 500).map((a) => a.account_id),
+          p_start: startAt,
+        });
+        if (data && typeof data === "object") Object.assign(savedCounts, data);
       }
+      const answers = new Map<string, PublishedTodayReport["accounts"][number]>();
+      // Never read first, then the oldest: one slow round never leaves the same ones out.
+      const due = accessible
+        .filter((a) => body.force === true || !isFresh(savedCounts[a.account_id]?.checked_at, PUBLISHED_TODAY_FRESH_MS))
+        .sort((a, b) =>
+          (Date.parse(savedCounts[a.account_id]?.checked_at ?? "") || 0) -
+          (Date.parse(savedCounts[b.account_id]?.checked_at ?? "") || 0)
+        );
+      const queue = due.values();
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        for (const account of queue) {
+          if (Date.now() - now > PUBLISHED_TODAY_BUDGET_MS) return;
+          const askedAt = new Date().toISOString();
+          try {
+            const { c, token } = await credential(account.account_id);
+            const result = await readPublishedReelsToday(
+              c.graph_id,
+              (path, params) => graph(path, token, params, false, c.provider),
+              timezone,
+              now,
+            );
+            await syncLiveAccountHealth(account.account_id, account.owner_id, { ok: true });
+            answers.set(account.account_id, { account_id: account.account_id, ...result, unavailable: false });
+            await db.rpc("ig_save_published_today", {
+              p_account: account.account_id,
+              p_start: startAt,
+              p_count: result.count,
+              p_complete: result.complete,
+              p_checked_at: askedAt,
+            });
+          } catch (err) {
+            const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
+              ? err.message
+              : "network_error";
+            await syncLiveAccountHealth(account.account_id, account.owner_id, {
+              ok: false,
+              code,
+              includePermissions: false,
+            });
+          }
+        }
+      }));
+      const accounts: PublishedTodayReport["accounts"] = accessible.map((account) => {
+        const answer = answers.get(account.account_id);
+        if (answer) return answer;
+        const saved = savedCounts[account.account_id];
+        return saved
+          ? {
+            account_id: account.account_id,
+            count: saved.count,
+            complete: saved.complete && isFresh(saved.checked_at, 2 * PUBLISHED_TODAY_FRESH_MS),
+            unavailable: false,
+          }
+          : { account_id: account.account_id, count: null, complete: false, unavailable: true };
+      });
       const reportPayload: PublishedTodayReport = {
         accounts,
         start_at: new Date(start).toISOString(),
@@ -1462,17 +1554,41 @@ Deno.serve(async (req) => {
     if (body.action === "analytics") {
       const accessible = await listAccessibleAnalyticsAccounts(user.id);
       if (body.list_only === true) {
+        const readings = await savedReadings(accessible);
         return reply({
           metadata_only: true,
           checked_at: new Date().toISOString(),
-          accounts: accessible.map((account) => ({
-            account_id: account.account_id,
-            shared: account.shared,
-            videos: [],
-            complete: false,
-            unavailable: false,
-          })),
+          accounts: accessible.map((account) => {
+            const savedAt = readings.get(account.account_id)?.checked_at;
+            return {
+              account_id: account.account_id,
+              shared: account.shared,
+              videos: [],
+              complete: false,
+              unavailable: false,
+              saved_at: savedAt ?? null,
+              due: !isFresh(savedAt, METRICS_FRESH_MS),
+            };
+          }),
         });
+      }
+      if (Array.isArray(body.saved)) {
+        const wanted = new Set(body.saved.slice(0, 20));
+        const listed = accessible.filter((account) => wanted.has(account.account_id));
+        const readings = await savedReadings(listed);
+        const accounts = [];
+        let videos = 0;
+        for (let offset = 0; offset < listed.length; offset += 4) {
+          // The rest is asked again by the screen: an answer cannot pass 6 MB.
+          if (videos > 4000) break;
+          const entries = await Promise.all(
+            listed.slice(offset, offset + 4).filter((account) => readings.has(account.account_id))
+              .map((account) => savedEntry(account, readings.get(account.account_id)!)),
+          );
+          for (const entry of entries) videos += entry.videos.length;
+          accounts.push(...entries);
+        }
+        return reply({ accounts, checked_at: new Date().toISOString() });
       }
       const accounts = [];
       const force = body.force === true;
@@ -1492,6 +1608,14 @@ Deno.serve(async (req) => {
         if (cached && cached.expiresAt > Date.now()) {
           accounts.push({ ...cached.payload, shared: account.shared });
           continue;
+        }
+        // Another tab, device or server already asked not long ago.
+        if (!force && !after) {
+          const reading = (await savedReadings([account])).get(account.account_id);
+          if (reading && isFresh(reading.checked_at, METRICS_FRESH_MS)) {
+            accounts.push(await savedEntry(account, reading));
+            continue;
+          }
         }
         if (isHistoricalShared) {
           const publishedJobs = (checked(
@@ -1592,8 +1716,9 @@ Deno.serve(async (req) => {
               ...(followersHistory ? { followers_history: followersHistory } : {}),
               unavailable: false,
             };
-            cacheSet(analyticsCache, cacheKey, entry, ANALYTICS_CACHE_TTL_MS, 500);
-            accounts.push(entry);
+            const saved = after ? {} : await saveReading(account, entry);
+            cacheSet(analyticsCache, cacheKey, { ...entry, ...saved }, ANALYTICS_CACHE_TTL_MS, 500);
+            accounts.push({ ...entry, ...saved });
           } catch {
             // Historical shared account is disconnected or token expired: serve cached snapshots
             // and fall back to published job records so the owner still sees the account & Reels.
@@ -1772,10 +1897,12 @@ Deno.serve(async (req) => {
               : {}),
             unavailable: false,
           };
+          // Half an answer is shown, but asked again: it never stands for the next half hour.
+          const saved = !after && videoOutcome.status === "fulfilled" ? await saveReading(account, entry) : {};
           if (videoOutcome.status === "fulfilled") {
-            cacheSet(analyticsCache, cacheKey, entry, ANALYTICS_CACHE_TTL_MS, 500);
+            cacheSet(analyticsCache, cacheKey, { ...entry, ...saved }, ANALYTICS_CACHE_TTL_MS, 500);
           }
-          accounts.push(entry);
+          accounts.push({ ...entry, ...saved });
         } catch (err) {
           const code = err instanceof Error && /^[a-zA-Z0-9_]+$/.test(err.message)
             ? err.message
@@ -2008,6 +2135,34 @@ Deno.serve(async (req) => {
           }),
         ),
       );
+    }
+    if (body.action === "list_posts") {
+      const statuses = ["scheduled", "processing", "published", "failed", "uncertain", "cancelled"];
+      const ids = (value: unknown) =>
+        Array.isArray(value) && value.length <= 5000 &&
+          value.every((item) => typeof item === "string" && /^[0-9a-f-]{36}$/i.test(item))
+          ? value
+          : null;
+      const wanted = Array.isArray(body.statuses) ? body.statuses.filter((s: unknown) => statuses.includes(s as string)) : [];
+      if (!wanted.length || (body.accounts != null && !ids(body.accounts)) || (body.except != null && !ids(body.except))) {
+        return reply({ error: "invalid_filter" }, 400);
+      }
+      const search = typeof body.search === "string" ? body.search.trim().slice(0, 100) : "";
+      const whole = (value: unknown, fallback: number, max: number) =>
+        Number.isInteger(value) ? Math.min(max, Math.max(0, value as number)) : fallback;
+      return reply(checked(
+        await db.rpc("ig_list_posts", {
+          p_user: user.id,
+          p_statuses: wanted,
+          p_accounts: ids(body.accounts),
+          p_except: ids(body.except),
+          p_format: typeof body.format === "string" ? body.format : null,
+          p_search: search || null,
+          p_upcoming: body.upcoming === true,
+          p_limit: whole(body.limit, 30, 100),
+          p_offset: whole(body.offset, 0, 1_000_000),
+        }),
+      ));
     }
     if (body.action === "shared_flow_progress") {
       return reply(

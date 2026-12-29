@@ -70,7 +70,7 @@ body .workspace-shell .agonia-root .stats-grid .stat-card .label { text-transfor
 body .workspace-shell .agonia-root .stat-card .value { font-size: 34px; font-weight: 500; font-variant-numeric: tabular-nums; }
 body .workspace-shell .agonia-root .stat-icon { color: #b5b5b5; background: #232323; border-color: #353535; }
 body .workspace-shell .agonia-root :is(.reel-step, .step-number) { background: #ededed; color: #141414; box-shadow: none; }
-body .workspace-shell .agonia-root :is(.reel-media-card, .wizard-step, .account-option, .list-row, .settings-toggle, .reel-composer-summary, .stories-account-panel) { background: #151515; border-color: #303030; border-radius: 12px; }
+body .workspace-shell .agonia-root :is(.reel-media-card, .wizard-step, .account-option, .list-row, .reel-composer-summary, .stories-account-panel) { background: #151515; border-color: #303030; border-radius: 12px; }
 body .workspace-shell .agonia-root .settings-stack { max-width: 1040px; }
 body .workspace-shell .agonia-root .operations-hero-panel { background: #171717; box-shadow: none; }
 body .workspace-shell .agonia-root .operations-title { color: #f5f5f5; }

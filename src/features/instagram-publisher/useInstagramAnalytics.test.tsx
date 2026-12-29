@@ -309,3 +309,37 @@ it("preserves healthy accounts on explicit refresh errors and isolates per-accou
   client.clear();
 });
 
+
+it("shows what the server keeps, asks Instagram only for the accounts it wants, and downloads nothing twice", async () => {
+  const saved = (id: string, views: number, savedAt = "2026-12-29T10:00:00Z") => ({
+    account_id: id, saved_at: savedAt, complete: true, unavailable: false, profile: { username: id }, videos: [{ id: `v-${id}`, account_id: id, media_product_type: "REELS", views, likes: 1 }],
+  });
+  const due: Record<string, boolean> = { a: false, b: true, c: true };
+  const asked: Record<string, unknown>[] = [];
+  let cSavedAt: string | null = null;
+  request.mockImplementation(async (_action: string, values: { list_only?: boolean; saved?: string[]; account_id?: string }) => {
+    asked.push(values);
+    if (values.list_only) {
+      return { metadata_only: true, checked_at: "2026-12-29T10:20:00Z", accounts: ["a", "b", "c"].map((id) => ({ account_id: id, videos: [], complete: false, unavailable: false, saved_at: id === "c" ? cSavedAt : "2026-12-29T10:00:00Z", due: due[id] })) };
+    }
+    if (values.saved) return { checked_at: "", accounts: values.saved.slice(0, 1).map((id) => saved(id, 10)) };
+    // Instagram does not answer for "b": only old videos come, without a new reading.
+    if (values.account_id === "b") return { checked_at: "", accounts: [{ ...saved("b", 10), saved_at: undefined, profile: undefined, complete: false, insights_error: "permission_required" }] };
+    cSavedAt = "2026-12-29T10:20:00Z";
+    return { checked_at: "", accounts: [saved("c", 30, cSavedAt)] };
+  });
+  const partials: Awaited<ReturnType<typeof fetchAnalyticsReport>>[] = [];
+  const first = await fetchAnalyticsReport(false, (partial) => partials.push(partial));
+  // Long histories come in parts, and the first ones are on screen before Instagram is asked.
+  expect(asked.filter((values) => values.saved).map((values) => values.saved)).toEqual([["a", "b"], ["b"]]);
+  expect(asked.filter((values) => values.account_id).map((values) => values.account_id)).toEqual(["b", "c"]);
+  expect(partials[1].accounts.map((account) => [account.videos[0]?.views, !!account.loading])).toEqual([[10, false], [10, false], [undefined, true]]);
+  expect(first.accounts[1]).toMatchObject({ complete: true, profile: { username: "b" }, insights_error: "permission_required" });
+  expect(first.accounts[2].videos[0].views).toBe(30);
+  expect(first.checked_at).toBe("2026-12-29T10:00:00.000Z");
+
+  asked.length = 0; due.b = due.c = false;
+  const again = await fetchAnalyticsReport(false, undefined, first.accounts);
+  expect(asked).toEqual([{ list_only: true }]);
+  expect(again.accounts[0].videos[0].views).toBe(10);
+});

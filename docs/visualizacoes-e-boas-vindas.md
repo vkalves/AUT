@@ -8,7 +8,7 @@
 - Use **Carregar mais vídeos** para incluir páginas adicionais e **Atualizar métricas** para iniciar uma nova consulta.
 - Sem contas conectadas, o módulo oferece um atalho para a conexão do Instagram.
 
-As métricas usam a ação `analytics` já existente na função `instagram-publisher`. Não há alteração de banco, autenticação ou implantação de funções. A API continua limitando a consulta às contas do usuário autenticado. É necessário que essa função já esteja implantada e que a conexão tenha as permissões de insights da Meta.
+As métricas usam a ação `analytics` da função `instagram-publisher`. A última resposta de cada conta fica guardada e só é refeita depois de 30 minutos ou em **Atualizar métricas** (veja `listas-preferencias-metricas.md`). A API continua limitando a consulta às contas do usuário autenticado. É necessário que essa função já esteja implantada e que a conexão tenha as permissões de insights da Meta.
 
 Os números representam visualizações acumuladas dos vídeos consultados, incluindo repetições. O período filtra a **data de publicação**, não os dias em que as visualizações ocorreram. Não são visitas ao perfil nem visitantes únicos. Valores ausentes aparecem como indisponíveis, preservando a diferença entre falta de métricas e zero real. Contas indisponíveis e consultas parciais são identificadas.
 

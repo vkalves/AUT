@@ -9,20 +9,13 @@ export type AgoniaSettings = {
   timezone: string;
   intervalMinutes: number;
   defaultCaption: string;
-  dailyLimit?: number;
-  maxRetries?: number;
-  pauseOnRepeatedFailures?: boolean;
 };
 
 export const DEFAULT_SETTINGS: AgoniaSettings = {
   timezone: "America/Sao_Paulo",
   intervalMinutes: 5,
   defaultCaption: "",
-  dailyLimit: 0,
-  maxRetries: 3,
-  pauseOnRepeatedFailures: true,
 };
-
 
 export type AccountMetaMap = Record<
   string,
@@ -70,18 +63,6 @@ export function loadSettings(userId: string | undefined): AgoniaSettings {
         typeof raw.defaultCaption === "string"
           ? raw.defaultCaption.slice(0, 2200)
           : "",
-      dailyLimit:
-        typeof raw.dailyLimit === "number" && Number.isFinite(raw.dailyLimit)
-          ? Math.max(0, Math.min(10000, Math.round(raw.dailyLimit)))
-          : 0,
-      maxRetries:
-        typeof raw.maxRetries === "number" && Number.isFinite(raw.maxRetries)
-          ? Math.max(1, Math.min(5, Math.round(raw.maxRetries)))
-          : 3,
-      pauseOnRepeatedFailures:
-        typeof raw.pauseOnRepeatedFailures === "boolean"
-          ? raw.pauseOnRepeatedFailures
-          : true,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -96,6 +77,21 @@ export function saveSettings(userId: string, settings: AgoniaSettings) {
       intervalMinutes: clampInterval(settings.intervalMinutes),
     }),
   );
+  window.dispatchEvent(new CustomEvent("agonia-settings-updated"));
+}
+
+/** What was saved in this browser; a field that never was is left out. */
+export function localPreferences(userId: string): { display_name?: string; avatar?: string; settings?: AgoniaSettings } {
+  try {
+    const profile = JSON.parse(localStorage.getItem(profileKey(userId)) || "{}");
+    return {
+      ...(typeof profile.username === "string" ? { display_name: profile.username.trim().slice(0, 80) } : {}),
+      ...(typeof profile.avatarDataUrl === "string" ? { avatar: profile.avatarDataUrl } : {}),
+      ...(localStorage.getItem(storageKey(userId)) ? { settings: loadSettings(userId) } : {}),
+    };
+  } catch {
+    return {};
+  }
 }
 
 export function loadAccountMeta(userId: string | undefined): AccountMetaMap {
