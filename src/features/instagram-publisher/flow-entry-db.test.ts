@@ -49,7 +49,7 @@ beforeAll(async () => {
   const folder = new URL("supabase/migrations/", root);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(name, folder), "utf8"));
   // Every deploy replays the recent migrations.
-  for (const name of ["20261222000001_flow_review_fixes.sql", "20261229000002_flow_account_entry.sql", "20261229000003_flow_entry_two_hours.sql"])
+  for (const name of ["20261222000001_flow_review_fixes.sql", "20261229000002_flow_account_entry.sql", "20261229000003_flow_entry_two_hours.sql", "20261229000004_manage_flow.sql"])
     await db.exec(readFileSync(new URL(name, folder), "utf8"));
   for (const user of [owner, friend]) {
     await rows("insert into auth.users(id,email) values($1,$2)", [user, `${user}@test`]);
@@ -226,8 +226,8 @@ describe("accounts joining an active flow", () => {
     expect(await add([second])).toEqual({ error: "no_split_media" });
     expect(await members()).toEqual([old]);
   });
-  it("refuses inactive flows, flows of other people and invalid requests", async () => {
-    await rows("update ig_flows set state='paused'");
+  it("refuses cancelled flows, flows of other people and invalid requests", async () => {
+    await rows("update ig_flows set state='stopped'");
     expect(await add([second])).toEqual({ error: "campaign_not_active" });
     expect(await options()).toEqual({ error: "campaign_not_active" });
     await rows("update ig_flows set state='active'");

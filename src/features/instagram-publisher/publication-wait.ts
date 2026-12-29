@@ -24,6 +24,7 @@ export function publicationWait(post: Post, flow?: Pick<Flow, "state" | "last_er
   if (post.status === "cancelled") {
     if (post.error_code === "account_disconnected") return "Cancelado: conta desconectada.";
     if (post.error_code === "flow_access_revoked") return "Cancelado: acesso ao fluxo removido.";
+    if (post.error_code === "removed_from_flow") return "Cancelada: a conta foi retirada do fluxo.";
     if (post.error_code === "flow_entry_skipped") return "Pulada ao entrar no fluxo.";
     if (post.error_code === "media_skipped_after_error") return "Pulada após falha anterior nesta mídia.";
     return "Publicação cancelada.";

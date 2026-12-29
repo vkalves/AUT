@@ -10,6 +10,7 @@ import { groupAccountsByFolder, type AccountMetaMap } from "@/features/agonia/sc
 import { AccountFolder } from "./AccountFolder";
 import { InstagramAccountAvatar } from "./InstagramAccountAvatar";
 import { flowMoment } from "./flow-health";
+import { receives } from "./flow-summary";
 import { addFlowAccounts, loadFlowEntry, type EntryAccountState, type Flow, type FlowEntry } from "./flows-api";
 import { useOpenFolders } from "./use-open-folders";
 import "./add-flow-accounts.css";
@@ -100,7 +101,8 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
   const toggle = (ids: string[], on: boolean) =>
     setChosen((previous) => on ? [...new Set([...previous, ...ids])] : previous.filter((id) => !ids.includes(id)));
 
-  const active = flow.state === "active";
+  const open = receives(flow);
+  const held = flow.state === "paused" && !flow.last_error;
   const zone = entry?.time_zone ?? undefined;
   const moment = (at: string) => flowMoment(at, zone);
   const members = flow.settings.accountIds.length;
@@ -113,7 +115,7 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
   const choosesStart = !!entry && !entry.split && entry.times.skip !== entry.times.next;
 
   async function submit() {
-    if (lock.current || !selected.length || !active) return;
+    if (lock.current || !selected.length || !open) return;
     lock.current = true;
     setSaving(true);
     setError("");
@@ -122,7 +124,7 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
       const result = await addFlowAccounts(flow.id, selected.map((account) => account.id), { media, ...(chosenStart && { start: chosenStart }) });
       onChanged();
       setChosen([]);
-      const starts = result.first_at ? `Primeira postagem: ${moment(result.first_at)}.` : "Começa a postar no próximo ciclo.";
+      const starts = held ? "Começa a postar quando você retomar o fluxo." : result.first_at ? `Primeira postagem: ${moment(result.first_at)}.` : "Começa a postar no próximo ciclo.";
       if (!result.refused.length) {
         if (result.added) toast.success(`${count(result.added, "conta adicionada", "contas adicionadas")}. ${starts}`);
         else toast.info("Essas contas já estavam no fluxo.");
@@ -285,11 +287,12 @@ export function AddFlowAccountsDialog({ flow, userId, accounts, accountMeta, acc
                 </>}
             </p>
           )}
-          {!active && <p role="alert" className="fa-note">Este fluxo deixou de estar ativo.</p>}
+          {!open && <p role="alert" className="fa-note">Este fluxo foi cancelado.</p>}
+          {held && <p role="status" className="fa-note">O fluxo está pausado: as contas entram agora e só postam quando você retomar.</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="fa-actions">
             <Button variant="outline" disabled={saving} onClick={onClose}>{refused ? "Fechar" : "Cancelar"}</Button>
-            <Button disabled={saving || !selected.length || !active || nothingToShare} onClick={() => void submit()}>
+            <Button disabled={saving || !selected.length || !open || nothingToShare} onClick={() => void submit()}>
               {saving ? "Adicionando…" : selected.length ? `Adicionar ${count(selected.length, "conta", "contas")}` : "Adicionar contas"}
             </Button>
           </div>

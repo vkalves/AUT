@@ -6,6 +6,7 @@ import type { FlowHealthReport } from "./flow-health";
 import { chunks } from "./chunks";
 import { mediaFolderNames } from "./media-folders";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
+import type { FlowEdit } from "../../../supabase/functions/instagram-publisher/flow-edit";
 export type Media = {
   id: string;
   user_id: string;
@@ -499,13 +500,15 @@ export async function createFlow(input: FlowInput) {
   if (!result?.ok) throw new Error("Não foi possível confirmar a criação. Confira as campanhas antes de tentar novamente.");
   return result;
 }
-export async function addFlowMedia(id: string, mediaIds: string[]) {
+/** Where new media enter the queue of each account. */
+export type MediaPosition = "end" | "mixed" | "first";
+export async function addFlowMedia(id: string, mediaIds: string[], position: MediaPosition = "end") {
   // The publisher rejects bodies over 100,000 characters. Validate before
   // sending so a large library selection can be adjusted without losing it.
   if (JSON.stringify({ action: "add_flow_media", id, media_ids: mediaIds }).length > 100000)
     throw new Error("A seleção é grande demais para um único envio. Adicione as mídias em grupos menores.");
-  const result = await publisherRequest<{added: number; queued: number; skipped: number}>(
-    "add_flow_media", { id, media_ids: mediaIds },
+  const result = await publisherRequest<{added: number; queued: number; skipped: number; state?: Flow["state"]}>(
+    "add_flow_media", { id, media_ids: mediaIds, ...(position !== "end" && { position }) },
   );
   if (![result?.added, result?.queued, result?.skipped].every(value => Number.isSafeInteger(value) && value >= 0))
     throw new Error("Não foi possível confirmar a inclusão. Confira a fila antes de tentar novamente.");
@@ -546,6 +549,17 @@ export async function addFlowAccounts(
   if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))
     throw new Error("Não foi possível confirmar a inclusão. Confira as contas do fluxo.");
   return { ...result, refused: result.refused ?? [] };
+}
+/** Changes only what `changes` brings. The posts waiting in the queue follow it. */
+export async function editFlow(id: string, changes: FlowEdit) {
+  const result = await publisherRequest<{ retimed: number; rewritten: number; next_at: string | null }>("edit_flow", { id, changes });
+  if (!Number.isInteger(result?.retimed)) throw new Error("Não foi possível confirmar a mudança. Confira o fluxo antes de tentar novamente.");
+  return result;
+}
+export async function removeFlowAccounts(id: string, accountIds: string[]) {
+  const result = await publisherRequest<{ removed: number; cancelled: number; moved: number }>("remove_flow_accounts", { id, account_ids: accountIds });
+  if (!Number.isInteger(result?.removed)) throw new Error("Não foi possível confirmar a retirada. Confira as contas do fluxo.");
+  return result;
 }
 export async function controlFlow(id: string, control: "pause" | "resume" | "stop") {
   const result = await publisherRequest("control_flow", { id, control });

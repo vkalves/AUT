@@ -1,0 +1,9 @@
+/* Window that changes a flow that already exists. The account rows come from add-flow-accounts.css. */
+.ef-section { display: grid; gap: 14px; }
+.ef-members { max-height: min(40vh, 400px); }
+.fa-accounts label > span:not(.ig-account-avatar):has(> b) { display: grid; gap: 1px; }
+.ef-members b { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.ef-members .fa-accounts small { margin: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ef-members em { color: hsl(var(--warning)); font-style: normal; }
+.ef-members em::after { content: " · "; color: hsl(var(--muted-foreground)); }
+.fa-toolbar .ig-ghost-action:has(svg) { display: inline-flex; align-items: center; gap: 5px; }

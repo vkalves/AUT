@@ -13,7 +13,7 @@ A dashboard principal (`/`) contém os indicadores, ranking e próxima publicaç
 - Formato automático: foto vira Feed, vídeo vira Reel. Capa opcional somente em Reels; Stories não recebem legenda/capa.
 - Publicar agora entra na fila para o próximo ciclo; o início usa o fuso escolhido para horários fixos e o fuso do navegador para GAP. A cron existente verifica a fila a cada minuto. Sem teto de 500 publicações por fluxo; a preparação usa lotes e a fila preserva o intervalo de cada conta.
 - A transação `ig_create_flow` cria fluxo e jobs juntos, verifica contas e biblioteca e permite repetir o mesmo ID sem duplicar o lote.
-- Em loop, o ciclo avança por conta. Uma conta indisponível mantém os vídeos na ordem original e retoma nos próximos horários disponíveis. A inclusão de uma conta em uma campanha ativa pula o primeiro horário de entrada.
+- Em loop, o ciclo avança por conta. Uma conta indisponível mantém os vídeos na ordem original e retoma nos próximos horários disponíveis. Contas podem entrar depois (ver `flow-account-entry.md`), e o fluxo pode ser editado sem recriar (ver `flow-editing.md`).
 - A criação e a sincronização em Reels Teste exigem mais de 200 seguidores no registro mais recente de cada conta nova.
 - Cancelar pendentes não interrompe um envio que já começou. Falhas e resultados incertos continuam visíveis na fila.
 

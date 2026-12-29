@@ -552,6 +552,7 @@ describe("Fluxo HTTP worker through the AWS adapter and PostgreSQL", () => {
       grant select on ig_meta_apps,ig_account_followers_latest to service_role;
     `);
     await db.exec(definition(file("migrations/20261106000000_instagram_campaigns.sql"),"ig_flow_used"));
+    await db.exec(file("migrations/20261229000004_manage_flow.sql"));
     await db.exec(definition(file("migrations/20261113085700_share_active_instagram_flows.sql"),"ig_guard_campaign_jobs"));
     await db.exec("create trigger ig_guard_campaign_jobs before insert on ig_publication_jobs for each row execute function ig_guard_campaign_jobs()");
     worker = await flowWorkerHarness(db,u);
@@ -624,7 +625,7 @@ describe("Fluxo HTTP worker through the AWS adapter and PostgreSQL", () => {
       for (const bad of [ids[2],ids[3],crypto.randomUUID()]) expect(await append(ids[1],bad)).toHaveProperty("error");
       await db.exec("update ig_flows set state='completed'");
       expect(await rows("select state from ig_flows")).toEqual([{state:"active"}]);
-      await db.exec("update ig_flows set state='paused'");
+      await db.exec("update ig_flows set state='stopped'");
       expect(await append(ids[1])).toHaveProperty("error");
       expect(await rows("select * from ig_publication_jobs")).toEqual(initial);
       expect(await rows("select settings->'mediaIds' as ids from ig_flows")).toEqual([{ids:[ids[0]]}]);
@@ -673,8 +674,8 @@ describe("Fluxo HTTP worker through the AWS adapter and PostgreSQL", () => {
     it("adds stories without carrying over the post caption and respects first-entry skip",async()=>{
       await config({kind:"stories",_entrySkipAccountIds:[a]});
       await db.exec("update ig_flow_library set kind='stories';truncate ig_publication_jobs");
-      expect(await append(ids[1],ids[2])).toEqual({added:2,queued:1,skipped:1});
-      expect(await append(ids[3])).toEqual({added:1,queued:1,skipped:0});
+      expect(await append(ids[1],ids[2])).toEqual({added:2,queued:1,skipped:1,state:"active"});
+      expect(await append(ids[3])).toEqual({added:1,queued:1,skipped:0,state:"active"});
       expect(await rows("select status,format,caption from ig_publication_jobs order by flow_base_at")).toEqual([
         {status:"cancelled",format:"Story",caption:""},
         {status:"scheduled",format:"Story",caption:""},

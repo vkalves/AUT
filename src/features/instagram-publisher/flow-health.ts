@@ -138,7 +138,9 @@ export function flowHealth(
   const count = new Set(blocked.flatMap((problem) => problem.accounts.map((account) => account.id))).size;
   const canPost = rows.some((row) => row.state === "ready" || row.state === "waiting");
   const [tone, title]: [FlowHealth["tone"], string] = paused
-    ? ["paused", "Fluxo pausado: nada é postado até você retomar"]
+    ? ["paused", flow.last_error === "no_available_media" ? "Parado: acabaram as mídias"
+        : flow.last_error === "no_available_accounts" ? "Parado: nenhuma conta consegue postar"
+          : flow.last_error ? "Parado: precisa de revisão" : "Fluxo pausado: nada é postado até você retomar"]
     : !rows.length
       ? ["stopped", "Parado: nenhuma conta neste fluxo"]
       : !canPost
