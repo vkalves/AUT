@@ -41,7 +41,6 @@ import {
   Ban,
   Trash2,
   MoreHorizontal,
-  Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,7 +56,10 @@ import {
   loadFlowData,
   loadMediaUsage,
   savePrefs,
+  createFolder,
   renameFolder,
+  deleteFolder,
+  moveMedia,
   setMedia,
   createFlow,
   addFlowAccounts,
@@ -73,6 +75,9 @@ import {
 } from "./flows-api";
 import { AccountFolder } from "./AccountFolder";
 import { useOpenFolders } from "./use-open-folders";
+import { FolderDialog, FolderShelf, type FolderTask } from "./MediaFolders";
+import { ALL_FOLDERS, countLabel, dragHasFiles, mediaFolderNames, startMediaDrag, summarizeFolders } from "./media-folders";
+import { readDestination, writeDestination } from "@/features/media-download/extension";
 import { FlowHealthPanel } from "./FlowHealthPanel";
 import { useFlowHealth } from "./flow-health";
 import type { Connection } from "./api";
@@ -216,12 +221,8 @@ export default function Flows({
   const [reelError, setReelError] = useState("");
   const [kind, setKind] = useState<"posts" | "stories">("posts");
   const [selected, setSelected] = useState<string[]>([]);
-  const [folder, setFolder] = useState("*");
-  const [addingFolder, setAddingFolder] = useState(false);
-  const [newFolder, setNewFolder] = useState("");
-  const [editingFolder, setEditingFolder] = useState<string | null>(null);
-  const [editFolderName, setEditFolderName] = useState("");
-  const [editFolderError, setEditFolderError] = useState("");
+  const [chosenFolder, setFolder] = useState(ALL_FOLDERS);
+  const [folderTask, setFolderTask] = useState<FolderTask | null>(null);
   const [appendId, setAppendId] = useState<string | null>(null);
   const [syncFlowId, setSyncFlowId] = useState<string | null>(null);
   /** Cancelling or deleting flows cannot be undone, so it waits for this answer. */
@@ -376,19 +377,29 @@ export default function Flows({
   );
   const syncView = useOpenFolders(syncCandidateGroups);
 
+  const folderNames = useMemo(() => mediaFolderNames(prefs?.folders ?? [], media), [prefs?.folders, media]);
+  const folderSummary = useMemo(
+    () => summarizeFolders(folderNames, media, m => m.kind === kind && (!isTrialFlow || /\.mp4$/i.test(m.url))),
+    [folderNames, media, kind, isTrialFlow],
+  );
+  // The open folder may have been renamed or removed in another tab.
+  const folder = !chosenFolder || folderNames.includes(chosenFolder) ? chosenFolder : ALL_FOLDERS;
+  const uploadFolder = folder === ALL_FOLDERS ? "" : folder;
   const visible = media.filter(
     (m) =>
       m.kind === kind &&
-      (folder === "*" || m.folder === folder) &&
+      (folder === ALL_FOLDERS || m.folder === folder) &&
       (!isTrialFlow || /\.mp4$/i.test(m.url)),
   );
+  const hiddenInFolder = folder === ALL_FOLDERS ? folderSummary.all.hidden
+    : (folderSummary.folders.find(item => item.name === folder) ?? folderSummary.none).hidden;
   const selectedIds = new Set(selected);
   const selectedVisible = visible.filter(m => selectedIds.has(m.id));
-  const destinationFolders = [...new Set([...(prefs?.folders ?? []), ...media.map(m => m.folder).filter(Boolean)])];
   const picked = selected.flatMap(id => {
     const item = mediaById.get(id);
     return item && item.kind === kind && (!isTrialFlow || /\.mp4$/i.test(item.url)) ? [item] : [];
   });
+  const selectedElsewhere = picked.length - selectedVisible.length;
   const selectedUsage = new Map<string, NonNullable<CampaignReport["usage"]>>();
   if (showAccountHistory && usageQuery.data) {
     const mediaIds = new Set(picked.map(item => item.id));
@@ -411,9 +422,7 @@ export default function Flows({
     ),
   ).length;
 
-  const captionFolders = [
-    ...new Set(["", ...(prefs?.folders ?? []), ...picked.map((m) => m.folder)]),
-  ];
+  const captionFolders = ["", ...folderNames];
   const folderPools = Object.fromEntries(
     captionFolders.map((f) => [
       f,
@@ -483,13 +492,14 @@ export default function Flows({
     });
   }, [typedFlows, campaignFilter, campaignSearch]);
 
-  async function perform(run: () => Promise<void>) {
+  /** `reload: false` is for changes already written on the screen's copy of the library. */
+  async function perform(run: () => Promise<void>, { reload = true } = {}) {
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
     try {
       await run();
-      await cache.invalidateQueries({ queryKey: key });
+      if (reload) await cache.invalidateQueries({ queryKey: key });
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Não foi possível concluir.",
@@ -501,28 +511,74 @@ export default function Flows({
     }
   }
 
-  function moveSelectedMedia(destination: string) {
-    const targets = selectedVisible.map(m => m.id);
-    if (!targets.length || busy || uploadInProgress) return;
-    void perform(async () => {
-      const moved: string[] = [];
-      let failed = 0;
-      for (let offset = 0; offset < targets.length; offset += 4) {
-        const batch = targets.slice(offset, offset + 4);
-        const results = await Promise.allSettled(batch.map(id => setMedia(id, { folder: destination })));
-        results.forEach((result, index) => {
-          if (result.status === "fulfilled") moved.push(batch[index]);
-          else failed++;
-        });
-      }
-      cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(key, previous => previous ? {
-        ...previous, media: previous.media.map(m => moved.includes(m.id) ? { ...m, folder: destination } : m),
-      } : previous);
-      setSelected(previous => previous.filter(id => !moved.includes(id)));
-      if (moved.length) toast.success(`${moved.length} mídia(s) movida(s) para ${destination || "Sem pasta"}.`);
-      if (failed) toast.error(`${failed} mídia(s) não foram movidas. Elas continuam selecionadas para tentar novamente.`);
-    });
+  type Library = Awaited<ReturnType<typeof loadFlowData>>;
+  async function updateLibrary(change: (library: Library) => Library) {
+    // A reading that started before the change would bring the old folders back.
+    await cache.cancelQueries({ queryKey: key, exact: true });
+    cache.setQueryData<Library>(key, previous => previous ? change(previous) : previous);
   }
+
+  async function moveTo(ids: string[], destination: string) {
+    const moved = new Set(await moveMedia(ids, destination));
+    if (moved.size) {
+      await updateLibrary(library => ({
+        ...library, media: library.media.map(m => moved.has(m.id) ? { ...m, folder: destination } : m),
+      }));
+      setSelected(previous => previous.filter(id => !moved.has(id)));
+      toast.success(`${moved.size} mídia(s) movida(s) para ${destination || "Sem pasta"}.`);
+    }
+    const failed = ids.length - moved.size;
+    if (failed) toast.error(`${failed} mídia(s) não foram movidas. Elas continuam na pasta de antes: tente novamente.`);
+  }
+  function moveToFolder(ids: string[], destination: string) {
+    if (!ids.length || uploadInProgress) return;
+    void perform(() => moveTo(ids, destination), { reload: false });
+  }
+
+  function submitFolderTask(name: string) {
+    const task = folderTask;
+    if (!user || !task || (task.type !== "create" && uploadInProgress)) return;
+    void perform(async () => {
+      if (task.type === "create") {
+        const folders = await createFolder(user.id, name);
+        await updateLibrary(library => ({ ...library, prefs: { ...library.prefs, folders } }));
+        if (task.move?.length) await moveTo(task.move, name);
+        else {
+          setFolder(name);
+          toast.success(`Pasta "${name}" criada.`);
+        }
+      } else {
+        const from = task.name;
+        const to = task.type === "rename" ? name : "";
+        const change = to ? await renameFolder(from, to) : await deleteFolder(from);
+        await updateLibrary(library => ({
+          ...library,
+          prefs: { ...library.prefs, folders: change.folders, folder_captions: change.folder_captions },
+          media: library.media.map(m => m.folder === from ? { ...m, folder: to } : m),
+        }));
+        if (folder === from) setFolder(to || ALL_FOLDERS);
+        setFolderDrafts(({ [from]: draft, ...drafts }) => to && draft !== undefined ? { ...drafts, [to]: draft } : drafts);
+        // Files waiting for a retry and the extension keep the folder by name.
+        for (const job of failedUploadJobs.current.values()) if (job.folder === from) job.folder = to;
+        const destination = readDestination(user.id);
+        if (destination.folder === from) writeDestination(user.id, { ...destination, folder: to });
+        toast.success(to ? `Pasta renomeada para "${to}".` : `Pasta "${from}" excluída.`);
+        // The flows of the server changed with the folder.
+        void cache.invalidateQueries({ queryKey: key });
+      }
+      void cache.invalidateQueries({ queryKey: ["download-folders", user.id] });
+      setFolderTask(null);
+    }, { reload: false });
+  }
+  const folderImpact = (name: string) => {
+    const summary = folderSummary.folders.find(item => item.name === name);
+    return {
+      media: (summary?.count ?? 0) + (summary?.hidden ?? 0),
+      captions: prefs?.folder_captions?.[name]?.length ?? 0,
+      flows: flows.filter(flow => ["active", "paused"].includes(flow.state ?? "active") && flow.settings.repeat === "loop"
+        && flow.settings.folderCaptions?.[name]?.length).map(flow => `"${flow.name || "Campanha sem nome"}"`),
+    };
+  };
 
   function confirmDeleteMedia() {
     const targets = mediaToDelete;
@@ -551,7 +607,7 @@ export default function Flows({
     });
   }
 
-  async function upload(files: File[], target: Media["kind"] = kind, sourceUrl?: string) {
+  async function upload(files: File[], target: Media["kind"] = kind, sourceUrl?: string, destination = uploadFolder) {
     if (!user || (!files.length && !sourceUrl) || submitting.current) return;
     if (target === "cover" && (files.length !== 1 || !files[0].type.startsWith("image/"))) {
       toast.error("Escolha uma imagem JPG ou PNG para a capa.");
@@ -565,7 +621,7 @@ export default function Flows({
       name: source.file?.name ?? `Reel ${parseReelUrl(source.reelUrl).shortcode}`,
       userId: user.id,
       kind: target,
-      folder: folder === "*" ? "" : folder,
+      folder: destination,
       index: nextUploadIndex.current++,
     }));
     // Start images first without changing the order selected by the user.
@@ -730,7 +786,7 @@ export default function Flows({
     const s = flow.settings;
     const targetKind = s.kind === "stories" ? "stories" : "posts";
     setKind(targetKind);
-    setFolder("*");
+    setFolder(ALL_FOLDERS);
     setSlotTime("");
     setFolderDrafts(Object.fromEntries(Object.entries(s.folderCaptions ?? {})
       .map(([folder, captions]) => [folder, captions.join("\n---\n")])));
@@ -1067,11 +1123,6 @@ export default function Flows({
     );
   }
 
-  const customFolderEmpty =
-    folder !== "*" &&
-    folder !== "" &&
-    !media.some((m) => m.folder === folder);
-
   return (
     <div className="ig-flows">
       <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
@@ -1285,16 +1336,14 @@ export default function Flows({
                       aria-label="Pasta desta mídia"
                       className={`${selectField} w-48`}
                       value={inspectedMedia.folder}
-                      disabled={busy}
+                      disabled={busy || uploadInProgress}
                       onChange={(e) => {
                         const targetFolder = e.target.value;
-                        void perform(() =>
-                          setMedia(inspectedMedia.id, { folder: targetFolder }),
-                        );
+                        moveToFolder([inspectedMedia.id], targetFolder);
                       }}
                     >
                       <option value="">Sem pasta</option>
-                      {prefs?.folders.map((f) => (
+                      {folderNames.map((f) => (
                         <option key={f} value={f}>
                           {f}
                         </option>
@@ -1537,6 +1586,7 @@ export default function Flows({
             className={`operation-panel ig-panel ig-library-panel ${dragOver ? "is-dragover" : ""}`}
             aria-labelledby="ig-library-heading"
             onDragOver={(e) => {
+              if (!dragHasFiles(e)) return;
               e.preventDefault();
               if (!dragOver) setDragOver(true);
             }}
@@ -1570,162 +1620,9 @@ export default function Flows({
               </div>
 
               <div className="flex items-center gap-1.5">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className="ig-folder-picker-btn"
-                      aria-label="Selecionar pasta"
-                      title="Selecionar pasta"
-                    >
-                      <Folder size={13} className="text-muted-foreground shrink-0" />
-                      <span className="truncate max-w-[130px]">
-                        {folder === "*"
-                          ? "Todas as pastas"
-                          : folder === ""
-                            ? "Sem pasta"
-                            : folder}
-                      </span>
-                      <ChevronDown size={12} className="opacity-60 shrink-0" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    className="w-52 border-white/10 bg-[#12131a] p-1.5 text-foreground shadow-xl"
-                  >
-                    <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Filtrar por pasta
-                    </div>
-                    <DropdownMenuItem
-                      onSelect={() => setFolder("*")}
-                      onClick={() => setFolder("*")}
-                      className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === "*" ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <Folder size={13} />
-                        <span>Todas as pastas</span>
-                      </div>
-                      {folder === "*" && <Check size={13} className="text-emerald-400" />}
-                    </DropdownMenuItem>
-
-                    <DropdownMenuItem
-                      onSelect={() => setFolder("")}
-                      onClick={() => setFolder("")}
-                      className={`flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === "" ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <Folder size={13} />
-                        <span>Sem pasta</span>
-                      </div>
-                      {folder === "" && <Check size={13} className="text-emerald-400" />}
-                    </DropdownMenuItem>
-
-                    {prefs?.folders && prefs.folders.length > 0 && (
-                      <DropdownMenuSeparator className="my-1 bg-white/10" />
-                    )}
-
-                    {prefs?.folders.map((f) => (
-                      <DropdownMenuItem
-                        key={f}
-                        onSelect={() => setFolder(f)}
-                        onClick={() => setFolder(f)}
-                        className={`group flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs ${folder === f ? "bg-white/10 font-semibold text-white" : "text-muted-foreground hover:text-white"}`}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <Folder size={13} />
-                          <span className="truncate">{f}</span>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            title={`Editar nome da pasta "${f}"`}
-                            aria-label={`Editar nome da pasta "${f}"`}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditingFolder(f);
-                              setEditFolderName(f);
-                              setEditFolderError("");
-                            }}
-                            className="rounded p-1 text-muted-foreground transition hover:bg-white/15 hover:text-white"
-                          >
-                            <Pencil size={11} />
-                          </button>
-                          {folder === f && (
-                            <Check size={13} className="shrink-0 text-emerald-400" />
-                          )}
-                        </div>
-                      </DropdownMenuItem>
-                    ))}
-
-                    <DropdownMenuSeparator className="my-1 bg-white/10" />
-
-                    <DropdownMenuItem
-                      onSelect={() => setAddingFolder(true)}
-                      onClick={() => setAddingFolder(true)}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-white"
-                    >
-                      <FolderPlus size={13} />
-                      <span>Nova pasta…</span>
-                    </DropdownMenuItem>
-
-                    {prefs && folder !== "*" && folder !== "" && (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          setEditingFolder(folder);
-                          setEditFolderName(folder);
-                          setEditFolderError("");
-                        }}
-                        onClick={() => {
-                          setEditingFolder(folder);
-                          setEditFolderName(folder);
-                          setEditFolderError("");
-                        }}
-                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-white"
-                      >
-                        <Pencil size={13} />
-                        <span>Editar nome da pasta</span>
-                      </DropdownMenuItem>
-                    )}
-
-                    {customFolderEmpty && prefs && folder !== "*" && folder !== "" && (
-                      <DropdownMenuItem
-                        onClick={() =>
-                          void perform(async () => {
-                            await savePrefs({
-                              ...prefs,
-                              folders: prefs.folders.filter((item) => item !== folder),
-                            });
-                            setFolder("*");
-                            toast.success(`Pasta "${folder}" excluída.`);
-                          })
-                        }
-                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-destructive hover:bg-destructive/10"
-                      >
-                        <X size={13} />
-                        <span>Excluir pasta atual</span>
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-
-                {prefs && folder !== "*" && folder !== "" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setEditingFolder(folder);
-                      setEditFolderName(folder);
-                      setEditFolderError("");
-                    }}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-white/10 bg-white/5 text-muted-foreground transition hover:border-white/20 hover:bg-white/10 hover:text-white disabled:opacity-50"
-                    title={`Editar nome da pasta "${folder}"`}
-                    aria-label={`Editar nome da pasta "${folder}"`}
-                  >
-                    <Pencil size={13} />
-                  </button>
-                )}
+                <Button type="button" size="sm" variant="ghost" className="h-8 gap-1.5 text-xs text-muted-foreground" disabled={busy || !prefs} onClick={() => setFolderTask({ type: "create" })}>
+                  <FolderPlus size={14} aria-hidden="true" /> Nova pasta
+                </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground" aria-label="Mais opções da biblioteca" title="Mais opções"><MoreHorizontal size={16} aria-hidden="true" /></Button>
@@ -1835,6 +1732,7 @@ export default function Flows({
             <label
               className={`ig-upload-dropzone ${dragOver ? "is-dragover" : ""} ${busy ? "is-disabled" : ""}`}
               onDragOver={(e) => {
+                if (!dragHasFiles(e)) return;
                 e.preventDefault();
                 if (!dragOver) setDragOver(true);
               }}
@@ -1875,10 +1773,10 @@ export default function Flows({
                 <div className="ig-upload-dropzone-content">
                   <span className="ig-upload-dropzone-title">
                     {uploadInProgress
-                      ? "Adicione mais arquivos à fila"
+                      ? uploadFolder ? `Adicione mais arquivos em ${uploadFolder}` : "Adicione mais arquivos à fila"
                       : dragOver
                         ? "Solte as mídias aqui para enviar"
-                        : "Adicionar mídias"}
+                        : uploadFolder ? `Adicionar em ${uploadFolder}` : "Adicionar mídias"}
                   </span>
                   <span className="ig-upload-dropzone-subtitle">
                     {isTrialFlow
@@ -1916,219 +1814,27 @@ export default function Flows({
               </DialogContent>
             </Dialog>
 
-            <Dialog open={addingFolder} onOpenChange={setAddingFolder}>
-              <DialogContent className="max-w-xs border-white/10 bg-[#12131a] text-white">
-                <DialogHeader>
-                  <DialogTitle className="text-sm font-semibold">Nova pasta</DialogTitle>
-                </DialogHeader>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const trimmed = newFolder.trim();
-                    const basePrefs =
-                      prefs ??
-                      (user
-                        ? { user_id: user.id, folders: [], captions: [] }
-                        : null);
-                    if (!basePrefs || !trimmed) {
-                      setAddingFolder(false);
-                      return;
-                    }
-                    void perform(async () => {
-                      const nextPrefs = {
-                        ...basePrefs,
-                        folders: [...new Set([...basePrefs.folders, trimmed])],
-                      };
-                      await savePrefs(nextPrefs);
-                      cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
-                        key,
-                        (previous) =>
-                          previous
-                            ? { ...previous, prefs: nextPrefs }
-                            : previous,
-                      );
-                      setFolder(trimmed);
-                      setNewFolder("");
-                      setAddingFolder(false);
-                      toast.success(`Pasta "${trimmed}" criada!`);
-                    });
-                  }}
-                  className="space-y-3 pt-2"
-                >
-                  <Input
-                    autoFocus
-                    aria-label="Nome da nova pasta"
-                    placeholder="Ex: Ofertas, Bastidores..."
-                    value={newFolder}
-                    maxLength={80}
-                    onChange={(e) => setNewFolder(e.target.value)}
-                    className="h-8 text-xs bg-white/5 border-white/10 text-white"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setAddingFolder(false);
-                        setNewFolder("");
-                      }}
-                      className="h-7 text-xs text-muted-foreground hover:text-white"
-                    >
-                      Cancelar
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={busy || !newFolder.trim()}
-                      className="h-7 text-xs"
-                    >
-                      Criar pasta
-                    </Button>
-                  </div>
-                </form>
-              </DialogContent>
-            </Dialog>
+            {folderTask && <FolderDialog
+              key={folderTask.type === "create" ? "create" : `${folderTask.type}:${folderTask.name}`}
+              task={folderTask}
+              names={folderNames}
+              busy={busy}
+              impact={folderImpact(folderTask.type === "create" ? "" : folderTask.name)}
+              onClose={() => setFolderTask(null)}
+              onSubmit={submitFolderTask}
+            />}
 
-            <Dialog
-              open={Boolean(editingFolder)}
-              onOpenChange={(open) => {
-                if (!open) {
-                  setEditingFolder(null);
-                  setEditFolderName("");
-                  setEditFolderError("");
-                }
-              }}
-            >
-              <DialogContent className="max-w-xs border-white/10 bg-[#12131a] text-white">
-                <DialogHeader>
-                  <DialogTitle className="text-sm font-semibold">Editar nome da pasta</DialogTitle>
-                  <DialogDescription className="sr-only">
-                    Modifique o nome da pasta selecionada.
-                  </DialogDescription>
-                </DialogHeader>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const trimmed = editFolderName.trim();
-                    const oldName = editingFolder;
-                    if (!oldName) return;
-                    if (!trimmed) {
-                      setEditFolderError("Informe um nome para a pasta.");
-                      return;
-                    }
-                    if (trimmed === oldName) {
-                      setEditingFolder(null);
-                      return;
-                    }
-                    if (trimmed === "*" || trimmed === "__deleted_flows__") {
-                      setEditFolderError("Nome de pasta reservado.");
-                      return;
-                    }
-                    if (
-                      prefs?.folders.some(
-                        (f) =>
-                          f.toLowerCase() === trimmed.toLowerCase() &&
-                          f.toLowerCase() !== oldName.toLowerCase(),
-                      )
-                    ) {
-                      setEditFolderError("Já existe uma pasta com esse nome.");
-                      return;
-                    }
-
-                    void perform(async () => {
-                      try {
-                        const currentPrefs = prefs ?? {
-                          user_id: user?.id ?? "",
-                          folders: [],
-                          captions: [],
-                        };
-                        const nextPrefs = await renameFolder(
-                          user?.id ?? "",
-                          oldName,
-                          trimmed,
-                          currentPrefs,
-                        );
-                        cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(
-                          key,
-                          (previous) => {
-                            if (!previous) return previous;
-                            return {
-                              ...previous,
-                              prefs: nextPrefs,
-                              media: previous.media.map((m) =>
-                                m.folder === oldName ? { ...m, folder: trimmed } : m,
-                              ),
-                            };
-                          },
-                        );
-                        if (folder === oldName) {
-                          setFolder(trimmed);
-                        }
-                        if (folderDrafts[oldName] !== undefined) {
-                          setFolderDrafts((prev) => {
-                            const copy = { ...prev };
-                            copy[trimmed] = copy[oldName];
-                            delete copy[oldName];
-                            return copy;
-                          });
-                        }
-                        setEditingFolder(null);
-                        setEditFolderName("");
-                        setEditFolderError("");
-                        toast.success(`Pasta renomeada para "${trimmed}".`);
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error
-                            ? err.message
-                            : "Não foi possível renomear a pasta.",
-                        );
-                      }
-                    });
-                  }}
-                  className="space-y-3 pt-2"
-                >
-                  <Input
-                    autoFocus
-                    aria-label="Nome da pasta"
-                    placeholder="Ex: Ofertas, Bastidores..."
-                    value={editFolderName}
-                    maxLength={80}
-                    onChange={(e) => {
-                      setEditFolderName(e.target.value);
-                      setEditFolderError("");
-                    }}
-                    className="h-8 text-xs bg-white/5 border-white/10 text-white"
-                  />
-                  {editFolderError && (
-                    <p className="text-xs text-destructive">{editFolderError}</p>
-                  )}
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setEditingFolder(null);
-                        setEditFolderName("");
-                        setEditFolderError("");
-                      }}
-                      className="h-7 text-xs text-muted-foreground hover:text-white"
-                    >
-                      Cancelar
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={busy || !editFolderName.trim()}
-                      className="h-7 text-xs"
-                    >
-                      Salvar
-                    </Button>
-                  </div>
-                </form>
-              </DialogContent>
-            </Dialog>
+            {folderNames.length > 0 && <FolderShelf
+              all={folderSummary.all}
+              none={folderSummary.none}
+              folders={folderSummary.folders}
+              open={folder}
+              locked={busy || uploadInProgress}
+              onOpen={setFolder}
+              onTask={setFolderTask}
+              onDropMedia={moveToFolder}
+              onDropFiles={(files, destination) => void upload(files, kind, undefined, destination)}
+            />}
 
             {visible.length > 0 && <div className="ig-media-selection" role="group" aria-label="Ações das mídias da pasta aberta">
               <label className="ig-media-select-all">
@@ -2149,7 +1855,8 @@ export default function Flows({
                 <span>Selecionar todas</span>
               </label>
               <span className="ig-media-selection-count" role="status">
-                {selectedVisible.length ? `${selectedVisible.length} selecionada${selectedVisible.length === 1 ? "" : "s"}` : `${visible.length} mídia${visible.length === 1 ? "" : "s"}`}
+                {selectedVisible.length ? `${selectedVisible.length} selecionada${selectedVisible.length === 1 ? "" : "s"}` : countLabel(visible.length)}
+                {selectedElsewhere > 0 && ` · ${selectedVisible.length ? `+${selectedElsewhere}` : `${selectedElsewhere} selecionada${selectedElsewhere === 1 ? "" : "s"}`} em outras pastas`}
               </span>
               {selectedVisible.length > 0 && <div className="ig-media-selection-actions">
                 <DropdownMenu>
@@ -2158,9 +1865,12 @@ export default function Flows({
                       <Folder size={13} aria-hidden="true" /> Mover para <ChevronDown size={12} aria-hidden="true" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => moveSelectedMedia("")}><Folder size={14} aria-hidden="true" />Sem pasta</DropdownMenuItem>
-                    {destinationFolders.map(f => <DropdownMenuItem key={f} onSelect={() => moveSelectedMedia(f)}><Folder size={14} aria-hidden="true" />{f}</DropdownMenuItem>)}
+                  <DropdownMenuContent align="end" className="max-h-72 max-w-64 overflow-y-auto">
+                    <DropdownMenuItem onSelect={() => setFolderTask({ type: "create", move: selectedVisible.map(m => m.id) })}><FolderPlus size={14} aria-hidden="true" />Nova pasta…</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    {["", ...folderNames].filter(f => f !== folder).map(f => <DropdownMenuItem key={f} onSelect={() => moveToFolder(selectedVisible.map(m => m.id), f)}>
+                      <Folder size={14} aria-hidden="true" /><span className="truncate">{f || "Sem pasta"}</span>
+                    </DropdownMenuItem>)}
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <Button type="button" size="sm" variant="destructive" className="h-8 gap-1.5 text-xs" disabled={busy || uploadInProgress}
@@ -2170,7 +1880,6 @@ export default function Flows({
                 <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground" disabled={busy || uploadInProgress} aria-label="Limpar seleção" title="Limpar seleção" onClick={() => setSelected([])}><X size={14} /></Button>
               </div>}
             </div>}
-            {folder !== "*" && folder !== "" && <p className="text-[11px] text-muted-foreground">Enviando para {folder}</p>}
 
             {/* Grade minimalista de miniaturas (borda única, zero dropdown por item) */}
             {visible.length > 0 ? (
@@ -2184,6 +1893,8 @@ export default function Flows({
                     <article
                       key={m.id}
                       className={`ig-media-tile ${isSelected ? "is-selected" : ""}`}
+                      draggable={folderNames.length > 0 && !busy && !uploadInProgress}
+                      onDragStart={(e) => startMediaDrag(e, isSelected ? selectedVisible.map(item => item.id) : [m.id])}
                     >
                       <MediaPreview
                         url={m.url}
@@ -2192,7 +1903,7 @@ export default function Flows({
                       />
 
                       <div className="ig-media-badges">
-                        {folder === "*" && m.folder && (
+                        {folder === ALL_FOLDERS && m.folder && (
                           <span className="ig-media-tag is-folder">
                             {m.folder}
                           </span>
@@ -2259,6 +1970,7 @@ export default function Flows({
               <label
                 className={`ig-empty-dropzone ${dragOver ? "is-dragover" : ""}`}
                 onDragOver={(e) => {
+                  if (!dragHasFiles(e)) return;
                   e.preventDefault();
                   if (!dragOver) setDragOver(true);
                 }}
@@ -2278,8 +1990,13 @@ export default function Flows({
               >
                 <Upload size={18} className="text-muted-foreground" />
                 <span className="text-xs font-medium text-foreground">
-                  Nenhuma mídia nesta pasta
+                  {folder === ALL_FOLDERS ? "Nenhuma mídia na biblioteca" : "Nenhuma mídia nesta pasta"}
                 </span>
+                {hiddenInFolder > 0 && (
+                  <span className="text-[11px] text-muted-foreground">
+                    {hiddenInFolder === 1 ? "1 mídia é de outro formato e não aparece" : `${hiddenInFolder} mídias são de outro formato e não aparecem`} aqui
+                  </span>
+                )}
                 <span className="text-[11px] text-muted-foreground">
                   {isTrialFlow
                     ? "Arraste vídeos MP4 ou clique aqui"
@@ -2963,12 +2680,7 @@ export default function Flows({
                         className="ig-ghost-action"
                         onClick={() =>
                           void perform(async () => {
-                            await savePrefs({
-                              ...prefs,
-                              captions: [
-                                ...new Set([...prefs.captions, caption]),
-                              ],
-                            });
+                            await savePrefs(user!.id, { captions: [...new Set([...prefs.captions, caption])] });
                             toast.success("Legenda salva nos modelos.");
                           })
                         }
@@ -3083,12 +2795,7 @@ export default function Flows({
                             onClick={() =>
                               prefs &&
                               void perform(() =>
-                                savePrefs({
-                                  ...prefs,
-                                  captions: prefs.captions.filter(
-                                    (_, n) => n !== i,
-                                  ),
-                                }),
+                                savePrefs(user!.id, { captions: prefs.captions.filter((_, n) => n !== i) }),
                               )
                             }
                           >
@@ -3187,10 +2894,7 @@ export default function Flows({
                       disabled={busy || !prefs}
                       onClick={() =>
                         void perform(async () => {
-                          await savePrefs({
-                            ...prefs!,
-                            folder_captions: folderPools,
-                          });
+                          await savePrefs(user!.id, { folder_captions: folderPools });
                           toast.success("Legendas das pastas salvas.");
                         })
                       }

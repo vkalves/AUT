@@ -50,6 +50,8 @@ function checked<T>({ data, error }: { data: T; error: unknown }): T {
       "invalid_media",
       "campaign_stopped",
       "invalid_flow",
+      "invalid_folder",
+      "folder_exists",
       "duplicate_conflict",
       "invalid_media_owner",
       "account_connection_disabled",
@@ -2156,6 +2158,12 @@ Deno.serve(async (req) => {
         }),
       );
       return reply({ ok: true });
+    }
+    if (body.action === "replace_media_folder") {
+      if (typeof body.from !== "string" || typeof body.to !== "string") throw new Error("invalid_folder");
+      return reply(checked(await db.rpc("ig_replace_media_folder", {
+        p_user: user.id, p_from: body.from, p_to: body.to,
+      })));
     }
     if (body.action === "flow_health") {
       return reply(checked(await db.rpc("ig_flow_health", { p_user: user.id })));

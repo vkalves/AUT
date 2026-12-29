@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { addFlowMedia, addMedia, type Flow, type Media } from "./flows-api";
 import { MediaPreview } from "./MediaPreview";
+import { mediaFolderNames } from "./media-folders";
 import { mediaLabel } from "./media-label";
 
 type Props = {
@@ -33,7 +34,7 @@ export function AppendFlowMediaDialog({ flow, userId, library, onClose, onUpload
     return library.filter(item => !item.retired && item.kind === cfg.kind && !existing.has(item.id)
       && (videoOnly ? /\.mp4$/i : photoOnly ? /\.jpe?g$/i : /\.(mp4|jpe?g)$/i).test(item.url));
   }, [library, cfg, videoOnly, photoOnly]);
-  const folders = [...new Set(available.map(m => m.folder))];
+  const folders = [...(available.some(m => !m.folder) ? [""] : []), ...mediaFolderNames([], available)];
   const byId = new Map(available.map(item => [item.id, item]));
   const filtered = folder === "*" ? available : available.filter(m => m.folder === folder);
   const visible = showSelected
@@ -121,7 +122,7 @@ export function AppendFlowMediaDialog({ flow, userId, library, onClose, onUpload
         <select aria-label="Pasta da biblioteca" className="min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
           value={folder} disabled={busy} onChange={e => { setFolder(e.target.value); setShowSelected(false); setLimit(36); }}>
           <option value="*">Todas as pastas</option>
-          {folders.map(name => <option key={name} value={name}>{name || "Sem pasta"}</option>)}
+          {folders.map(name => <option key={name} value={name}>{name || "Sem pasta"} ({available.filter(m => m.folder === name).length})</option>)}
         </select>
         <input ref={fileInput} hidden multiple type="file" aria-label="Novos arquivos para o fluxo"
           accept={videoOnly ? "video/mp4" : photoOnly ? "image/jpeg,image/png" : "image/jpeg,image/png,video/mp4"}
