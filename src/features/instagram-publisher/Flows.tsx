@@ -40,6 +40,7 @@ import {
   Check,
   Ban,
   Trash2,
+  UserPlus,
   MoreHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -62,7 +63,6 @@ import {
   moveMedia,
   setMedia,
   createFlow,
-  addFlowAccounts,
   cancelFlow,
   controlFlow,
   deleteFlow,
@@ -90,6 +90,7 @@ import {
   slotInstants,
 } from "../../../supabase/functions/instagram-publisher/schedule";
 import { playConfirmation, unlockAudio } from "./sound";
+import { AddFlowAccountsDialog } from "./AddFlowAccountsDialog";
 import { AppendFlowMediaDialog } from "./AppendFlowMediaDialog";
 import { FlowSharingDialog } from "./FlowSharingDialog";
 import { LibrarySharingDialog } from "./LibrarySharingDialog";
@@ -178,7 +179,7 @@ export default function Flows({
 }: {
   /** The page heading: it shares the line with the tabs. */
   title?: ReactNode;
-  accounts: { id: string; username: string }[];
+  accounts: { id: string; username: string; avatar_url?: string | null }[];
   connections: Connection[];
   posts: Post[];
   onCreated: () => Promise<unknown>;
@@ -224,7 +225,7 @@ export default function Flows({
   const [chosenFolder, setFolder] = useState(ALL_FOLDERS);
   const [folderTask, setFolderTask] = useState<FolderTask | null>(null);
   const [appendId, setAppendId] = useState<string | null>(null);
-  const [syncFlowId, setSyncFlowId] = useState<string | null>(null);
+  const [entryId, setEntryId] = useState<string | null>(null);
   /** Cancelling or deleting flows cannot be undone, so it waits for this answer. */
   const [confirmation, setConfirmation] = useState<{
     title: string;
@@ -232,7 +233,6 @@ export default function Flows({
     label: string;
     run: () => void;
   } | null>(null);
-  const [syncAccountIds, setSyncAccountIds] = useState<string[]>([]);
 
   // Estado do configurador de fluxo
   const [accountIds, setAccounts] = useState<string[]>([]);
@@ -363,19 +363,7 @@ export default function Flows({
   );
   const accountsView = useOpenFolders(eligibleFolderGroups);
   const appendFlow = flows.find(flow => flow.id === appendId);
-  const syncFlow = flows.find(flow => flow.id === syncFlowId);
-  const syncCandidates = accounts.filter(account =>
-    // Adding accounts to an existing Reels Teste flow keeps the 200+ rule even
-    // when the editor itself is in the standard mode.
-    (!syncFlow?.settings.trialReels ||
-      (followerCounts?.[account.id] ?? 0) > TRIAL_MIN_FOLLOWERS) &&
-    !syncFlow?.settings.accountIds.includes(account.id) &&
-    connections.some(c => c.account_id === account.id && !c.paused && !c.reconnect_required));
-  const syncCandidateGroups = useMemo(
-    () => groupAccountsByFolder(syncCandidates, accountMeta, accountFolders),
-    [syncCandidates, accountMeta, accountFolders],
-  );
-  const syncView = useOpenFolders(syncCandidateGroups);
+  const entryFlow = flows.find(flow => flow.id === entryId);
 
   const folderNames = useMemo(() => mediaFolderNames(prefs?.folders ?? [], media), [prefs?.folders, media]);
   const folderSummary = useMemo(
@@ -1072,12 +1060,18 @@ export default function Flows({
       </div>
     );
 
-  function appendButton(flow: Flow) {
+  function appendButtons(flow: Flow) {
     if (flow.state !== "active") return null;
-    return <Button size="sm" variant="outline" disabled={busy || uploadInProgress}
-      className="h-8 text-xs" onClick={() => setAppendId(flow.id)}>
-      <Plus size={13} className="mr-1.5" />Adicionar mídias
-    </Button>;
+    return <>
+      <Button size="sm" variant="outline" disabled={busy || uploadInProgress}
+        className="h-8 text-xs" aria-label="Adicionar mídias" onClick={() => setAppendId(flow.id)}>
+        <Plus size={13} className="mr-1.5" /><span className="hidden sm:inline">Adicionar mídias</span><span className="sm:hidden">Mídias</span>
+      </Button>
+      <Button size="sm" variant="outline" disabled={busy}
+        className="h-8 text-xs" aria-label="Adicionar contas" onClick={() => setEntryId(flow.id)}>
+        <UserPlus size={13} className="mr-1.5" /><span className="hidden sm:inline">Adicionar contas</span><span className="sm:hidden">Contas</span>
+      </Button>
+    </>;
   }
 
   function flowMenu(flow: Flow) {
@@ -1091,10 +1085,10 @@ export default function Flows({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {["active", "paused"].includes(state) && (
-            <DropdownMenuItem disabled={state !== "active"} onSelect={() => { setSyncFlowId(flow.id); setSyncAccountIds([]); void onCreated(); }}>
-              <Plus size={14} aria-hidden="true" />
-              {state === "active" ? "Conectar conta ao fluxo" : "Retome para conectar uma conta"}
+          {state === "paused" && (
+            <DropdownMenuItem disabled>
+              <UserPlus size={14} aria-hidden="true" />
+              Retome para adicionar contas ou mídias
             </DropdownMenuItem>
           )}
           {state === "active" && (
@@ -1157,6 +1151,14 @@ export default function Flows({
           void onCreated();
         }}
       />}
+      {entryFlow && user && <AddFlowAccountsDialog key={entryFlow.id} flow={entryFlow} userId={user.id}
+        accounts={accounts} accountMeta={accountMeta} accountFolders={accountFolders}
+        onClose={() => setEntryId(null)}
+        onChanged={() => {
+          void query.refetch();
+          void onCreated();
+        }}
+      />}
       {sharing && user && <FlowSharingDialog target={sharing === "join" ? null : sharing} userId={user.id}
         onClose={() => setSharing(null)} onChanged={() => {
           void query.refetch();
@@ -1172,122 +1174,6 @@ export default function Flows({
           }}
         />
       )}
-      <Dialog open={!!syncFlowId} onOpenChange={open => { if (!open && !busy) setSyncFlowId(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Conectar conta ao fluxo</DialogTitle>
-            <DialogDescription>{syncFlow?.settings.distribution === "split"
-              ? "Neste fluxo os vídeos são divididos entre as contas. As selecionadas assumem parte dos vídeos que ainda não começaram, sem repetir nenhum, a partir do segundo horário previsto. As postagens já concluídas não serão repetidas."
-              : "As contas selecionadas entram na campanha, pulam sempre a próxima postagem e começam na seguinte, nos horários do fluxo. As contas já conectadas continuam normalmente. As postagens já concluídas não serão repetidas."}</DialogDescription>
-          </DialogHeader>
-          {syncCandidates.length > 0 && (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-muted-foreground">
-                {syncAccountIds.length} de {syncCandidates.length} conta(s) selecionada(s)
-              </span>
-              <div className="flex items-center gap-2">
-                <button type="button" className="ig-ghost-action" aria-expanded={syncView.allOpen} onClick={syncView.toggleAll}>
-                  {syncView.allOpen ? "Ocultar contas" : "Mostrar contas"}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="ig-ghost-action"
-                  onClick={() =>
-                    setSyncAccountIds(
-                      syncAccountIds.length === syncCandidates.length
-                        ? []
-                        : syncCandidates.map((a) => a.id),
-                    )
-                  }
-                >
-                  {syncAccountIds.length === syncCandidates.length
-                    ? "Desmarcar todas"
-                    : "Selecionar todas"}
-                </button>
-              </div>
-            </div>
-          )}
-          <div className="max-h-72 space-y-1.5 overflow-y-auto">
-            {syncCandidateGroups.map((group) => {
-              const groupIds = group.accounts.map((a) => a.id);
-              const selectedInGroup = groupIds.filter((id) =>
-                syncAccountIds.includes(id),
-              ).length;
-              const allInGroupSelected =
-                groupIds.length > 0 && selectedInGroup === groupIds.length;
-              return (
-                <AccountFolder
-                  key={group.folder || "__unassigned__"}
-                  label={group.label}
-                  selected={selectedInGroup}
-                  total={groupIds.length}
-                  open={syncView.isOpen(group.folder)}
-                  onToggle={() => syncView.toggle(group.folder)}
-                  action={
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className="ig-ghost-action"
-                      aria-label={`${allInGroupSelected ? "Desmarcar" : "Selecionar"} pasta ${group.label}`}
-                      onClick={() =>
-                        setSyncAccountIds((prev) =>
-                          allInGroupSelected
-                            ? prev.filter((id) => !groupIds.includes(id))
-                            : [...new Set([...prev, ...groupIds])],
-                        )
-                      }
-                    >
-                      {allInGroupSelected ? "Desmarcar" : "Selecionar"}
-                    </button>
-                  }
-                >
-                  <div className="space-y-1.5">
-                    {group.accounts.map((account) => (
-                      <label
-                        key={account.id}
-                        className="flex items-center gap-2 rounded-md border border-border p-2 text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={syncAccountIds.includes(account.id)}
-                          disabled={busy}
-                          onChange={(e) =>
-                            setSyncAccountIds((previous) =>
-                              e.target.checked
-                                ? [...previous, account.id]
-                                : previous.filter((id) => id !== account.id),
-                            )
-                          }
-                        />
-                        @{account.username}
-                      </label>
-                    ))}
-                  </div>
-                </AccountFolder>
-              );
-            })}
-            {!syncCandidates.length && <p className="text-sm text-muted-foreground">Não há novas contas disponíveis. Conecte uma conta do Instagram para adicioná-la aqui.</p>}
-          </div>
-          <Button disabled={busy || !syncAccountIds.length || syncFlow?.state !== "active"} onClick={() => {
-            if (!syncFlowId) return;
-            void perform(async () => {
-              if (syncAccountIds.some(id => !syncCandidates.some(account => account.id === id)))
-                throw new Error("As contas disponíveis mudaram. Revise a seleção antes de sincronizar.");
-              const result = await addFlowAccounts(syncFlowId, syncAccountIds);
-              await onCreated();
-              setSyncFlowId(null);
-              setSyncAccountIds([]);
-              if (!result.added) toast.info("Essas contas já estavam no fluxo.");
-              else if (!result.queued && syncFlow?.settings.repeat !== "loop")
-                toast.info("Contas conectadas. Não restam postagens após o horário de entrada.");
-              else if (!result.queued)
-                toast.info("Contas conectadas. Elas recebem vídeos a partir do próximo ciclo.");
-              else toast.success("Contas conectadas. Elas começam após a próxima postagem.");
-            });
-          }}>Sincronizar contas</Button>
-        </DialogContent>
-      </Dialog>
       {/* Modal de Inspeção Individual da Mídia (Prévia + Pasta + Legenda Individual) */}
       <Dialog
         open={!!inspector}
@@ -3058,8 +2944,8 @@ export default function Flows({
                     {done.toLocaleString("pt-BR")} publicados · {pending.toLocaleString("pt-BR")} na fila
                   </span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {appendButton(flow)}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {appendButtons(flow)}
                   {flowMenu(flow)}
                 </div>
               </div>
@@ -3278,7 +3164,7 @@ export default function Flows({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {appendButton(flow)}
+                      {appendButtons(flow)}
                       {["active", "paused"].includes(state) && (
                         <Button
                           size="sm"

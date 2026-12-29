@@ -36,9 +36,9 @@ utilizada por uma publicação do mesmo fluxo e conta não recebe outro vídeo.
 A rotina processa até 100 filas por rodada. Contas indisponíveis aguardam
 recuperação. Não há reenvio automático depois de iniciado o envio à Meta.
 
-Ao adicionar uma conta a um fluxo ativo, a sincronização considera o horário
-com o atraso sorteado. Se a conta entrar entre a hora base e o alvo, a regra
-de entrada pula apenas o primeiro item elegível. Os demais mantêm a ordem.
+Ao adicionar uma conta a um fluxo ativo, ela recebe uma fila própria no ritmo do
+fluxo e começa depois da próxima postagem. As regras estão em
+[Entrada de contas em fluxos ativos](flow-account-entry.md).
 
 Em fluxos com mídias **divididas**, a conta nova não copia a fila de outra: ela
 assume parte dos vídeos que ainda não começaram, tirados do fim das filas, e

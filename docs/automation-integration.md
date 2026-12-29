@@ -9,7 +9,7 @@ Requests use the configured Supabase project's Edge Function URL and the approve
 - `POST /functions/v1/instagram-login`: existing `config`/`apps`, connection `invite`, OAuth `start`, `finish` and account selection operations.
 - `POST /functions/v1/instagram-publisher` with `action: "status"`: owned connection IDs and availability flags.
 - Same function with `action: "verify", account_id`: live Meta-returned `{id,username}`.
-- Same function with `action: "add_flow_accounts", id, account_ids`: attach connected internal account UUIDs to an existing active flow. This is the existing synchronization operation, not a campaign-creation or publication request.
+- Same function with `action: "add_flow_accounts", id, account_ids`: attach connected internal account UUIDs to an existing active flow. Optional `media` (`all`, default, or `remaining`) and `start` (`skip`, default, or `next`). Returns `added`, `queued`, `first_at` and `refused` (`id`, `username`, `state`): an account that cannot join no longer fails the others, so check `refused` ([rules](flow-account-entry.md)). This is the existing synchronization operation, not a campaign-creation or publication request.
 - Authenticated owner-scoped Data API reads of `instagram_accounts` and `ig_flows` provide identity resolution and membership readback.
 
 The connection API's `invite` is an AVANÇA authorization link. It does **not** send an Instagram tester invitation. Keep the manual tester invitation pause before accepting it in Instagram.

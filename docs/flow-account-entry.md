@@ -1,32 +1,52 @@
 # Entrada de contas em fluxos ativos
 
-Toda conta adicionada a um fluxo ativo ignora uma vez o próximo horário de
-publicação do fluxo e começa no horário seguinte. Não há limite de minutos:
-a regra é a mesma independentemente de quanto falta para a próxima postagem.
-As contas que já participavam continuam com seus agendamentos originais.
+**Adicionar contas**, no cartão do fluxo, mostra quem pode entrar, quantos vídeos
+cada conta recebe e quando ela começa. Vale só para fluxos ativos. Quem já está no
+fluxo mantém os seus agendamentos.
 
-A regra se aplica tanto a **Conectar conta ao fluxo** quanto a contas
-compartilhadas por convite. Uma publicação que já está em processamento não
-é copiada para a conta nova nem conta como a próxima postagem agendada.
-Quando várias mídias estão programadas no mesmo primeiro horário, todas são
-ignoradas naquele horário para as contas que acabaram de entrar.
+## A fila da conta nova
 
-O horário ignorado fica registrado como cancelado com motivo de entrada no
-fluxo. Não conta como publicação, não reserva reutilização de mídia e não é
-enviado ao Instagram. As demais publicações mantêm os horários do fluxo.
-Repetir a sincronização da mesma conta não cria cópias nem pula outro horário.
+A conta nova recebe uma fila própria, montada com o mesmo planejador que cria o
+fluxo (`flow-entry.ts` chama `buildFlowJobs`): ordem, legenda sorteada, variações,
+capa, lotes e atraso de 1 a 15 minutos. Ela não copia a fila de outra conta.
 
-Se só resta uma postagem, a conta nova a ignora. Se o fluxo é repetitivo, passa
-a publicar no ciclo seguinte; se o fluxo não repete, não haverá postagem para
-essa conta nessa execução. Quando não há nenhuma postagem na fila no momento
-da entrada, a regra fica pendente até o primeiro horário gerado no próximo
-ciclo. O horário pulado é considerado como âncora de tempo para que um ciclo
-com apenas uma mídia não publique imediatamente após ignorá-la.
+- **Vídeos:** todos do fluxo (padrão) ou só os que faltam sair. "Os que faltam" são
+  os da conta com a maior fila, incluindo os atrasados.
+- **Início:** depois da próxima postagem (padrão) ou junto com ela. O horário segue o
+  ritmo do fluxo. Pular a próxima não descarta vídeo: a fila só começa um horário
+  depois.
+- **Conta que volta ao fluxo:** continua de onde parou. O que ela já postou neste
+  ciclo e o que falhou nela não entram de novo. Em loop, se já tinha postado tudo,
+  começa outro ciclo.
+- **Evitar repetição:** o que a conta já usou em outros fluxos fica de fora.
 
-## Publicação
+## Quem não entra
 
-Aplicar a migração `20261113121349_skip_next_flow_post_on_account_entry.sql` e
-publicar o frontend. A função Edge existente continua usando as mesmas RPCs.
-A migração substitui a sincronização de contas, o avanço de ciclos e a leitura
-de progresso, preservando a execução restrita ao serviço. Não modifica os
-agendamentos já existentes nem adiciona a regra retroativamente.
+Conta pausada, desconectada, com acesso vencido, sem permissão, fora do ar, com 200
+seguidores ou menos em Reels Teste, ou sem vídeo novo para receber. A janela mostra o
+motivo e o caminho para resolver. Uma conta com problema não impede as outras: a
+resposta traz as que entraram e, em `refused`, as que ficaram de fora.
+
+## Fluxos divididos
+
+A conta nova assume parte dos vídeos que ainda não começaram, tirados do fim das
+filas, a partir do segundo horário previsto. Sem vídeos suficientes para dividir, a
+entrada é recusada em fluxos sem repetição (`no_split_media`); em loop, a conta
+participa do ciclo seguinte.
+
+## Convite por código
+
+Usa as mesmas regras com o padrão (todos os vídeos, depois da próxima postagem).
+Quem aceita só oferece contas próprias e não vê os dados do fluxo.
+
+## Banco e publicação
+
+`20261229000002_flow_account_entry.sql` cria `ig_flow_entry` (leitura para planejar),
+`ig_enter_flow` (grava contas e filas numa transação), `ig_flow_invite_target` e
+`ig_join_flow`, restritas a `service_role`. Não altera agendamentos existentes. O plano
+leva a versão das configurações lidas; se algo mudar no meio, nada é gravado e o
+publicador planeja de novo, até três vezes.
+
+`ig_add_flow_accounts` e `ig_accept_flow_invite` atendem a versão anterior do
+publicador durante a troca e não têm mais uso depois dela. `ig_sync_flow_accounts`
+continua dividindo os vídeos dos fluxos divididos.

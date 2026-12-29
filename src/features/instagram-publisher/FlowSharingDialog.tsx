@@ -19,7 +19,7 @@ type Invitation = {
   trial_reels?: boolean;
   accounts: { id: string; username: string }[];
 };
-type AcceptResult = { added: number; queued: number };
+type AcceptResult = { added: number; queued: number; refused?: { username: string | null }[] };
 type Target = { id: string; name: string };
 
 async function copyText(value: string) {
@@ -285,14 +285,15 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                       });
                       if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))
                         throw new Error("Não foi possível confirmar a sincronização. Confira as contas compartilhadas antes de tentar novamente.");
-                      const added = result.added;
-                      const queued = result.queued;
+                      const { added, queued, refused = [] } = result;
                       setSelected([]);
                       setPreview(null);
                       setCode("");
+                      // One account with a problem no longer holds back the others.
+                      if (refused.length) setError(`Ficaram de fora: ${refused.map((account) => `@${account.username ?? "conta removida"}`).join(", ")}. Verifique a conexão dessas contas e use o código de novo.`);
                       setMessage(
                         !added
-                          ? "As contas selecionadas já estavam no fluxo."
+                          ? refused.length ? "" : "As contas selecionadas já estavam no fluxo."
                           : queued > 0
                           ? `${added} conta(s) sincronizada(s) com o fluxo (${queued} postagem(ns) na fila).`
                           : `${added} conta(s) sincronizada(s) com o fluxo. Nenhuma postagem entrou na fila agora.`,

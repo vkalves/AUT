@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   remove: vi.fn(),
   sync: vi.fn(),
+  entry: vi.fn(),
   append: vi.fn(),
   importReel: vi.fn(),
   deleteMedia: vi.fn(),
@@ -34,6 +36,7 @@ vi.mock("./flows-api", () => ({
   loadFlowHealth: mocks.health,
   createFlow: mocks.create,
   addFlowAccounts: mocks.sync,
+  loadFlowEntry: mocks.entry,
   addFlowMedia: mocks.append,
   savePrefs: mocks.save,
   addMedia: mocks.add,
@@ -71,12 +74,14 @@ function show(accounts = [{ id: "a", username: "perfil" }]) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <Flows
-        accounts={accounts}
-        connections={accounts.map(account => ({ account_id: account.id, paused: false, reconnect_required: false }))}
-        posts={[]}
-        onCreated={vi.fn().mockResolvedValue(undefined)}
-      />
+      <MemoryRouter>
+        <Flows
+          accounts={accounts}
+          connections={accounts.map(account => ({ account_id: account.id, paused: false, reconnect_required: false }))}
+          posts={[]}
+          onCreated={vi.fn().mockResolvedValue(undefined)}
+        />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -171,20 +176,102 @@ describe("Fluxos interface", () => {
     fireEvent.click(save);
     await waitFor(()=>expect(mocks.append).toHaveBeenCalledWith("f",["a","b"]));
   });
-  it("permite sincronizar uma nova conta na campanha ativa sem recriar o fluxo", async () => {
-    mocks.sync.mockResolvedValue({added:1,queued:2});
-    mocks.load.mockResolvedValue({media:[media],prefs:{user_id:"u",folders:[],captions:[]},flows:[{id:"f1",name:"Campanha ativa",state:"active",cycle:1,settings:{accountIds:["a"],mediaIds:["m"],kind:"posts",repeat:"loop",gapMinutes:60}}],report:{flows:[],usage:[]}});
-    show([{id:"a",username:"perfil"},{id:"b",username:"novo_perfil"}]);
-    await screen.findByRole("heading",{name:/Biblioteca de mídias/});
-    fireEvent.click(screen.getByRole("button",{name:/Campanhas \(1\)/}));
-    fireEvent.keyDown(screen.getByRole("button",{name:"Mais ações de Campanha ativa"}),{key:"Enter"});
-    fireEvent.click(await screen.findByRole("menuitem",{name:"Conectar conta ao fluxo"}));
-    expect(await screen.findByText(/pulam sempre a próxima postagem e começam na seguinte/)).toBeInTheDocument();
-    expect(screen.getByRole("button",{name:"Sincronizar contas"})).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox",{name:"@novo_perfil"}));
-    fireEvent.click(screen.getByRole("button",{name:"Sincronizar contas"}));
-    await waitFor(()=>expect(mocks.sync).toHaveBeenCalledWith("f1",["b"]));
-    expect(mocks.create).not.toHaveBeenCalled();
+  describe("adicionar contas a um fluxo ativo", () => {
+    const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const account = (id: string, state = "ready", all = 100, remaining = 40) => ({ id, username: id, state, all, remaining });
+    const entry = (changes = {}) => ({
+      split: false, loop: false, time_zone: null, times: { skip: at(3), next: at(1) }, videos: { all: 100, remaining: 40 }, movable: 0,
+      accounts: [account("ana", "in_flow", 0, 0), account("bia"), account("bea"), account("caio", "ready", 80, 0), account("dri", "permissions", 0, 0), account("eva", "reconnect", 0, 0)], ...changes,
+    });
+    const active = { id: "f1", name: "Loja", state: "active", cycle: 1, settings: { accountIds: ["ana"], mediaIds: ["m"], kind: "posts", repeat: "once", gapMinutes: 60, distribution: "all" } };
+    async function open(data = entry(), flow: Record<string, unknown> = active, failure?: Error) {
+      mocks.sync.mockReset();
+      mocks.entry.mockReset(); mocks.entry.mockResolvedValue(data);
+      if (failure) mocks.entry.mockRejectedValueOnce(failure);
+      mocks.load.mockResolvedValue({ media: [media], prefs: { user_id: "u", folders: [], captions: [] }, flows: [flow], report: { flows: [] } });
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Adicionar contas" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Adicionar contas ao fluxo" }));
+      await waitFor(() => expect(mocks.entry).toHaveBeenCalledWith("f1"));
+      return dialog;
+    }
+
+    it("mostra quem entra, quantos vídeos recebe e quando começa, e envia as escolhas", async () => {
+      const dialog = await open();
+      fireEvent.click(await dialog.findByRole("checkbox", { name: "@bia" }));
+      expect(dialog.getByRole("status")).toHaveTextContent(/1 conta, 100 vídeos\. Primeira postagem/);
+      fireEvent.click(dialog.getByRole("checkbox", { name: "@caio" }));
+      expect(dialog.getByRole("status")).toHaveTextContent(/2 contas, de 80 a 100 vídeos em cada uma/);
+      expect(dialog.getByText("recebe 80 de 100 vídeos")).toBeInTheDocument();
+      // Only what is left: caio has nothing to receive and leaves the selection.
+      fireEvent.click(dialog.getByRole("radio", { name: /Só os que faltam sair/ }));
+      fireEvent.click(dialog.getByRole("radio", { name: /Junto com a próxima/ }));
+      expect(dialog.getByRole("status")).toHaveTextContent(/1 conta, 40 vídeos/);
+      mocks.sync.mockResolvedValue({ added: 1, queued: 40, first_at: at(1), refused: [] });
+      fireEvent.click(dialog.getByRole("button", { name: "Adicionar 1 conta" }));
+      await waitFor(() => expect(mocks.sync).toHaveBeenCalledWith("f1", ["bia"], { media: "remaining", start: "next" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^1 conta adicionada\. Primeira postagem: /));
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+    it("explica por que as outras não entram, com o caminho para resolver", async () => {
+      const dialog = await open();
+      expect(await dialog.findByText("Não podem entrar agora (2)")).toBeInTheDocument();
+      expect(dialog.getByText("Sem permissão para postar").closest("li")).toHaveTextContent("@dri");
+      expect(dialog.getByText("Precisa reconectar").closest("li")).toHaveTextContent("@eva");
+      expect(dialog.getAllByRole("link", { name: "Reconectar" })[0]).toHaveAttribute("href", "/avanca/conectar");
+      expect(dialog.getByText("Já estão no fluxo (1)")).toBeInTheDocument();
+      expect(dialog.queryByRole("checkbox", { name: "@dri" })).not.toBeInTheDocument();
+    });
+    it("continua aberta e diz quem ficou de fora quando só parte entra", async () => {
+      const dialog = await open();
+      fireEvent.click(await dialog.findByRole("button", { name: "Selecionar todas" }));
+      mocks.sync.mockResolvedValue({ added: 2, queued: 200, first_at: at(3), refused: [{ id: "bea", username: "bea", state: "paused" }] });
+      fireEvent.click(dialog.getByRole("button", { name: "Adicionar 3 contas" }));
+      const alert = await dialog.findByRole("alert");
+      expect(alert).toHaveTextContent("2 contas entraram, 1 ficou de fora");
+      expect(alert).toHaveTextContent("Primeira postagem: ");
+      expect(alert).toHaveTextContent("Pausada @bea");
+      expect(dialog.getByRole("button", { name: "Adicionar contas" })).toBeDisabled();
+      expect(mocks.entry.mock.calls.length).toBeGreaterThan(1);
+    });
+    it("mantém a seleção e mostra o motivo quando o envio falha", async () => {
+      const dialog = await open();
+      fireEvent.click(await dialog.findByRole("checkbox", { name: "@bia" }));
+      mocks.sync.mockRejectedValue(new Error("Sem resposta"));
+      fireEvent.click(dialog.getByRole("button", { name: "Adicionar 1 conta" }));
+      expect(await dialog.findByText("Sem resposta")).toBeInTheDocument();
+      expect(dialog.getByRole("checkbox", { name: "@bia" })).toBeChecked();
+      expect(dialog.getByRole("button", { name: "Adicionar 1 conta" })).toBeEnabled();
+    });
+    it("busca sem depender de acento e seleciona só o que foi encontrado", async () => {
+      const names = ["joão.loja", "joana", "maria", "rita", "lia", "bruna", "carla", "sara", "tais"];
+      const dialog = await open(entry({ accounts: names.map((name) => account(name)) }));
+      fireEvent.change(await dialog.findByRole("searchbox", { name: "Buscar conta" }), { target: { value: "@Joao" } });
+      expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
+      fireEvent.click(dialog.getByRole("button", { name: "Selecionar encontradas" }));
+      fireEvent.change(dialog.getByRole("searchbox", { name: "Buscar conta" }), { target: { value: "" } });
+      expect(dialog.getByRole("button", { name: "Adicionar 1 conta" })).toBeEnabled();
+      expect(dialog.getByRole("checkbox", { name: "@joana" })).not.toBeChecked();
+    });
+    it("explica a divisão e não deixa entrar quando não há o que dividir", async () => {
+      const flow = { ...active, settings: { ...active.settings, distribution: "split" } };
+      const split = await open(entry({ split: true, movable: 2 }), flow);
+      fireEvent.click(await split.findByRole("checkbox", { name: "@bia" }));
+      expect(split.getByRole("status")).toHaveTextContent("cada conta nova assume cerca de 1 dos que ainda não saíram");
+      expect(split.queryByRole("radio")).not.toBeInTheDocument();
+      fireEvent.click(split.getByRole("checkbox", { name: "@bea" }));
+      expect(split.getByRole("status")).toHaveTextContent("Não há vídeos suficientes na fila");
+      expect(split.getByRole("button", { name: "Adicionar 2 contas" })).toBeDisabled();
+    });
+    it("permite tentar de novo quando a lista não carrega", async () => {
+      const dialog = await open(entry(), active, new Error("Sem conexão"));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("Sem conexão");
+      expect(dialog.getByRole("button", { name: "Adicionar contas" })).toBeDisabled();
+      fireEvent.click(dialog.getByRole("button", { name: "Tentar novamente" }));
+      expect(await dialog.findByRole("checkbox", { name: "@bia" })).toBeInTheDocument();
+      expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
   it("mantém contas de fluxos ativos selecionáveis em novos fluxos", async () => {
     mocks.load.mockResolvedValue({
