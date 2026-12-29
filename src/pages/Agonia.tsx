@@ -64,7 +64,10 @@ import { AgoniaAlerts } from "@/components/agonia/AgoniaAlerts";
 import { useInstagramMonitor } from "@/features/instagram-publisher/InstagramAlerts";
 import { PhoneAlerts } from "@/features/phone-alerts/PhoneAlerts";
 import { accountHealthState, healthLabels, monitorRequest } from "@/features/instagram-publisher/monitor";
-import { loadFlowData } from "@/features/instagram-publisher/flows-api";
+import { keepInLibrary, loadFlowData } from "@/features/instagram-publisher/flows-api";
+import { ResendFailures } from "@/features/instagram-publisher/ResendFailures";
+import { AccountCheck } from "@/features/agonia/AccountCheck";
+import { type AccountProblem, checkReason, type CheckResult, REFUSED } from "@/features/agonia/account-check";
 import {
   cancelAllScheduled,
   cancelPost,
@@ -203,6 +206,7 @@ function statusBadge(status: Post["status"]) {
 }
 
 const NO_POSTS: Post[] = [];
+const NOT_KEPT = "O post segue normal, mas o arquivo não ficou guardado na biblioteca.";
 const TAB_STATUSES: Record<"all" | "scheduled" | "published" | "failed" | "cancelled", Post["status"][]> = {
   all: ["draft", "waiting_integration", "scheduled", "processing", "published", "failed", "uncertain"],
   scheduled: ["scheduled", "processing"],
@@ -388,6 +392,8 @@ export default function Agonia() {
   // Meta App form state
 
   const [opsBusy, setOpsBusy] = useState(false);
+  const [checkResult, setCheckResult] = useState<CheckResult | null>(null);
+  const [resending, setResending] = useState(false);
 
   // Reel Composer state
   const [reelVideos, setReelVideos] = useState<File[]>([]);
@@ -852,9 +858,11 @@ export default function Agonia() {
   async function verifyAllAccounts() {
     if (!accounts.length || !user) return;
     setOpsBusy(true);
-    let okCount = 0;
+    let done = 0;
+    const problems = new Map<string, AccountProblem>();
     const nowIso = new Date().toISOString();
     const nextMeta: AccountMetaMap = { ...accountMeta };
+    const notice = toast.loading(`Verificando as contas… 0 de ${accounts.length}`, { duration: Infinity });
     try {
       await runRateLimited(
         accounts,
@@ -862,21 +870,30 @@ export default function Agonia() {
           try {
             await monitorRequest("refresh", acc.id).catch(() => null);
             await publisherRequest("verify", { account_id: acc.id });
-            okCount += 1;
             nextMeta[acc.id] = { ...nextMeta[acc.id], lastCheckedAt: nowIso };
-          } catch {
-            /* continue checking remaining accounts */
+          } catch (error) {
+            problems.set(acc.id, { id: acc.id, username: acc.username, ...checkReason(error) });
           }
+          done += 1;
+          toast.loading(`Verificando as contas… ${done} de ${accounts.length}`, { id: notice, duration: Infinity });
         },
         META_API_QUEUE_OPTIONS,
       );
       setAccountMeta(nextMeta);
       saveAccountMeta(user.id, nextMeta);
+      // The profile of these still answers, so the check above passes: only the posts are refused.
+      const restricted = await monitorRequest().then((data) => data.restricted ?? [], () => []);
+      for (const { account_id } of restricted) {
+        const account = accounts.find((acc) => acc.id === account_id);
+        if (account && !problems.has(account_id)) {
+          problems.set(account_id, { id: account_id, username: account.username, reconnect: false, reason: REFUSED });
+        }
+      }
       await refreshAll();
-      toast.success(
-        `Verificação concluída: ${okCount} de ${accounts.length} conta(s) saudável(is).`,
-      );
+      if (problems.size) setCheckResult({ total: accounts.length, problems: [...problems.values()] });
+      else toast.success(accounts.length === 1 ? "A conta está funcionando." : `As ${accounts.length} contas estão funcionando.`);
     } finally {
+      toast.dismiss(notice);
       setOpsBusy(false);
     }
   }
@@ -1079,6 +1096,8 @@ export default function Agonia() {
       const coverUrl = reelCover
         ? (await uploadMedia([reelCover], user.id, setReelProgress))[0] ?? null
         : null;
+      const kept = await Promise.all([keepInLibrary(urls, user.id, "posts"), coverUrl ? keepInLibrary([coverUrl], user.id, "cover") : true]);
+      if (kept.includes(false)) toast.info(NOT_KEPT);
       const planned = planPosts({
         userId: user.id, format: "Reel", accountIds: reelTargets, coverUrl,
         mediaUrls: reelMode === "repeat"
@@ -1116,9 +1135,10 @@ export default function Agonia() {
     setStoryBusy(true);
     try {
       const startMs = startTime(storyMode === "schedule", storyScheduledAt, storyTimezone);
+      const mediaUrls = await uploadMedia([storyFile], user.id, setStoryProgress);
+      if (!await keepInLibrary(mediaUrls, user.id, "stories")) toast.info(NOT_KEPT);
       const planned = planPosts({
-        userId: user.id, format: "Story", accountIds: storyTargets,
-        mediaUrls: await uploadMedia([storyFile], user.id, setStoryProgress), startMs, intervalMinutes: 0,
+        userId: user.id, format: "Story", accountIds: storyTargets, mediaUrls, startMs, intervalMinutes: 0,
       });
       setStoryFile(null);
       await deliver(planned, unsentStories, setStoryProgress, setUnsentStories);
@@ -1816,7 +1836,7 @@ export default function Agonia() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="agonia-timezone">Timezone</label>
+                      <label htmlFor="agonia-timezone">Fuso horário</label>
                       <select
                         id="agonia-timezone"
                         value={reelTimezone}
@@ -2031,7 +2051,7 @@ export default function Agonia() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="story-timezone">Timezone</label>
+                      <label htmlFor="story-timezone">Fuso horário</label>
                       <select
                         id="story-timezone"
                         value={storyTimezone}
@@ -2542,6 +2562,13 @@ export default function Agonia() {
                     </div>
                   </div>
 
+                  {pubTab === "failed" && totals.failed > 0 && (
+                    <div className="resend-bar">
+                      <span className="muted">Dá para reenviar todas as falhas de uma conta de uma vez.</span>
+                      <button type="button" className="button button-secondary" onClick={() => setResending(true)}>Reenviar falhas de uma conta</button>
+                    </div>
+                  )}
+
                   {postsQuery.isLoading ? (
                     <div className="empty">Carregando publicações…</div>
                   ) : pubList.posts.length === 0 ? (
@@ -2809,7 +2836,7 @@ export default function Agonia() {
               </div>
               <div className="settings-grid">
                 <div className="field">
-                  <label htmlFor="settings-timezone">Timezone padrão</label>
+                  <label htmlFor="settings-timezone">Fuso horário padrão</label>
                   <select
                     id="settings-timezone"
                     value={settings.timezone}
@@ -2986,6 +3013,10 @@ export default function Agonia() {
         </>
       )}
 
+      {resending && user && (
+        <ResendFailures userId={user.id} accountId={pubAccountFilter} onClose={() => setResending(false)} onChanged={() => void refreshAll()} />
+      )}
+      {checkResult && <AccountCheck result={checkResult} onClose={() => setCheckResult(null)} />}
       <AlertDialog open={!!retryDoubt} onOpenChange={(open) => !open && setRetryDoubt(null)}>
         <AlertDialogContent className="w-[calc(100%_-_2rem)] rounded-xl">
           <AlertDialogHeader>

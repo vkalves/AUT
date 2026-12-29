@@ -7,6 +7,8 @@ import { chunks } from "./chunks";
 import { mediaFolderNames } from "./media-folders";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
 import type { FlowEdit } from "../../../supabase/functions/instagram-publisher/flow-edit";
+import type { FlowResults } from "../../../supabase/functions/instagram-publisher/flow-favor";
+import type { BestHours } from "../../../supabase/functions/instagram-publisher/best-hours";
 export type Media = {
   id: string;
   user_id: string;
@@ -316,6 +318,15 @@ export async function addMedia(
     ),
   };
 }
+/** Files sent with a single post also stay in the library, without a folder. False when that failed: the post still goes. */
+export async function keepInLibrary(urls: string[], userId: string, kind: Media["kind"]): Promise<boolean> {
+  try {
+    const { error } = await db.from("ig_flow_library").insert(urls.map((url) => ({ user_id: userId, url, kind, folder: "" })));
+    return !error;
+  } catch {
+    return false;
+  }
+}
 export async function setMedia(
   id: string,
   changes: Pick<Partial<Media>, "caption" | "folder">,
@@ -554,6 +565,17 @@ export async function addFlowAccounts(
 export async function editFlow(id: string, changes: FlowEdit) {
   const result = await publisherRequest<{ retimed: number; rewritten: number; next_at: string | null }>("edit_flow", { id, changes });
   if (!Number.isInteger(result?.retimed)) throw new Error("Não foi possível confirmar a mudança. Confira o fluxo antes de tentar novamente.");
+  return result;
+}
+/** What the videos of a flow did, from the numbers already read from Instagram. */
+export async function loadFlowResults(id: string) {
+  const result = await publisherRequest<FlowResults>("flow_results", { id });
+  if (!Array.isArray(result?.results)) throw new Error("Não foi possível ver os resultados agora.");
+  return result;
+}
+export async function loadBestHours(accountIds: string[], timeZone: string, wanted: number) {
+  const result = await publisherRequest<BestHours>("best_hours", { account_ids: accountIds, time_zone: timeZone, count: wanted });
+  if (!Array.isArray(result?.slots)) throw new Error("Não foi possível ver os horários agora. Tente de novo.");
   return result;
 }
 export async function removeFlowAccounts(id: string, accountIds: string[]) {

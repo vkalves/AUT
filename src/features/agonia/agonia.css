@@ -1803,6 +1803,11 @@
 .agonia-root .unsent-posts li { color: hsl(var(--muted-foreground)); }
 .agonia-root .unsent-posts li strong { color: hsl(var(--foreground)); font-weight: 600; }
 .agonia-root .unsent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agonia-root .resend-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; font-size: 13px; }
+.account-check { display: grid; gap: 14px; max-height: 50vh; overflow-y: auto; font-size: 13px; line-height: 1.5; }
+.account-check h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.account-check h3 span { margin-left: 4px; color: hsl(var(--muted-foreground)); font-weight: 400; }
+.account-check p { margin: 2px 0 0; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 .agonia-root .account-option:has(input:disabled) { cursor: not-allowed; opacity: .55; }
 
 /* Stories */
@@ -2229,6 +2234,45 @@
 .agonia-root .phone-alerts-error {
   color: hsl(var(--destructive));
   margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.agonia-root .phone-alerts-day {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--workspace-line, #ffffff1c);
+  font-size: 13px;
+  display: flex;
+}
+
+.agonia-root .phone-alerts-day label {
+  flex: 1 1 260px;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  display: flex;
+}
+
+.agonia-root .phone-alerts-day input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: hsl(var(--foreground));
+}
+
+.agonia-root .phone-alerts-day select {
+  flex: none;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--background));
+  color: inherit;
   font-size: 13px;
 }
 

@@ -1,6 +1,7 @@
 import { Plus, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { BestHours } from "./BestHours";
 import type { RhythmState } from "./flow-rhythm";
 
 export const selectField =
@@ -8,7 +9,7 @@ export const selectField =
 const PRESETS = [["15m", 15, 1], ["30m", 30, 1], ["1h", 1, 60], ["2h", 2, 60], ["4h", 4, 60], ["6h", 6, 60], ["12h", 12, 60]] as const;
 
 /** Interval or fixed times. `id` separates the fields when two of these are on the screen. */
-export function RhythmFields({ rhythm, preview, id = "flow" }: { rhythm: RhythmState; preview?: string; id?: string }) {
+export function RhythmFields({ rhythm, accountIds, preview, id = "flow" }: { rhythm: RhythmState; accountIds: string[]; preview?: string; id?: string }) {
   const { mode, gap, unit, slots, slotTime, timeZone, zones, warning, change, addSlot, removeSlot } = rhythm;
   return (
     <>
@@ -46,7 +47,7 @@ export function RhythmFields({ rhythm, preview, id = "flow" }: { rhythm: RhythmS
         </div>
       ) : (
         <div className="space-y-2.5">
-          <span className="block text-xs text-muted-foreground">Horários do dia ({slots.length})</span>
+          <BestHours rhythm={rhythm} accountIds={accountIds} />
           <div className="flex flex-wrap items-center gap-1.5">
             {slots.map((slot) => (
               <span key={slot} className="ig-slot-chip">

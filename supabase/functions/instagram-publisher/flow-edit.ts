@@ -1,4 +1,5 @@
 import type { FlowInput } from "./flow.ts";
+import { isGrade, type VideoGrade } from "./flow-favor.ts";
 import { isValidTimeZone, parseSlots, slotInstants } from "./schedule.ts";
 
 /** What can change in a flow that already exists. Only the fields that changed are sent. */
@@ -8,6 +9,8 @@ export type FlowEdit = {
     | { schedule: "gap"; gapMinutes: number; batchSize: number; restMinutes: number }
     | { schedule: "slots"; slots: string[]; timeZone: string; batchSize: number; restMinutes: number };
   repeat?: "once" | "loop";
+  /** Whether the videos that perform go out more often, and what the person decided for some of them. */
+  favor?: { on: boolean; rules: Record<string, VideoGrade> };
   texts?: { caption: string; variations: string[] };
 };
 
@@ -40,6 +43,12 @@ export function flowChanges(edit: FlowEdit | null | undefined) {
   if (edit.repeat !== undefined) {
     if (!["once", "loop"].includes(edit.repeat)) throw new Error("invalid_campaign");
     changes.settings.repeat = edit.repeat;
+  }
+  if (edit.favor !== undefined) {
+    const { on, rules } = edit.favor ?? {};
+    if (typeof on !== "boolean" || !rules || typeof rules !== "object" || Array.isArray(rules) ||
+      Object.keys(rules).length > 5000 || !Object.values(rules).every(isGrade)) throw new Error("invalid_campaign");
+    Object.assign(changes.settings, { favor: on, favorRules: rules });
   }
   if (edit.texts !== undefined) {
     const { caption, variations } = edit.texts ?? {};

@@ -7,3 +7,21 @@
 .ef-members em { color: hsl(var(--warning)); font-style: normal; }
 .ef-members em::after { content: " · "; color: hsl(var(--muted-foreground)); }
 .fa-toolbar .ig-ghost-action:has(svg) { display: inline-flex; align-items: center; gap: 5px; }
+/* What each video did */
+.ef-videos { max-height: min(42vh, 420px); margin: 0; padding: 0; list-style: none; }
+.ef-videos li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 6px; border-radius: 9px; font-size: 13px; }
+.ef-videos li:hover { background: #ffffff0a; }
+.ef-videos .is-stopped :is(.ef-thumb, .ef-video) { opacity: .5; }
+.ef-thumb { flex: none; width: 32px; height: 44px; overflow: hidden; border-radius: 6px; background: hsl(var(--secondary)); font-size: 9px; }
+.ef-video { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.ef-video :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ef-video b { font-weight: 500; }
+.ef-video small { color: hsl(var(--muted-foreground)); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ef-videos select { flex: none; max-width: 46%; }
+@media (max-width: 640px) {
+  /* The numbers go on a second line instead of being cut. */
+  .ef-video small { white-space: normal; }
+  .ef-videos select { max-width: 50%; }
+  .ig-segmented-full.ef-tabs { grid-auto-columns: auto; }
+  .ig-segmented-full.ef-tabs button { padding-inline: 4px; }
+}

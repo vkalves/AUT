@@ -12,6 +12,7 @@ import {
   type VideoMetric,
   dedupeVideoMetrics,
   mergeVideoMetrics,
+  normalizeTimestamp,
   readAccountOverview,
   readVideoAnalytics,
   reason as analyticsErrorReason,
@@ -25,6 +26,10 @@ import {
 import { createBackendClient } from "../_shared/aws-backend.ts";
 import { type Draft, mediaParams, trialFormatAllowed, validate } from "./model.ts";
 import { buildFlowJobs, loopSplitOrder, type FlowInput, type LibraryMedia } from "./flow.ts";
+import { type Favor, type FlowResults, judgeVideos } from "./flow-favor.ts";
+import { type HourResult, pickHours } from "./best-hours.ts";
+import { matchProfile, type ProfileMedia, type SentPost } from "./profile-search.ts";
+import { isValidTimeZone } from "./schedule.ts";
 import { flowChanges } from "./flow-edit.ts";
 import { entryOptions, type EntrySnapshot, planEntry } from "./flow-entry.ts";
 import { drainQueue, readPages, stageJobs } from "./queue.ts";
@@ -71,6 +76,8 @@ function checked<T>({ data, error }: { data: T; error: unknown }): T {
       "cannot_retry",
       "retry_shared_account",
       "request_gone",
+      "no_video_left",
+      "account_restricted",
     ].includes(String(error.message))
   ) throw new Error(String(error.message));
   if (error) throw new Error("database_error");
@@ -509,7 +516,12 @@ async function flowEntry(user: string, id: unknown, owner = user) {
   const snapshot = checked(await db.rpc("ig_flow_entry", { p_user: user, p_id: id, p_owner: owner })) as EntrySnapshot | null;
   if (!snapshot) throw new Error("invalid_flow");
   if (!RECEIVES.includes(snapshot.state)) throw new Error("campaign_not_active");
-  return { id, snapshot, library: await flowLibrary(user, snapshot.settings) };
+  const cfg = snapshot.settings;
+  const library = await flowLibrary(user, cfg);
+  if (!cfg.favor || cfg.repeat !== "loop") return { id, snapshot, library };
+  // A video the flow stopped is not offered to whoever joins it.
+  const { verdicts } = await flowFavor(user, id, cfg);
+  return { id, snapshot, library: library.filter((item) => verdicts.get(item.id)?.grade !== "stop") };
 }
 function idList(ids: unknown): string[] {
   if (!Array.isArray(ids) || !ids.length || ids.some((value) => typeof value !== "string" || !UUID.test(value)))
@@ -539,6 +551,167 @@ async function enterFlow(
     return { ...result as { added: number; queued: number; first_at: string | null }, refused };
     // A connection, the media or another entry may change in the meantime.
   }, ["flow_changed", "account_not_connected", "media_already_used"]);
+}
+
+async function saveVideoMetricsSnapshots(
+  accountId: string,
+  accountOwner: string,
+  videos: VideoMetric[],
+) {
+  const uniqueVideos = dedupeVideoMetrics(videos);
+  if (!uniqueVideos.length) return;
+  const nowIso = new Date().toISOString();
+  const rows = uniqueVideos
+    .filter((v) => typeof v.id === "string" && v.id.length > 0)
+    .map((v) => ({
+      account_id: accountId,
+      media_id: v.id,
+      account_owner: accountOwner,
+      caption: typeof v.caption === "string" ? v.caption.slice(0, 2200) : "",
+      timestamp: v.timestamp && Number.isFinite(Date.parse(v.timestamp))
+        ? new Date(v.timestamp).toISOString()
+        : null,
+      permalink: v.permalink ?? null,
+      thumbnail_url: v.thumbnail_url ?? null,
+      media_product_type: v.media_product_type ?? null,
+      views: typeof v.views === "number" && Number.isFinite(v.views)
+        ? Math.round(v.views)
+        : null,
+      likes: typeof v.likes === "number" && Number.isFinite(v.likes)
+        ? Math.round(v.likes)
+        : null,
+      comments: typeof v.comments === "number" && Number.isFinite(v.comments)
+        ? Math.round(v.comments)
+        : null,
+      shares: typeof v.shares === "number" && Number.isFinite(v.shares)
+        ? Math.round(v.shares)
+        : null,
+      saves: typeof v.saves === "number" && Number.isFinite(v.saves)
+        ? Math.round(v.saves)
+        : null,
+      reach: typeof v.reach === "number" && Number.isFinite(v.reach)
+        ? Math.round(v.reach)
+        : null,
+      interactions:
+        typeof v.interactions === "number" && Number.isFinite(v.interactions)
+          ? Math.round(v.interactions)
+          : null,
+      updated_at: nowIso,
+    }));
+  for (let i = 0; i < rows.length; i += 100) {
+    try {
+      await db.from("ig_video_metrics_snapshots").upsert(
+        rows.slice(i, i + 100),
+        { onConflict: "account_id,media_id" },
+      );
+    } catch {
+      // Best-effort snapshot persistence must never fail analytics.
+      break;
+    }
+  }
+}
+async function loadVideoMetricsSnapshots(
+  accountId: string,
+  onlyMediaIds?: string[],
+): Promise<VideoMetric[]> {
+  try {
+    let query = db
+      .from("ig_video_metrics_snapshots")
+      .select(
+        "media_id,caption,timestamp,permalink,thumbnail_url,media_product_type,views,likes,comments,shares,saves,reach,interactions",
+      )
+      .eq("account_id", accountId);
+    if (onlyMediaIds && onlyMediaIds.length > 0) {
+      query = query.in("media_id", onlyMediaIds.slice(0, 500));
+    }
+    const { data, error } = await query
+      .order("timestamp", { ascending: false })
+      .limit(2000);
+    if (error || !Array.isArray(data)) return [];
+    const out: VideoMetric[] = [];
+    for (
+      const row of data as {
+        media_id: string;
+        caption?: string | null;
+        timestamp?: string | null;
+        permalink?: string | null;
+        thumbnail_url?: string | null;
+        media_product_type?: string | null;
+        views?: number | null;
+        likes?: number | null;
+        comments?: number | null;
+        shares?: number | null;
+        saves?: number | null;
+        reach?: number | null;
+        interactions?: number | null;
+      }[]
+    ) {
+      if (!row.media_id) continue;
+      out.push({
+        id: row.media_id,
+        account_id: accountId,
+        caption: row.caption ?? "",
+        timestamp: row.timestamp ?? "",
+        permalink: row.permalink ?? null,
+        thumbnail_url: row.thumbnail_url ?? null,
+        media_product_type: row.media_product_type ?? null,
+        views: typeof row.views === "number" ? row.views : null,
+        likes: typeof row.likes === "number" ? row.likes : null,
+        comments: typeof row.comments === "number" ? row.comments : null,
+        shares: typeof row.shares === "number" ? row.shares : null,
+        saves: typeof row.saves === "number" ? row.saves : null,
+        reach: typeof row.reach === "number" ? row.reach : null,
+        interactions: typeof row.interactions === "number"
+          ? row.interactions
+          : null,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** What the videos of a flow did, and what each of them deserves in the next turn. */
+async function flowFavor(user: string, id: string, input: FlowInput): Promise<Favor> {
+  let known: FlowResults = { results: [], turns: {}, read_at: null };
+  try {
+    known = checked(await db.rpc("ig_flow_results", { p_user: user, p_id: id })) as FlowResults ?? known;
+  } catch {
+    // Without the numbers the turn goes on with every video the person did not stop.
+    console.error("instagram_flow_results_failed");
+  }
+  const turns = Object.fromEntries(Object.entries(known.turns).map(([account, turn]) => [account, (turn ?? 0) + 1]));
+  return { verdicts: judgeVideos(input.mediaIds, known.results, input.favorRules), turns };
+}
+
+/** Reads the numbers a flow decides with, a few accounts at a time and once a day each. */
+async function refreshFlowResults(deadline: number) {
+  const due = checked(await db.rpc("ig_results_due", { p_limit: 3 })) as { account_id: string; owner_id: string }[];
+  await Promise.all((due ?? []).map(async (account) => {
+    try {
+      const { c, token } = await credential(account.account_id);
+      const read = (path: string, params: Record<string, string>) => graph(path, token, params, false, c.provider, deadline);
+      const videos: VideoMetric[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 4 && Date.now() + 10_000 < deadline; page++) {
+        const answer = await readVideoAnalytics(account.account_id, c.graph_id, read, cursor);
+        videos.push(...answer.videos);
+        // Older videos have had their views: the numbers already saved are enough.
+        const oldest = Date.parse(answer.videos[answer.videos.length - 1]?.timestamp ?? "");
+        if (!answer.nextCursor || oldest < Date.now() - 14 * 86_400_000) break;
+        cursor = answer.nextCursor;
+      }
+      if (!videos.length) return;
+      const fresh = new Set(videos.map((video) => video.id));
+      const saved = await loadVideoMetricsSnapshots(account.account_id, [...fresh]);
+      // A number Instagram left out this time never erases the one it gave before.
+      await saveVideoMetricsSnapshots(account.account_id, account.owner_id,
+        mergeVideoMetrics(saved, videos).filter((video) => fresh.has(video.id)));
+    } catch {
+      console.error("instagram_results_read_failed", account.account_id);
+    }
+  }));
 }
 
 async function advanceCampaigns(deadline: number) {
@@ -604,6 +777,7 @@ async function advanceCampaigns(deadline: number) {
             !available.has(id)
           ),
           excluded: runtime.excluded,
+          favor: input.favor ? await flowFavor(flow.user_id, flow.id, input) : undefined,
         },
       );
       await enqueuePlan(
@@ -730,6 +904,72 @@ async function retryPost(user: string, id: unknown, accepted: unknown[]) {
   const at = checked(await db.rpc("ig_retry_post", { p_user: user, p_id: id, p_container: post.container_id }));
   return { ok: true, status: "scheduled", scheduled_at: at };
 }
+/** Sends the failed posts of one account again, one every `gap` minutes. The page asks until nothing is left. */
+async function retryAccount(user: string, account: unknown, gap: unknown, from: unknown) {
+  if (typeof account !== "string" || !UUID.test(account)) throw new Error("invalid_accounts");
+  if (!Number.isInteger(gap) || (gap as number) < 3 || (gap as number) > 1440) throw new Error("invalid_gap");
+  const start = from == null ? Date.now() : Date.parse(String(from));
+  // Later batches follow the first one: two hundred posts, a day apart at most.
+  if (!Number.isFinite(start) || start > Date.now() + 400 * 86_400_000) throw new Error("invalid_schedule");
+  const posts = checked(await db.rpc("ig_failed_posts", { p_user: user, p_account: account, p_limit: 60 })) as
+    { id: string; media_urls: string[]; cover_url: string | null }[];
+  // The cleaning of old files may have taken one of them: it would only fail again.
+  const files = [...new Set(posts.flatMap((post) => [...post.media_urls, ...(post.cover_url ? [post.cover_url] : [])]))]
+    .filter((value) => value.startsWith("storage://"));
+  const gone = new Set<string>();
+  for (let i = 0; i < files.length; i += 10) {
+    await Promise.all(files.slice(i, i + 10).map(async (value) => {
+      const { error } = await fileStorage.from("instagram-publisher").createSignedUrl(value.slice(10), 60);
+      if (!error) return;
+      if (Number(error.statusCode) !== 404) throw new Error("storage_error");
+      gone.add(value);
+    }));
+  }
+  const lost = posts.filter((post) => [...post.media_urls, post.cover_url ?? ""].some((value) => gone.has(value)));
+  if (lost.length) {
+    checked(await db.from("ig_publication_jobs").update({ error_code: "media_unavailable" })
+      .in("id", lost.map((post) => post.id)).eq("user_id", user).eq("status", "failed"));
+  }
+  const ready = posts.filter((post) => !lost.includes(post));
+  const result = !ready.length ? { sent: 0, last_at: null } : checked(await db.rpc("ig_retry_posts", {
+    p_user: user, p_account: account, p_ids: ready.map((post) => post.id), p_from: new Date(start).toISOString(), p_gap: gap,
+  })) as { sent: number; last_at: string | null };
+  return {
+    sent: result.sent,
+    missing: lost.length,
+    last_at: result.last_at,
+    next_at: result.last_at ? new Date(Date.parse(result.last_at) + (gap as number) * 60_000).toISOString() : new Date(start).toISOString(),
+    // Something moved, so there may be more. Nothing moved: the list ended.
+    more: posts.length === 60 && result.sent + lost.length > 0,
+  };
+}
+/** Looks on one profile at a time for the posts Instagram never confirmed. */
+async function searchProfiles(deadline: number) {
+  const next = checked(await db.rpc("ig_unconfirmed_posts")) as
+    { account_id: string; posts: SentPost[]; known: string[]; confirmed: string[] } | null;
+  if (!next?.posts?.length) return;
+  const { c, token } = await credential(next.account_id);
+  const since = Date.parse(next.posts[0].sent_at);
+  const media: ProfileMedia[] = [];
+  let after: string | undefined, complete = false;
+  // A profile with many posts may not fit: what the list does not reach stays unclear.
+  for (let page = 0; page < 10; page++) {
+    const answer = await graph(`${c.graph_id}/media`, token, {
+      fields: "id,caption,timestamp,media_product_type", limit: "100", ...(after ? { after } : {}),
+    }, false, c.provider, deadline);
+    if (!Array.isArray(answer.data)) throw new Error("invalid_profile_answer");
+    const items = answer.data as ProfileMedia[];
+    media.push(...items);
+    after = answer.paging?.next ? answer.paging?.cursors?.after : undefined;
+    complete = !after;
+    const last = items[items.length - 1]?.timestamp;
+    if (complete || (last && Date.parse(normalizeTimestamp(last)) < since - 600_000)) break;
+  }
+  const answers = matchProfile(next.posts, media, { known: next.known, confirmed: next.confirmed, complete });
+  checked(await db.rpc("ig_confirm_posts", { p_account: next.account_id, p_answers: answers }));
+  const total = (result: string) => answers.filter((answer) => answer.result === result).length;
+  console.info(JSON.stringify({ event: "instagram_profile_search", found: total("found"), absent: total("absent"), unclear: total("unclear") }));
+}
 // Renew every Instagram Login token in its last 30 days. Best effort: a failure
 // keeps the current token and tries again the next day.
 async function refreshTokens() {
@@ -766,6 +1006,14 @@ async function maintenance(deadline: number) {
   if (Date.now() + 25_000 < deadline) {
     try { await refreshTokens(); }
     catch { console.error("instagram_token_refresh_check_failed"); }
+  }
+  if (Date.now() + 25_000 < deadline) {
+    try { await searchProfiles(Math.min(deadline - 5_000, Date.now() + 30_000)); }
+    catch { console.error("instagram_profile_search_failed"); }
+  }
+  if (Date.now() + 25_000 < deadline) {
+    try { await refreshFlowResults(Math.min(deadline - 5_000, Date.now() + 40_000)); }
+    catch { console.error("instagram_results_check_failed"); }
   }
   // Delete only abandoned preparation, never queued publications.
   checked(
@@ -1283,124 +1531,6 @@ Deno.serve(async (req) => {
         }
       }
       return [...accountMap.values()];
-    }
-    async function saveVideoMetricsSnapshots(
-      accountId: string,
-      accountOwner: string,
-      videos: VideoMetric[],
-    ) {
-      const uniqueVideos = dedupeVideoMetrics(videos);
-      if (!uniqueVideos.length) return;
-      const nowIso = new Date().toISOString();
-      const rows = uniqueVideos
-        .filter((v) => typeof v.id === "string" && v.id.length > 0)
-        .map((v) => ({
-          account_id: accountId,
-          media_id: v.id,
-          account_owner: accountOwner,
-          caption: typeof v.caption === "string" ? v.caption.slice(0, 2200) : "",
-          timestamp: v.timestamp && Number.isFinite(Date.parse(v.timestamp))
-            ? new Date(v.timestamp).toISOString()
-            : null,
-          permalink: v.permalink ?? null,
-          thumbnail_url: v.thumbnail_url ?? null,
-          media_product_type: v.media_product_type ?? null,
-          views: typeof v.views === "number" && Number.isFinite(v.views)
-            ? Math.round(v.views)
-            : null,
-          likes: typeof v.likes === "number" && Number.isFinite(v.likes)
-            ? Math.round(v.likes)
-            : null,
-          comments: typeof v.comments === "number" && Number.isFinite(v.comments)
-            ? Math.round(v.comments)
-            : null,
-          shares: typeof v.shares === "number" && Number.isFinite(v.shares)
-            ? Math.round(v.shares)
-            : null,
-          saves: typeof v.saves === "number" && Number.isFinite(v.saves)
-            ? Math.round(v.saves)
-            : null,
-          reach: typeof v.reach === "number" && Number.isFinite(v.reach)
-            ? Math.round(v.reach)
-            : null,
-          interactions:
-            typeof v.interactions === "number" && Number.isFinite(v.interactions)
-              ? Math.round(v.interactions)
-              : null,
-          updated_at: nowIso,
-        }));
-      for (let i = 0; i < rows.length; i += 100) {
-        try {
-          await db.from("ig_video_metrics_snapshots").upsert(
-            rows.slice(i, i + 100),
-            { onConflict: "account_id,media_id" },
-          );
-        } catch {
-          // Best-effort snapshot persistence must never fail analytics.
-          break;
-        }
-      }
-    }
-    async function loadVideoMetricsSnapshots(
-      accountId: string,
-      onlyMediaIds?: string[],
-    ): Promise<VideoMetric[]> {
-      try {
-        let query = db
-          .from("ig_video_metrics_snapshots")
-          .select(
-            "media_id,caption,timestamp,permalink,thumbnail_url,media_product_type,views,likes,comments,shares,saves,reach,interactions",
-          )
-          .eq("account_id", accountId);
-        if (onlyMediaIds && onlyMediaIds.length > 0) {
-          query = query.in("media_id", onlyMediaIds.slice(0, 500));
-        }
-        const { data, error } = await query
-          .order("timestamp", { ascending: false })
-          .limit(2000);
-        if (error || !Array.isArray(data)) return [];
-        const out: VideoMetric[] = [];
-        for (
-          const row of data as {
-            media_id: string;
-            caption?: string | null;
-            timestamp?: string | null;
-            permalink?: string | null;
-            thumbnail_url?: string | null;
-            media_product_type?: string | null;
-            views?: number | null;
-            likes?: number | null;
-            comments?: number | null;
-            shares?: number | null;
-            saves?: number | null;
-            reach?: number | null;
-            interactions?: number | null;
-          }[]
-        ) {
-          if (!row.media_id) continue;
-          out.push({
-            id: row.media_id,
-            account_id: accountId,
-            caption: row.caption ?? "",
-            timestamp: row.timestamp ?? "",
-            permalink: row.permalink ?? null,
-            thumbnail_url: row.thumbnail_url ?? null,
-            media_product_type: row.media_product_type ?? null,
-            views: typeof row.views === "number" ? row.views : null,
-            likes: typeof row.likes === "number" ? row.likes : null,
-            comments: typeof row.comments === "number" ? row.comments : null,
-            shares: typeof row.shares === "number" ? row.shares : null,
-            saves: typeof row.saves === "number" ? row.saves : null,
-            reach: typeof row.reach === "number" ? row.reach : null,
-            interactions: typeof row.interactions === "number"
-              ? row.interactions
-              : null,
-          });
-        }
-        return out;
-      } catch {
-        return [];
-      }
     }
     async function loadFallbackProfile(
       accountId: string,
@@ -2009,6 +2139,8 @@ Deno.serve(async (req) => {
       return reply({ ok: true });
     }
     if (body.action === "retry_post") return reply(await retryPost(user.id, body.id, Array.isArray(body.accepted) ? body.accepted : []));
+    if (body.action === "failures") return reply({ accounts: checked(await db.rpc("ig_failures", { p_user: user.id })) });
+    if (body.action === "retry_account") return reply(await retryAccount(user.id, body.account_id, body.gap_minutes, body.from));
     if (body.action === "cancel_scheduled") {
       // The whole queue in one statement, not only the rows the screen loaded.
       const rows = checked(
@@ -2171,6 +2303,20 @@ Deno.serve(async (req) => {
       return reply(checked(await db.rpc("ig_edit_flow", {
         p_user: user.id, p_id: body.id, p_changes: flowChanges(body.changes),
       })));
+    }
+    if (body.action === "flow_results") {
+      if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Error("invalid_flow");
+      const results = checked(await db.rpc("ig_flow_results", { p_user: user.id, p_id: body.id }));
+      if (!results) throw new Error("invalid_flow");
+      return reply(results);
+    }
+    if (body.action === "best_hours") {
+      if (!isValidTimeZone(body.time_zone)) throw new Error("invalid_timezone");
+      const wanted = Number.isInteger(body.count) ? Math.min(24, Math.max(1, body.count)) : 4;
+      const hours = checked(await db.rpc("ig_best_hours", {
+        p_user: user.id, p_accounts: idList(body.account_ids), p_zone: body.time_zone,
+      })) as HourResult[];
+      return reply(pickHours(hours, wanted));
     }
     if (body.action === "remove_flow_accounts") {
       if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Error("invalid_flow");

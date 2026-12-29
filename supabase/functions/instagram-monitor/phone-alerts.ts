@@ -11,18 +11,26 @@ export type PhoneEvent = {
   person?: string;
 };
 type Due = { user_id: string; events: PhoneEvent[]; devices: (PushDevice & { id: string })[] };
+export type DaySummary = { published: number; failed: number; uncertain: number; stopped: string[] };
+type Night = DaySummary & { user_id: string; day: string; devices: Due["devices"] };
+/** The notice at night: `hour` in `time_zone`. */
+export type SummaryChoice = { on: boolean; hour: number; time_zone: string };
 export type PhoneMessage = { title: string; body: string; url: string };
 export type PhoneAlerts = {
-  status(userId: string, endpoint?: string): Promise<{ key: string; devices: number; here: boolean }>;
+  status(userId: string, endpoint?: string): Promise<{ key: string; devices: number; here: boolean; summary: SummaryChoice }>;
+  summary(userId: string, choice: Partial<SummaryChoice>): Promise<void>;
   register(userId: string, device: PushDevice): Promise<void>;
   remove(userId: string, endpoint: string): Promise<void>;
   test(userId: string, endpoint: string): Promise<"sent" | "gone" | "failed" | "not_found">;
   notify(deadlineMs?: number): Promise<{ people: number; sent: number; removed: number; undelivered: number }>;
+  notifyDay(deadlineMs?: number): Promise<{ people: number; sent: number }>;
 };
 
-const at = (event: PhoneEvent) => `@${(event.username ?? "conta").replace(/^@/, "")}`;
-function names(events: PhoneEvent[]) {
-  const all = [...new Set(events.map(at))];
+const handle = (username: string | null) => `@${(username ?? "conta").replace(/^@/, "")}`;
+const at = (event: PhoneEvent) => handle(event.username);
+const names = (events: PhoneEvent[]) => short(events.map(at));
+function short(accounts: string[]) {
+  const all = [...new Set(accounts)];
   return all.length > 4 ? `${all.slice(0, 3).join(", ")} e mais ${all.length - 3}` : all.join(", ");
 }
 const alone = {
@@ -60,6 +68,19 @@ export function composeNotice(events: PhoneEvent[]): PhoneMessage {
   };
 }
 
+/** The day in one notice. Nothing happened and nothing is wrong: nothing to say. */
+export function composeDay({ published, failed, uncertain, stopped }: DaySummary): PhoneMessage | null {
+  if (!published && !failed && !uncertain && !stopped.length) return null;
+  const many = (value: number, one: string, more: string) => `${value.toLocaleString("pt-BR")} ${value === 1 ? one : more}`;
+  const wrong = [failed ? many(failed, "falhou", "falharam") : "", uncertain ? many(uncertain, "ficou sem confirmação", "ficaram sem confirmação") : ""].filter(Boolean);
+  const lines = [wrong.join(" e "), stopped.length ? `${many(stopped.length, "conta parada", "contas paradas")}: ${short(stopped.map(handle))}` : ""].filter(Boolean);
+  return {
+    title: published ? `Hoje ${many(published, "post saiu", "posts saíram")}` : "Hoje nenhum post saiu",
+    body: lines.length ? lines.join("\n").slice(0, 400) : "Nenhuma falha e nenhuma conta parada.",
+    url: stopped.length ? "/avanca/alertas" : wrong.length ? "/avanca/scheduled" : "/avanca/dashboard",
+  };
+}
+
 export function createPhoneAlerts(db: SupabaseClient, site: string, transport: typeof fetch = fetch): PhoneAlerts {
   function checked<T>({ data, error }: { data: T; error: unknown }): T {
     if (error) throw new Error("database_error");
@@ -75,7 +96,16 @@ export function createPhoneAlerts(db: SupabaseClient, site: string, transport: t
   return {
     async status(userId, endpoint) {
       const devices = checked(await db.from("avanca_push_devices").select("endpoint").eq("user_id", userId)) as { endpoint: string }[];
-      return { key: publicPushKey(await keys()), devices: devices.length, here: devices.some((device) => device.endpoint === endpoint) };
+      const saved = checked(await db.from("avanca_push_summary").select("enabled,hour,time_zone").eq("user_id", userId).maybeSingle()) as
+        { enabled: boolean; hour: number; time_zone: string } | null;
+      return {
+        key: publicPushKey(await keys()), devices: devices.length, here: devices.some((device) => device.endpoint === endpoint),
+        summary: { on: saved?.enabled ?? true, hour: saved?.hour ?? 21, time_zone: saved?.time_zone ?? "America/Sao_Paulo" },
+      };
+    },
+    async summary(userId, choice) {
+      const { on = null, hour = null, time_zone = null } = choice;
+      checked(await db.rpc("avanca_summary_set", { p_user: userId, p_enabled: on, p_hour: hour, p_zone: time_zone }));
     },
     async register(userId, device) {
       if (!validDevice(device)) throw new Error("invalid_device");
@@ -114,6 +144,23 @@ export function createPhoneAlerts(db: SupabaseClient, site: string, transport: t
           report.undelivered += results.length - sent - gone.length;
         }));
       }
+      return report;
+    },
+    async notifyDay(deadlineMs = Date.now() + 60_000) {
+      const report = { people: 0, sent: 0 };
+      if (Date.now() + 20_000 > deadlineMs) return report;
+      const due = (checked(await db.rpc("avanca_summary_due")) ?? []) as Night[];
+      if (!due.length) return report;
+      const identity = await keys();
+      report.people = due.length;
+      await Promise.all(due.map(async ({ user_id, day, devices, ...numbers }) => {
+        const notice = composeDay(numbers);
+        const results = notice ? await Promise.all(devices.map((device) => sendPush(device, notice, identity, site, transport))) : [];
+        const sent = results.filter((result) => result === "sent").length;
+        if (sent || !notice) checked(await db.from("avanca_push_summary").update({ told_on: day }).eq("user_id", user_id));
+        await drop(devices.filter((_, n) => results[n] === "gone").map((device) => device.id));
+        report.sent += sent;
+      }));
       return report;
     },
   };

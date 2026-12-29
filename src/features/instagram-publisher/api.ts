@@ -65,6 +65,7 @@ const messages: Record<string, string> = {
   campaign_not_active: "Este fluxo não aceita mudanças agora. Se ele foi cancelado, use Reusar para criar outro.",
   last_flow_account: "O fluxo precisa de pelo menos uma conta. Para parar tudo, pause ou cancele o fluxo.",
   flow_changed: "A fila mudou durante a inclusão. Confira a campanha e tente novamente.",
+  no_video_left: "Deixe pelo menos um vídeo repetindo.",
   no_split_media: "Não há vídeos suficientes na fila para dividir com mais contas. Adicione mídias ao fluxo e tente de novo.",
   invalid_campaign: "Revise o tamanho dos lotes e o descanso da campanha.",
   no_unused_media:
@@ -121,6 +122,7 @@ const messages: Record<string, string> = {
   cannot_retry: "Este post mudou de situação. Atualize a lista.",
   retry_shared_account: "Esta conta é de outra pessoa: só o fluxo pode postar nela.",
   retry_too_early: "O envio é recente e ainda pode aparecer no Instagram. Espere uma hora e tente de novo.",
+  account_restricted: "O Instagram ainda está recusando os posts desta conta. Abra o app nela, resolva o aviso e volte aqui depois.",
   retry_media_missing: "O arquivo deste post não está mais guardado. Envie a mídia em um post novo.",
   retry_unconfirmed: "O Instagram não disse se este post saiu. Confira na conta antes de enviar de novo.",
   retry_deleted_flow: "Este post era de um fluxo que já foi apagado.",
@@ -358,6 +360,43 @@ export async function cancelAllScheduled(drafts: Post[], userId: string): Promis
 /** Puts a post that failed back in the queue. The server checks first that it did not go out. */
 export const retryPost = (id: string, accepted: string[] = []) =>
   publisherRequest<{ ok: boolean; status: "scheduled" | "published"; scheduled_at?: string }>("retry_post", { id, accepted });
+export type AccountFailures = {
+  account_id: string;
+  username: string;
+  /** Different videos that can go out again right now. */
+  ready: number;
+  /** Failed posts those videos add up to. */
+  posts: number;
+  /** Posts that need the person: Instagram never said whether they went out. */
+  doubtful: number;
+  missing: number;
+  /** Failed, but the same video went out in the account afterwards. */
+  later: number;
+  restricted: boolean;
+  connected: boolean;
+  paused: boolean;
+};
+export async function loadFailures(): Promise<AccountFailures[]> {
+  const { accounts } = await publisherRequest<{ accounts: AccountFailures[] }>("failures");
+  if (!Array.isArray(accounts)) throw new Error("Não foi possível ver as falhas agora.");
+  return accounts;
+}
+/** Sends the failed posts of an account again, one every `gap` minutes. `onStep` hears how many went so far. */
+export async function retryAccountPosts(accountId: string, gap: number, onStep: (sent: number) => void) {
+  const total = { sent: 0, missing: 0, last_at: null as string | null };
+  let from: string | undefined;
+  for (let more = true; more;) {
+    const step = await publisherRequest<{ sent: number; missing: number; last_at: string | null; next_at: string; more: boolean }>(
+      "retry_account", { account_id: accountId, gap_minutes: gap, from });
+    total.sent += step.sent;
+    total.missing += step.missing;
+    total.last_at = step.last_at ?? total.last_at;
+    from = step.next_at;
+    more = step.more;
+    onStep(total.sent);
+  }
+  return total;
+}
 export async function cancelPost(post: Post, userId: string) {
   if (post.source === "job") {
     await publisherRequest("cancel", { id: post.id });

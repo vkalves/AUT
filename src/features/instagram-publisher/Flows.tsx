@@ -252,6 +252,7 @@ export default function Flows({
   const [trialGraduation, setTrialGraduation] = useState<"MANUAL" | "SS_PERFORMANCE">("MANUAL");
   const [repeat, setRepeat] = useState<"once" | "loop">("once");
   const [avoidReuse, setAvoidReuse] = useState(false);
+  const [favor, setFavor] = useState(false);
 
   // Legendas e recursos opcionais (apenas 1 subpainel aberto por vez)
   const [caption, setCaption] = useState("");
@@ -739,6 +740,7 @@ export default function Flows({
     rhythm.load(s);
     setRepeat(s.repeat ?? "once");
     setAvoidReuse(s.avoidReuse ?? false);
+    setFavor(s.favor ?? false);
     setCoverId(media.find(m => m.id === s.coverId && m.kind === "cover")?.id ?? null);
     setWhen("now");
     setStart("");
@@ -804,6 +806,7 @@ export default function Flows({
         ...(schedule === "slots" ? { schedule } : {}),
         repeat,
         avoidReuse,
+        ...(favor && repeat === "loop" && kind === "posts" ? { favor } : {}),
         folderCaptions: Object.fromEntries(Object.entries(folderPools)
           .filter(([folder, captions]) => selectedFolders.has(folder) && captions.length > 0)),
       };
@@ -1061,7 +1064,7 @@ export default function Flows({
           void onCreated();
         }}
       />}
-      {editFlow && user && <EditFlowDialog key={editFlow.id} flow={editFlow} userId={user.id} accounts={accounts}
+      {editFlow && user && <EditFlowDialog key={editFlow.id} flow={editFlow} userId={user.id} accounts={accounts} library={media}
         onClose={() => setEditId(null)}
         onAddAccounts={() => { setEditId(null); setEntryId(editFlow.id); }}
         onChanged={() => {
@@ -2142,7 +2145,7 @@ export default function Flows({
 
             {/* SEÇÃO 2: Programação (Cadência) */}
             <div className="ig-composer-section space-y-3">
-              <RhythmFields rhythm={rhythm} preview={slotPreview.length
+              <RhythmFields rhythm={rhythm} accountIds={available} preview={slotPreview.length
                 ? `Próximo: ${slotPreview[0]} (+1 a 15 min)`
                 : picked.length ? "Verifique a data de início e o fuso." : "Selecione mídias para prévia"} />
 
@@ -2240,6 +2243,22 @@ export default function Flows({
                   />
                   <span>Repetir campanha em loop</span>
                 </label>
+
+                {repeat === "loop" && kind === "posts" && (
+                  <>
+                    <label className="ig-check-row">
+                      <input
+                        type="checkbox"
+                        checked={favor}
+                        aria-describedby={favor ? "flow-favor-help" : undefined}
+                        disabled={busy}
+                        onChange={(e) => setFavor(e.target.checked)}
+                      />
+                      <span>Repetir mais os que dão resultado</span>
+                    </label>
+                    {favor && <p id="flow-favor-help" className="pl-3 text-[11px] text-muted-foreground">O primeiro ciclo posta tudo. Depois, os campeões saem em todo ciclo, os normais em um sim e outro não, e os fracos param. Você muda isso em Editar, na aba Vídeos.</p>}
+                  </>
+                )}
 
                 <label className="ig-check-row">
                   <input
@@ -2818,7 +2837,7 @@ export default function Flows({
                               : "Posts"}{" "}
                           ·{" "}
                           {loop
-                            ? `Loop (ciclo ${flow.cycle || 1})`
+                            ? `Loop (ciclo ${flow.cycle || 1})${flow.settings.favor ? ", mais os campeões" : ""}`
                             : "Ciclo único"}
                         </span>
                       </div>

@@ -17,6 +17,13 @@ aviso que nenhum aparelho recebeu é tentado de novo.
 
 As contas restringidas também aparecem em Alertas de contas.
 
+## Resumo do dia
+
+À noite chega um aviso com o que saiu no dia, o que falhou, o que ficou sem confirmação e
+quantas contas estão paradas. Vem ligado, às 21h; em Configurações → Avisos no celular dá para
+mudar a hora (17h às 23h) ou desligar. O dia é o do fuso do aparelho. Vai uma vez por dia, e não vai se
+nada aconteceu.
+
 ## Como funciona
 
 Web Push, sem serviço contratado. O navegador dá um endereço ao site e a entrega é feita
@@ -32,4 +39,5 @@ precisa ligar os avisos de novo.
   falha do robô.
 - `20270101000004_phone_alerts.sql`: aparelhos, o que já foi avisado e
   `ig_publisher_connections.restricted_at`, o começo do bloqueio.
+- `20270101000006_day_summary.sql`: a hora escolhida e o último dia avisado.
 - `public/sw-push.js`: mostra o aviso e abre a tela certa. Não intercepta nem guarda páginas.
