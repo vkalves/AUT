@@ -11,6 +11,7 @@ import {
   loadAccountMeta,
 } from "@/features/agonia/schedule";
 import { publisherRequest } from "./api";
+import { FlowRequests, useFlowRequests } from "./FlowRequests";
 
 type SharedAccount = { flow_id: string; flow_name: string; account_id: string; username: string };
 type FlowParticipant = { account_id: string; username: string };
@@ -19,7 +20,7 @@ type Invitation = {
   trial_reels?: boolean;
   accounts: { id: string; username: string }[];
 };
-type AcceptResult = { added: number; queued: number; refused?: { username: string | null }[] };
+type AcceptResult = { added: number; queued: number; requested?: number; refused?: { username: string | null }[] };
 type Target = { id: string; name: string };
 
 async function copyText(value: string) {
@@ -74,6 +75,7 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
     queryFn: () => publisherRequest<SharedAccount[]>("list_shared_flow_accounts"),
     enabled: !target,
   });
+  const requests = useFlowRequests(userId);
   const participants = useQuery({
     queryKey: ["ig-flow-participants", userId, target?.id],
     queryFn: () => publisherRequest<FlowParticipant[]>("list_flow_participants", { id: target!.id }),
@@ -116,13 +118,14 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
           <DialogTitle>{target ? "Compartilhar fluxo" : "Participar de um fluxo"}</DialogTitle>
           <DialogDescription>
             {target
-              ? "Envie o código para a pessoa escolher quais perfis o fluxo pode usar."
-              : "Use um código de convite para liberar suas contas de Instagram em outro fluxo."}
+              ? "Envie o código para a pessoa escolher quais perfis o fluxo pode usar. Nada entra sem você aceitar."
+              : "Use um código de convite para pedir a entrada das suas contas em outro fluxo."}
           </DialogDescription>
         </DialogHeader>
         {target ? (
           <>
             <p className="text-sm font-medium">{target.name}</p>
+            <FlowRequests userId={userId} flowId={target.id} onChanged={() => { void participants.refetch(); onChanged(); }} />
             {code ? (
               <div className="space-y-2">
                 <Label htmlFor="shared-flow-code">Código do fluxo</Label>
@@ -195,7 +198,7 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                 {invitation.accounts.length ? (
                   <>
                     <p className="text-sm text-muted-foreground">
-                      O fluxo poderá publicar nos perfis selecionados conforme a programação definida pelo dono. As contas novas pulam a próxima postagem e começam na seguinte.
+                      O dono do fluxo vê o seu nome (ou e-mail) e as contas, e decide se aceita. Depois disso, o fluxo publica nesses perfis nos horários dele.
                     </p>
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="text-muted-foreground">
@@ -285,22 +288,25 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                       });
                       if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))
                         throw new Error("Não foi possível confirmar a sincronização. Confira as contas compartilhadas antes de tentar novamente.");
-                      const { added, queued, refused = [] } = result;
+                      const { added, queued, requested = 0, refused = [] } = result;
                       setSelected([]);
                       setPreview(null);
                       setCode("");
                       // One account with a problem no longer holds back the others.
                       if (refused.length) setError(`Ficaram de fora: ${refused.map((account) => `@${account.username ?? "conta removida"}`).join(", ")}. Verifique a conexão dessas contas e use o código de novo.`);
                       setMessage(
-                        !added
+                        requested
+                          ? `Pedido enviado com ${requested} conta(s). Elas entram quando o dono do fluxo aceitar.`
+                          : !added
                           ? refused.length ? "" : "As contas selecionadas já estavam no fluxo."
                           : queued > 0
                           ? `${added} conta(s) sincronizada(s) com o fluxo (${queued} postagem(ns) na fila).`
                           : `${added} conta(s) sincronizada(s) com o fluxo. Nenhuma postagem entrou na fila agora.`,
                       );
                       void shares.refetch();
+                      void requests.refetch();
                       onChanged();
-                    })}>Autorizar e sincronizar contas</Button>
+                    })}>Pedir para entrar</Button>
                   </>
                 ) : (
                   <p className="text-sm text-muted-foreground">
@@ -309,6 +315,21 @@ export function FlowSharingDialog({ target, userId, onClose, onChanged }: {
                       : "Você não tem novas contas de Instagram conectadas e disponíveis para este fluxo."}
                   </p>
                 )}
+              </div>
+            )}
+            {!!requests.data?.sent.length && (
+              <div className="max-h-44 space-y-2 overflow-y-auto">
+                <h3 className="text-sm font-medium">Esperando o dono aceitar</h3>
+                {requests.data.sent.map((sent) => (
+                  <div key={sent.flow_id + sent.account_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="break-all">{sent.flow_name} · @{sent.username}</span>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => {
+                      await publisherRequest("drop_flow_requests", { id: sent.flow_id, account_ids: [sent.account_id] });
+                      setMessage("Pedido retirado.");
+                      void requests.refetch();
+                    })}>Desistir</Button>
+                  </div>
+                ))}
               </div>
             )}
             {!!shares.data?.length && (

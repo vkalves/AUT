@@ -31,6 +31,10 @@ export type MonitorData = {
   health: AccountHealth[];
   alerts: AccountAlert[];
   history_limit?: number;
+  /** Accounts waiting for this person to let them in a flow. */
+  requests?: number;
+  /** Accounts Instagram is refusing now. Absent while the server is older than the page. */
+  restricted?: { account_id: string; username: string; restricted_at: string }[];
 };
 export type RefreshResult = { status: "checked" | "recent" | "busy" };
 export type RefreshAllResult = { checked: number; skipped: number };

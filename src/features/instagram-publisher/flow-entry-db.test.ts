@@ -49,7 +49,7 @@ beforeAll(async () => {
   const folder = new URL("supabase/migrations/", root);
   for (const name of readdirSync(folder).filter((file) => file.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(name, folder), "utf8"));
   // Every deploy replays the recent migrations.
-  for (const name of ["20261222000001_flow_review_fixes.sql", "20261229000002_flow_account_entry.sql", "20261229000003_flow_entry_two_hours.sql", "20261229000004_manage_flow.sql"])
+  for (const name of ["20261222000001_flow_review_fixes.sql", "20261229000002_flow_account_entry.sql", "20261229000003_flow_entry_two_hours.sql", "20261229000004_manage_flow.sql", "20270101000003_flow_join_requests.sql"])
     await db.exec(readFileSync(new URL(name, folder), "utf8"));
   for (const user of [owner, friend]) {
     await rows("insert into auth.users(id,email) values($1,$2)", [user, `${user}@test`]);
@@ -247,10 +247,41 @@ describe("accounts joining an active flow", () => {
     const accept = (accounts: string[], as = asFriend): Promise<Result> => as.request({ action: "accept_flow_invite", code, account_ids: accounts });
     // The owner cannot use the own invitation, and an account of someone else never joins.
     expect(await accept([second], asOwner)).toEqual({ error: "invalid_flow_invite" });
-    expect(await accept([second])).toMatchObject({ added: 0, refused: [{ id: second, username: null, state: "disconnected" }] });
+    expect(await accept([second])).toMatchObject({ added: 0, requested: 0, refused: [{ id: second, username: null, state: "disconnected" }] });
+    expect(await rows("select * from ig_flow_join_requests")).toEqual([]);
     await expect(rows("select ig_join_flow($1,$2,$3,'{}')", [friend, code, [second]])).rejects.toThrow("account_not_connected");
     expect(await rows("select * from ig_flow_shared_accounts")).toEqual([]);
-    expect(await accept([theirs])).toMatchObject({ added: 1, queued: 6, refused: [] });
+
+    // The code only asks: nothing enters the flow before the owner says yes.
+    expect(await accept([theirs])).toEqual({ added: 0, queued: 0, requested: 1, refused: [] });
+    expect(await accept([theirs])).toMatchObject({ requested: 1 });
+    expect(await members()).toEqual([old]);
+    expect(await rows("select 1 from ig_publication_jobs where account_id=$1", [theirs])).toEqual([]);
+    await rows("update profiles set display_name='Ana Lima' where user_id=$1", [friend]);
+    const list = (as: typeof asOwner) => as.request({ action: "list_flow_requests" });
+    expect(await list(asOwner)).toEqual({ sent: [], received: [expect.objectContaining({
+      flow_id: flow, flow_name: "Loja", account_id: theirs, username: "amiga", person_id: friend, person: "Ana Lima" })] });
+    expect(await list(asFriend)).toEqual({ received: [], sent: [expect.objectContaining({ flow_id: flow, account_id: theirs, username: "amiga" })] });
+    expect(await rows("select ig_flow_requests_waiting($1) o,ig_flow_requests_waiting($2) f", [owner, friend])).toEqual([{ o: 1, f: 0 }]);
+
+    const answer = (as: typeof asOwner, account_ids = [theirs], person_id = friend) => as.request({ action: "accept_flow_request", id: flow, person_id, account_ids });
+    // Who asked cannot answer, and the owner cannot take an account that was not offered.
+    expect(await answer(asFriend)).toEqual({ error: "invalid_flow" });
+    await rows("delete from ig_flow_join_requests");
+    expect(await answer(asOwner)).toEqual({ error: "request_gone" });
+    expect(await rows("select * from ig_flow_shared_accounts")).toEqual([]);
+
+    // Either side can end the request; nobody else.
+    await accept([theirs]);
+    expect(await asOwner.request({ action: "drop_flow_requests", id: flow, account_ids: [theirs] })).toEqual({ ok: true, dropped: 1 });
+    await accept([theirs]);
+    expect(await rows("select ig_drop_flow_requests($1,$2,$3) n", [id("1", 7), flow, [theirs]])).toEqual([{ n: 0 }]);
+    expect(await asFriend.request({ action: "drop_flow_requests", id: flow, account_ids: [theirs] })).toEqual({ ok: true, dropped: 1 });
+
+    await accept([theirs]);
+    expect(await answer(asOwner)).toMatchObject({ added: 1, queued: 6, refused: [], state: "active" });
+    expect(await list(asOwner)).toEqual({ received: [], sent: [] });
+    expect(await rows("select * from ig_flow_join_requests")).toEqual([]);
     expect((await waiting(theirs))[0]).toMatchObject({ video: "1", minutes: 90 });
     expect(await rows("select distinct shared_account_owner,user_id from ig_publication_jobs where account_id=$1", [theirs]))
       .toEqual([{ shared_account_owner: friend, user_id: owner }]);
@@ -260,8 +291,28 @@ describe("accounts joining an active flow", () => {
     await rows("update ig_flow_invites set expires_at=now()");
     expect(await accept([theirs])).toEqual({ error: "invalid_flow_invite" });
   });
+  it("answers a request in a paused flow without starting it, and never for a suspended person", async () => {
+    await queue([old, 1, 30], [old, 2, 90]);
+    const code = (await rows<{ code: string }>("select ig_create_flow_invite($1,$2) code", [owner, flow]))[0].code;
+    await asFriend.request({ action: "accept_flow_invite", code, account_ids: [theirs] });
+    const accept = () => asOwner.request({ action: "accept_flow_request", id: flow, person_id: friend, account_ids: [theirs] });
+    await rows("update avanca_account_approvals set status='suspended' where user_id=$1", [friend]);
+    try {
+      expect(await asOwner.request({ action: "list_flow_requests" })).toEqual({ received: [], sent: [] });
+      expect(await accept()).toEqual({ error: "request_gone" });
+    } finally { await rows("update avanca_account_approvals set status='approved' where user_id=$1", [friend]); }
+    // The connection broke while waiting: the request stays for when it is fixed.
+    await rows("update ig_publisher_connections set reconnect_required=true where account_id=$1", [theirs]);
+    expect(await accept()).toMatchObject({ added: 0, refused: [{ id: theirs, state: "reconnect" }] });
+    expect(await rows("select 1 x from ig_flow_join_requests")).toEqual([{ x: 1 }]);
+    await rows("update ig_publisher_connections set reconnect_required=false where account_id=$1", [theirs]);
+    await rows("update ig_flows set state='paused' where id=$1", [flow]);
+    expect(await accept()).toMatchObject({ added: 1, state: "paused" });
+    expect(await rows("select state,last_error from ig_flows where id=$1", [flow])).toEqual([{ state: "paused", last_error: null }]);
+  });
   it("is closed to the browser", async () => {
-    for (const name of ["ig_flow_entry(uuid,uuid,uuid)", "ig_enter_flow(uuid,uuid,uuid,uuid[],jsonb)", "ig_flow_invite_target(uuid,text)", "ig_join_flow(uuid,text,uuid[],jsonb)"])
+    for (const name of ["ig_flow_entry(uuid,uuid,uuid)", "ig_enter_flow(uuid,uuid,uuid,uuid[],jsonb)", "ig_flow_invite_target(uuid,text)", "ig_join_flow(uuid,text,uuid[],jsonb)",
+      "ig_request_flow_entry(uuid,text,uuid[])", "ig_flow_join_requests_of(uuid)", "ig_flow_requests_waiting(uuid)", "ig_admit_flow(uuid,uuid,uuid,uuid[],jsonb)", "ig_drop_flow_requests(uuid,uuid,uuid[])"])
       expect(await rows(`select has_function_privilege('authenticated','public.${name}','execute') a,has_function_privilege('anon','public.${name}','execute') b,has_function_privilege('service_role','public.${name}','execute') c`))
         .toEqual([{ a: false, b: false, c: true }]);
   });

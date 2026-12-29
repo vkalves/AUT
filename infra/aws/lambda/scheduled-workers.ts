@@ -25,10 +25,12 @@ export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewa
   }
   async function invoke(
     name: string, handler: Handler | undefined, path: string, body: Record<string, unknown>,
+    // A notice that did not go out never makes the publishing run look broken.
+    failed = () => { failures.push(name); },
   ) {
     if (!handler || !workerKey) {
       results[name] = { error: "handler_unavailable" };
-      failures.push(name);
+      failed();
       return;
     }
     try {
@@ -47,11 +49,11 @@ export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewa
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("invalid_response");
       results[name] = data;
       if (!response.ok || data.error || data.ok === false || data.errors > 0 || data.failures > 0) {
-        failures.push(name);
+        failed();
       }
     } catch {
       results[name] = { error: "worker_request_failed" };
-      failures.push(name);
+      failed();
     }
   }
 
@@ -70,6 +72,7 @@ export async function runScheduledWorkers(schedule: Schedule): Promise<ApiGatewa
     if (first) tasks.push(
       invoke("maintenance", schedule.publisher, "instagram-publisher", { action: "maintenance" }),
       invoke("instagram_monitor", schedule.monitor, "instagram-monitor", { action: "worker" }),
+      invoke("phone_alerts", schedule.monitor, "instagram-monitor", { action: "notify" }, () => {}),
     );
   } else {
     results.error ??= "missing_ig_worker_key";

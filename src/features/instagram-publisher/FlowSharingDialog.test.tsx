@@ -69,7 +69,29 @@ describe("FlowSharingDialog", () => {
     finish({name:"Fluxo antigo",accounts:[{id:"a",username:"alfa"}]});
     await waitFor(() => expect(screen.getByRole("button",{name:"Buscar fluxo"})).toBeEnabled());
     expect(screen.queryByText("Fluxo antigo")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button",{name:/Autorizar/})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"Pedir para entrar"})).not.toBeInTheDocument();
+  });
+
+  it("tells the guest that the owner still has to accept, and lets them give up", async () => {
+    let sent = [{ flow_id: "f", flow_name: "Fluxo", account_id: "a", username: "alfa", created_at: "" }];
+    request.mockImplementation(async (action: string) => {
+      if (action === "preview_flow_invite") return { name: "Fluxo", accounts: [{ id: "a", username: "alfa" }] };
+      if (action === "accept_flow_invite") return { added: 0, queued: 0, requested: 1, refused: [] };
+      if (action === "list_flow_requests") return { received: [], sent };
+      if (action === "drop_flow_requests") sent = [];
+      return [];
+    });
+    mount(null);
+    fireEvent.change(screen.getByLabelText("Código do fluxo"), { target: { value: "a".repeat(32) } });
+    fireEvent.click(screen.getByRole("button", { name: "Buscar fluxo" }));
+    expect(await screen.findByText(/vê o seu nome \(ou e-mail\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("@alfa"));
+    fireEvent.click(screen.getByRole("button", { name: "Pedir para entrar" }));
+    expect(await screen.findByText(/Pedido enviado com 1 conta\(s\)/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Desistir" }));
+    expect(await screen.findByText("Pedido retirado.")).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith("drop_flow_requests", { id: "f", account_ids: ["a"] });
+    await waitFor(() => expect(screen.queryByText("Esperando o dono aceitar")).not.toBeInTheDocument());
   });
 
   it("tells the guest which accounts stayed out while the others joined", async () => {
@@ -82,7 +104,7 @@ describe("FlowSharingDialog", () => {
     fireEvent.change(screen.getByLabelText("Código do fluxo"), { target: { value: "a".repeat(32) } });
     fireEvent.click(screen.getByRole("button", { name: "Buscar fluxo" }));
     for (const box of await screen.findAllByRole("checkbox")) fireEvent.click(box);
-    fireEvent.click(screen.getByRole("button", { name: /Autorizar/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Pedir para entrar" }));
     expect(await screen.findByText(/Ficaram de fora: @beta/)).toBeInTheDocument();
     expect(screen.getByText(/1 conta\(s\) sincronizada\(s\)/)).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalled();
@@ -113,7 +135,7 @@ describe("FlowSharingDialog", () => {
 
     expect(await screen.findByText("Reels Teste (+200 seguidores)")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("@perfil_grande"));
-    fireEvent.click(screen.getByRole("button", { name: "Autorizar e sincronizar contas" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pedir para entrar" }));
 
     expect(await screen.findByText("1 conta(s) sincronizada(s) com o fluxo (4 postagem(ns) na fila).")).toBeInTheDocument();
     expect(request).toHaveBeenCalledWith("accept_flow_invite", {

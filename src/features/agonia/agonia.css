@@ -1663,19 +1663,6 @@
   font-size: 11px;
 }
 
-.agonia-root .meta-app-picker {
-  gap: 4px;
-  min-width: 220px;
-  display: grid;
-  position: relative;
-}
-
-.agonia-root .meta-app-picker-label {
-  color: var(--workspace-muted-ink);
-  font-size: 10px;
-  font-weight: 800;
-}
-
 /* Reel Composer (Novo Reel) */
 .agonia-root .reel-composer {
   gap: 18px;
@@ -1778,12 +1765,6 @@
 
 .agonia-root .reel-variants textarea {
   min-height: 90px;
-}
-
-.agonia-root .reel-destination-app {
-  gap: 6px;
-  margin-bottom: 16px;
-  display: grid;
 }
 
 .agonia-root .reel-accounts-head {
@@ -1947,14 +1928,6 @@
 .agonia-root .stories-account-heading span {
   color: var(--workspace-muted-ink);
   font-size: 11px;
-}
-
-.agonia-root .stories-app-filter {
-  align-items: flex-end;
-  gap: 12px;
-  padding: 14px 16px;
-  display: flex;
-  flex-wrap: wrap;
 }
 
 /* Storys Com Link */
@@ -2238,6 +2211,38 @@
   margin: 0;
   padding-left: 18px;
   list-style: disc;
+  display: grid;
+}
+
+.agonia-root .phone-alerts-help {
+  color: var(--workspace-muted-ink);
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.agonia-root .phone-alerts-on {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.agonia-root .phone-alerts-error {
+  color: hsl(var(--destructive));
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.agonia-root .phone-alerts-steps {
+  gap: 8px;
+  font-size: 13px;
+  display: grid;
+}
+
+.agonia-root .phone-alerts-steps ol {
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  list-style: decimal;
   display: grid;
 }
 
@@ -2948,7 +2953,7 @@
   }
 }
 
-/* Ranking por Modelo & Badges de Posição */
+/* Ranking por pasta & Badges de Posição */
 .agonia-root .ranking-filter-bar {
   display: flex;
   align-items: center;

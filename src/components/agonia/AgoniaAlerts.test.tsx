@@ -113,6 +113,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("Central de alertas de contas", () => {
+  it("mostra as contas que o Instagram restringiu e leva aos avisos no celular", () => {
+    show();
+    expect(screen.queryByRole("region", { name: "Contas restringidas pelo Instagram" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Receber no celular" })).toHaveAttribute("href", "/avanca/settings#avisos");
+    cleanup();
+    mocks.monitor.data!.restricted = [{ account_id: "a", username: "perfil_a", restricted_at: "" }, { account_id: "b", username: "@perfil_b", restricted_at: "" }];
+    show();
+    expect(screen.getByRole("region", { name: "Contas restringidas pelo Instagram" })).toHaveTextContent("O Instagram restringiu 2 contas@perfil_a, @perfil_b");
+  });
   it("não conta contas desconhecidas ou desatualizadas como saudáveis", () => {
     mocks.monitor.data!.health = [{
       account_id: "a",

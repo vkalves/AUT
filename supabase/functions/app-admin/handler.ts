@@ -39,6 +39,16 @@ export function createAdminHandler(db: AdminDatabase, refreshStorage?: (users: s
       }
       return reply({ ok: true });
     }
+    if (body.action === "suspend_account") {
+      if (typeof body.user_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.user_id) || typeof body.suspended !== "boolean") return reply({ error: "invalid_approval" }, 400);
+      const result = await db.rpc("avanca_admin_suspend_account", { p_actor: user.id, p_target: body.user_id, p_suspend: body.suspended });
+      if (result.error) {
+        if (result.error.message === "user_not_found") return reply({ error: "user_not_found" }, 404);
+        if (["account_not_pending", "cannot_suspend_admin"].includes(result.error.message)) return reply({ error: result.error.message }, 409);
+        throw new Error("database_error");
+      }
+      return reply({ ok: true, ...result.data });
+    }
     if (body.action === "users") {
       const search = body.search ?? "", page = body.page ?? 1;
       if (typeof search !== "string" || search.length > 100 || !Number.isInteger(page) || page < 1 || page > 100000) return reply({ error: "invalid_request" }, 400);

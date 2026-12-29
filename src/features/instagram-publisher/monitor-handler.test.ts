@@ -104,4 +104,27 @@ describe("Instagram monitor endpoint", () => {
     ).toBe(503);
     expect(repo.authenticate).not.toHaveBeenCalled();
   });
+  it("answers the phone alerts only for who is signed in, and only for real devices", async () => {
+    const { repo } = setup();
+    const phone = {
+      status: vi.fn(async () => ({ key: "k", devices: 0, here: false })), register: vi.fn(async () => {}), remove: vi.fn(async () => {}),
+      test: vi.fn(async () => "sent" as const), notify: vi.fn(async () => ({ people: 1, sent: 1, removed: 0, undelivered: 0 })),
+    };
+    const handler = monitorHandler(repo, new Set(), phone);
+    const send = (body: unknown, headers: Record<string, string> = { Authorization: "Bearer user-jwt" }) =>
+      handler(new Request("https://example.test", { method: "POST", headers, body: JSON.stringify(body) }));
+    expect((await send({ action: "notify" })).status).toBe(401);
+    expect((await send({ action: "notify" }, { "x-worker-secret": "worker-key" })).status).toBe(200);
+    expect(phone.notify).toHaveBeenCalledOnce();
+    expect((await send({ action: "phone_status" }, {})).status).toBe(401);
+    const device = { endpoint: "https://fcm.googleapis.com/x", p256dh: "B" + "A".repeat(86), auth: "A".repeat(22) };
+    expect((await send({ action: "phone_on", ...device, endpoint: "https://10.0.0.1/x" })).status).toBe(400);
+    expect(phone.register).not.toHaveBeenCalled();
+    expect((await send({ action: "phone_on", ...device, user_id: "attacker" })).status).toBe(200);
+    expect(phone.register).toHaveBeenCalledWith(user, device);
+    expect((await send({ action: "phone_off" })).status).toBe(400);
+    expect(await (await send({ action: "phone_test", endpoint: device.endpoint })).json()).toEqual({ status: "sent" });
+    // Without the feature the page hears that the server does not know it.
+    expect(await (await setup().request({ action: "phone_status" })).json()).toEqual({ error: "invalid_action" });
+  });
 });

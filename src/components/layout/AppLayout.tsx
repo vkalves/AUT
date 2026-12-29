@@ -24,7 +24,7 @@ import {
   ExternalLink,
   type LucideIcon,
 } from "lucide-react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState, type SVGProps } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -109,9 +109,11 @@ function SideNav({
   // Only health problems deserve the red badge; follower milestones are good news.
   const healthAlertsCount =
     activeAlerts.filter((a) => a.state !== "followers").length;
-  const alertBadgeTone = healthAlertsCount > 0
-    ? "bg-destructive"
-    : "bg-emerald-500";
+  // How many wait on each page. In a flow, accounts asking to enter it.
+  const badges: Record<string, { count: number; tone: string } | undefined> = {
+    "/avanca/alertas": { count: activeAlertsCount, tone: healthAlertsCount > 0 ? "bg-destructive" : "bg-emerald-500" },
+    "/avanca/fluxos": { count: monitor.data?.requests ?? 0, tone: "bg-emerald-500" },
+  };
   const sections = access.data?.is_admin ? [...agoniaSections, { label: "Gestão", items: [{ title: "Administração", path: "/avanca/admin", icon: ShieldCheck }] }] : agoniaSections;
 
   return (
@@ -126,7 +128,7 @@ function SideNav({
           )}
           {section.items.map((item) => {
             const isActive = isItemActive(item, location.pathname);
-            const showAlertBadge = item.path === "/avanca/alertas" && activeAlertsCount > 0;
+            const badge = badges[item.path]?.count ? badges[item.path] : undefined;
             return (
               <NavLink
                 key={item.path}
@@ -144,24 +146,24 @@ function SideNav({
               >
                 <span className="shell-nav-icon relative">
                   <item.icon className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
-                  {collapsed && showAlertBadge && (
+                  {collapsed && badge && (
                     <span
                       aria-hidden="true"
-                      className={`-right-1 -top-1 absolute flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9px] font-bold text-white ${alertBadgeTone}`}
+                      className={`-right-1 -top-1 absolute flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9px] font-bold text-white ${badge.tone}`}
                     >
-                      {activeAlertsCount}
+                      {badge.count}
                     </span>
                   )}
                 </span>
                 {!collapsed && (
                   <span className="shell-nav-label">
                     <span className="truncate">{item.title}</span>
-                    {showAlertBadge && (
+                    {badge && (
                       <span
                         aria-hidden="true"
-                        className={`ml-auto flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold text-white tabular-nums ${alertBadgeTone}`}
+                        className={`ml-auto flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold text-white tabular-nums ${badge.tone}`}
                       >
-                        {activeAlertsCount}
+                        {badge.count}
                       </span>
                     )}
                     {item.externalTab && (
@@ -186,6 +188,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const desktopSidebarRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLElement>(null);
   const location = useLocation();
+  const navigate = useNavigate();
   const { signOut, user } = useAuth();
   const [scrolled, setScrolled] = useState(false);
 
@@ -199,6 +202,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
+
+  // A notice was tapped on the phone while the site was already open.
+  useEffect(() => {
+    const phone = "serviceWorker" in navigator ? navigator.serviceWorker : undefined;
+    const open = ({ data }: MessageEvent) => {
+      if (data?.type === "avanca:open" && /^\/avanca(\/|$)/.test(data.url)) navigate(data.url);
+    };
+    phone?.addEventListener("message", open);
+    return () => phone?.removeEventListener("message", open);
+  }, [navigate]);
 
   useEffect(() => {
     if (!desktopSidebarOpen) return;

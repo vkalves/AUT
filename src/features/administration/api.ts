@@ -3,7 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 
 export interface UserAccess {
-  account_status: "pending" | "approved" | "rejected";
+  account_status: "pending" | "approved" | "rejected" | "suspended";
   is_admin: boolean;
   connected_accounts: number;
   connection_allowed: boolean;
@@ -25,6 +25,8 @@ export interface UserDirectory {
 }
 const messages: Record<string, string> = {
   account_not_pending: "Este cadastro já foi analisado. Atualize a lista.",
+  cannot_suspend_admin: "Um administrador não pode ser suspenso.",
+  invalid_request: "O servidor ainda está recebendo esta novidade. Tente de novo em alguns minutos.",
   invalid_approval: "Escolha aprovar ou rejeitar a conta.",
   unauthorized: "Entre novamente para continuar.",
   forbidden: "Esta área é exclusiva de administradores.",
@@ -70,7 +72,7 @@ async function checkAccess(): Promise<UserAccess> {
     }
     throw new Error("Não foi possível consultar as permissões desta conta.");
   }
-  if (!data || !["approved", "pending", "rejected"].includes(data.account_status)) {
+  if (!data || !["approved", "pending", "rejected", "suspended"].includes(data.account_status)) {
     throw new Error("O servidor não confirmou a situação da conta. Tente novamente.");
   }
   return data;

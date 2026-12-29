@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { AwsSession as Session, AwsUser as User } from "@/integrations/aws/client";
+import { forgetPhone } from "@/features/phone-alerts/phone";
 import { supabase } from "@/integrations/supabase/client";
 
 interface AuthContextType {
@@ -78,6 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    await forgetPhone();
     await supabase.auth.signOut();
   };
 

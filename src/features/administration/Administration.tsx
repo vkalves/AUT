@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Search, ShieldCheck, Users, Instagram, Ban } from "lucide-react";
 import { adminRequest, useAdministrationAccess, type ManagedUser, type UserDirectory } from "./api";
-import { AccountApprovals, AccountDecision } from "./AccountApprovals";
+import { AccountApprovals, AccountDecision, AccountSuspension } from "./AccountApprovals";
 import { StoragePermissions } from "./StoragePermissions";
 import "./administration.css";
 
@@ -38,6 +38,7 @@ function UserPermissions({ user, onSaved }: { user: ManagedUser; onSaved: () => 
       </form>
       {user.max_accounts !== null && user.connected_accounts > user.max_accounts && <p className="admin-note">Acima do limite. As contas atuais continuam conectadas; novas conexões ficam bloqueadas até haver uma vaga.</p>}
       <AccountDecision user={user} onSaved={onSaved} />
+      <AccountSuspension user={user} onSaved={onSaved} />
       <StoragePermissions key={String(user.storage_limit_bytes)} user={user} onSaved={onSaved} />
       {save.isError && <p role="alert" className="admin-error">{save.error.message}</p>}
       {save.isSuccess && <p role="status">Permissões salvas.</p>}

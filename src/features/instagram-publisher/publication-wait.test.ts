@@ -22,6 +22,7 @@ describe("actionable publication waiting states", () => {
     expect(publicationWait(post)).toMatch(/intervalo da conta/);
     expect(publicationWait({ ...post, status: "processing" })).toMatch(/Preparando mídia/);
     expect(publicationWait({ ...post, error_code: "publishing_quota_wait" })).toMatch(/Limite temporário/);
-    expect(publicationWait({ ...post, status: "uncertain" })).toMatch(/Não reenvie/);
+    expect(publicationWait({ ...post, status: "uncertain" })).toMatch(/não confirmou se este post saiu/);
+    expect(publicationWait({ ...post, status: "uncertain", error_code: "meta_25" })).toMatch(/restringiu esta conta/);
   });
 });

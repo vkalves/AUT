@@ -23,6 +23,12 @@ describe("account approval gate", () => {
     expect(screen.getByText("Cadastro não aprovado")).toBeInTheDocument();
     view.unmount(); mount({}); expect(screen.queryByText("Área protegida")).not.toBeInTheDocument();
   });
+  it("tells a suspended person that nothing was deleted", () => {
+    mount({ account_status: "suspended" });
+    expect(screen.getByText("Acesso suspenso")).toBeInTheDocument();
+    expect(screen.getByText(/continuam guardados/)).toBeInTheDocument();
+    expect(screen.queryByText("Área protegida")).not.toBeInTheDocument();
+  });
   it("allows an approved account", () => { mount({ account_status: "approved" }); expect(screen.getByText("Área protegida")).toBeInTheDocument(); });
   it("blocks rendering when the access request fails", () => {
     mocks.access.mockReturnValue({ isError: true, error: new Error("Falha de conexão"), refetch: mocks.refetch });
