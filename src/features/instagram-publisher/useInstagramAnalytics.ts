@@ -38,6 +38,13 @@ export type AnalyticsReport = {
 
 type AccountReport = AnalyticsReport["accounts"][number];
 
+/**
+ * Another person's account only appears when there is something to show: a line of an
+ * unknown profile saying "Indisponível" tells nothing.
+ */
+const hasPlace = (account: AccountReport) =>
+  !account.shared || (!account.unavailable && (!!account.profile || account.videos.length > 0));
+
 /** Runs three at a time: the server also needs room to publish. */
 async function threeAtATime<T>(items: T[], work: (item: T) => Promise<void>) {
   const queue = items.values();
@@ -94,7 +101,7 @@ export async function fetchAnalyticsReport(
     const pending = new Set(report.accounts.map((account) => account.account_id));
     const publish = () => onProgress?.({
       ...report,
-      accounts: report.accounts.map((item) =>
+      accounts: report.accounts.filter(hasPlace).map((item) =>
         pending.has(item.account_id) && !item.videos.length && !item.profile ? { ...item, loading: true } : item
       ),
     });
@@ -127,6 +134,7 @@ export async function fetchAnalyticsReport(
     });
     report.checked_at = oldestReading(report);
   }
+  report.accounts = report.accounts.filter(hasPlace);
   if (!allPages) return report;
   // Bound API work for large histories and preserve a cursor for manual continuation.
   for (const account of report.accounts) {

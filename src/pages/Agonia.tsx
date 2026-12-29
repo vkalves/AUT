@@ -1375,7 +1375,7 @@ export default function Agonia() {
                         {row.views !== null ? getRankBadge(index + 1) : <span className="text-xs text-muted-foreground">—</span>}
                         <span className="truncate" title={`@${row.username}`}>@{row.username}</span>
                         {row.shared && (
-                          <span className="shrink-0 rounded-full border border-border px-1.5 py-0.2 text-[10px] text-muted-foreground">
+                          <span title="Conta de outra pessoa que está postando em um fluxo seu" className="shrink-0 rounded-full border border-border px-1.5 py-0.2 text-[10px] text-muted-foreground">
                             Compartilhada
                           </span>
                         )}

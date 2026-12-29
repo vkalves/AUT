@@ -21,4 +21,4 @@
 - A última resposta do Instagram de cada conta fica em `ig_account_readings` (os vídeos já ficavam em `ig_video_metrics_snapshots`). As telas mostram esses números ao abrir e só consultam o Instagram para as contas com leitura de mais de 30 minutos (`METRICS_FRESH_MS`). "Atualizar métricas" consulta na hora.
 - "Publicados hoje" usa `ig_published_today_readings`: a última contagem do Instagram, refeita a cada 15 minutos, mais os Reels que o próprio site publicou depois dela. Cada pedido consulta por no máximo 15 segundos; o que faltar fica para o próximo.
 - Uma consulta que falha nunca substitui o que está guardado.
-- Conta que saiu de um fluxo compartilhado: quem publicou nela continua vendo só os próprios vídeos (`viewer_id`).
+- De outras pessoas, só aparecem as contas que estão em um fluxo **ativo ou pausado** da pessoa e com a conexão funcionando (`ig_list_owner_shared_accounts`). Quem sai do fluxo, ou quando o fluxo termina, some do Dashboard e das Métricas na próxima atualização; os posts já publicados continuam no histórico.

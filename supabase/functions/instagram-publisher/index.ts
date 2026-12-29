@@ -1163,6 +1163,7 @@ Deno.serve(async (req) => {
       const account_id = checked(saved);
       return reply({ account_id, username: profile.username });
     }
+    /** The person's own accounts and, from other people, only the ones in their open flows now. */
     async function listAccessibleAnalyticsAccounts(userId: string) {
       const owned = checked(
         await db.from("ig_publisher_connections").select("account_id,user_id").eq(
@@ -1173,7 +1174,6 @@ Deno.serve(async (req) => {
       let sharedRows: {
         account_id: string;
         account_owner: string;
-        active?: boolean;
       }[] = [];
       const rpcShared = await db.rpc("ig_list_owner_shared_accounts", {
         p_user: userId,
@@ -1182,11 +1182,11 @@ Deno.serve(async (req) => {
         sharedRows = rpcShared.data as {
           account_id: string;
           account_owner: string;
-          active?: boolean;
         }[];
       } else {
         const ownedFlows = checked(
-          await db.from("ig_flows").select("id").eq("user_id", userId),
+          await db.from("ig_flows").select("id").eq("user_id", userId)
+            .in("state", ["active", "paused"]),
         ) ?? [];
         const ownedFlowIds = ownedFlows.map((f: { id: string }) => f.id);
         for (let i = 0; i < ownedFlowIds.length; i += 100) {
@@ -1198,9 +1198,7 @@ Deno.serve(async (req) => {
               .in("flow_id", chunk),
           ) ?? [];
           sharedRows.push(
-            ...(rows as { account_id: string; account_owner: string }[]).map(
-              (r) => ({ ...r, active: true }),
-            ),
+            ...(rows as { account_id: string; account_owner: string }[]),
           );
         }
       }
@@ -1210,7 +1208,6 @@ Deno.serve(async (req) => {
           account_id: string;
           owner_id: string;
           shared: boolean;
-          active: boolean;
         }
       >();
       for (const row of owned as { account_id: string; user_id: string }[]) {
@@ -1218,7 +1215,6 @@ Deno.serve(async (req) => {
           account_id: row.account_id,
           owner_id: row.user_id,
           shared: false,
-          active: true,
         });
       }
       for (const row of sharedRows) {
@@ -1227,7 +1223,6 @@ Deno.serve(async (req) => {
             account_id: row.account_id,
             owner_id: row.account_owner,
             shared: true,
-            active: row.active !== false,
           });
         }
       }
@@ -1292,7 +1287,6 @@ Deno.serve(async (req) => {
     }
     async function loadVideoMetricsSnapshots(
       accountId: string,
-      allowedMediaIds?: Set<string>,
       onlyMediaIds?: string[],
     ): Promise<VideoMetric[]> {
       try {
@@ -1328,7 +1322,6 @@ Deno.serve(async (req) => {
           }[]
         ) {
           if (!row.media_id) continue;
-          if (allowedMediaIds && !allowedMediaIds.has(row.media_id)) continue;
           out.push({
             id: row.media_id,
             account_id: accountId,
@@ -1401,12 +1394,9 @@ Deno.serve(async (req) => {
       }
     }
     type AnalyticsAccount = Awaited<ReturnType<typeof listAccessibleAnalyticsAccounts>>[number];
-    // An account that left the person's flow only shows what they published in it.
-    const viewerOf = (account: AnalyticsAccount) =>
-      account.shared && !account.active ? user!.id : account.owner_id;
     async function savedReadings(accounts: AnalyticsAccount[]) {
       const readings = new Map<string, { entry: Record<string, unknown>; checked_at: string }>();
-      const viewers = new Map(accounts.map((account) => [account.account_id, viewerOf(account)]));
+      const viewers = new Map(accounts.map((account) => [account.account_id, account.owner_id]));
       for (let start = 0; start < accounts.length; start += 100) {
         const { data, error } = await db.from("ig_account_readings")
           .select("account_id,viewer_id,entry,checked_at")
@@ -1428,7 +1418,7 @@ Deno.serve(async (req) => {
       const { videos: _videos, followers_history: _history, ...rest } = entry;
       const checkedAt = new Date().toISOString();
       const { error } = await db.from("ig_account_readings").upsert(
-        { account_id: account.account_id, viewer_id: viewerOf(account), entry: rest, checked_at: checkedAt },
+        { account_id: account.account_id, viewer_id: account.owner_id, entry: rest, checked_at: checkedAt },
         { onConflict: "account_id,viewer_id" },
       );
       return error ? {} : { saved_at: checkedAt };
@@ -1437,18 +1427,8 @@ Deno.serve(async (req) => {
       account: AnalyticsAccount,
       reading: { entry: Record<string, unknown>; checked_at: string },
     ) {
-      let allowed: Set<string> | undefined;
-      if (account.shared && !account.active) {
-        const jobs = checked(
-          await db.from("ig_publication_jobs").select("media_id")
-            .eq("user_id", user!.id).eq("account_id", account.account_id)
-            .eq("status", "published").not("media_id", "is", null)
-            .order("published_at", { ascending: false }).limit(1000),
-        ) ?? [];
-        allowed = new Set((jobs as { media_id: string }[]).map((row) => row.media_id));
-      }
       const [videos, history] = await Promise.all([
-        loadVideoMetricsSnapshots(account.account_id, allowed),
+        loadVideoMetricsSnapshots(account.account_id),
         loadFollowersHistory(account.owner_id, account.account_id),
       ]);
       return {
@@ -1472,8 +1452,7 @@ Deno.serve(async (req) => {
         return reply(cachedPub.payload);
       }
       const { start, end } = dayWindow(timezone, now);
-      const accessible = (await listAccessibleAnalyticsAccounts(user.id))
-        .filter((a) => a.active);
+      const accessible = await listAccessibleAnalyticsAccounts(user.id);
       const startAt = new Date(start).toISOString();
       type SavedCount = { count: number; complete: boolean; checked_at: string };
       const savedCounts: Record<string, SavedCount> = {};
@@ -1600,10 +1579,7 @@ Deno.serve(async (req) => {
         const after = typeof body.after === "string" && body.after.length <= 2000
           ? body.after
           : undefined;
-        const isHistoricalShared = account.shared && !account.active;
-        const cacheKey = isHistoricalShared
-          ? `${user.id}:hist:${account.account_id}:${after ?? ""}`
-          : `${account.owner_id}:${account.account_id}:${after ?? ""}`;
+        const cacheKey = `${account.owner_id}:${account.account_id}:${after ?? ""}`;
         const cached = !force ? analyticsCache.get(cacheKey) : undefined;
         if (cached && cached.expiresAt > Date.now()) {
           accounts.push({ ...cached.payload, shared: account.shared });
@@ -1616,142 +1592,6 @@ Deno.serve(async (req) => {
             accounts.push(await savedEntry(account, reading));
             continue;
           }
-        }
-        if (isHistoricalShared) {
-          const publishedJobs = (checked(
-            await db
-              .from("ig_publication_jobs")
-              .select("media_id,caption,published_at,format")
-              .eq("user_id", user.id)
-              .eq("account_id", account.account_id)
-              .eq("status", "published")
-              .not("media_id", "is", null)
-              .order("published_at", { ascending: false })
-              .limit(1000),
-          ) ?? []) as {
-            media_id: string;
-            caption?: string | null;
-            published_at?: string | null;
-            format?: string | null;
-          }[];
-          const publishedMediaIds = new Set(
-            publishedJobs.map((j) => j.media_id).filter(Boolean),
-          );
-          const [cachedSnapshots, fallbackProfile] = await Promise.all([
-            loadVideoMetricsSnapshots(account.account_id, publishedMediaIds),
-            loadFallbackProfile(account.account_id, account.owner_id),
-          ]);
-          try {
-            const { c, token } = await credential(account.account_id);
-            const read = (path: string, params: Record<string, string>) =>
-              graph(path, token, params, false, c.provider);
-            const started = Date.now();
-            const liveVideos: VideoMetric[] = [];
-            const foundIds = new Set<string>();
-            let cursor = after;
-            let complete = true;
-            let insightsError: ReturnType<typeof analyticsErrorReason> | null = null;
-            const maxPages = after ? 1 : 5;
-            for (let page = 0; page < maxPages; page++) {
-              const pageRes = await readVideoAnalytics(
-                account.account_id,
-                c.graph_id,
-                read,
-                cursor,
-              );
-              for (const v of pageRes.videos) {
-                if (publishedMediaIds.has(v.id)) {
-                  liveVideos.push(v);
-                  foundIds.add(v.id);
-                }
-              }
-              if (pageRes.insights_error && !insightsError) {
-                insightsError = pageRes.insights_error;
-              }
-              cursor = pageRes.nextCursor ?? undefined;
-              complete = pageRes.complete || !cursor ||
-                foundIds.size >= publishedMediaIds.size;
-              if (complete || Date.now() - started > 8000) break;
-            }
-            const mergedAll = mergeVideoMetrics(cachedSnapshots, liveVideos);
-            const liveIds = new Set(liveVideos.map((v) => v.id));
-            const mergedToSave = mergedAll.filter((v) => liveIds.has(v.id));
-            if (mergedToSave.length) {
-              await saveVideoMetricsSnapshots(
-                account.account_id,
-                account.owner_id,
-                mergedToSave,
-              );
-            }
-            const overview = after
-              ? null
-              : await readAccountOverview(c.graph_id, read).catch(() => null);
-            const followersHistory = overview?.profile
-              ? await recordFollowerSnapshot(
-                account.owner_id,
-                account.account_id,
-                overview.profile,
-                overview.insights,
-              )
-              : !after
-              ? await loadFollowersHistory(account.owner_id, account.account_id)
-              : undefined;
-            const mergedVideos = after ? mergedToSave : mergedAll;
-            const isComplete = complete ||
-              (!after && mergedVideos.length >= publishedMediaIds.size);
-            const entry = {
-              account_id: account.account_id,
-              shared: true,
-              videos: mergedVideos,
-              complete: isComplete,
-              nextCursor: isComplete ? null : (cursor ?? null),
-              insights_error: insightsError ??
-                (overview?.insights_error === "permission_required"
-                  ? "permission_required"
-                  : null),
-              ...(overview?.profile || fallbackProfile
-                ? { profile: overview?.profile ?? fallbackProfile }
-                : {}),
-              ...(overview?.insights ? { overview: overview.insights } : {}),
-              ...(followersHistory ? { followers_history: followersHistory } : {}),
-              unavailable: false,
-            };
-            const saved = after ? {} : await saveReading(account, entry);
-            cacheSet(analyticsCache, cacheKey, { ...entry, ...saved }, ANALYTICS_CACHE_TTL_MS, 500);
-            accounts.push({ ...entry, ...saved });
-          } catch {
-            // Historical shared account is disconnected or token expired: serve cached snapshots
-            // and fall back to published job records so the owner still sees the account & Reels.
-            const followersHistory = after
-              ? undefined
-              : await loadFollowersHistory(account.owner_id, account.account_id);
-            const fallbackVideos: VideoMetric[] = cachedSnapshots.length
-              ? cachedSnapshots
-              : publishedJobs.map((j) => ({
-                id: j.media_id,
-                account_id: account.account_id,
-                caption: j.caption ?? "",
-                timestamp: j.published_at ?? "",
-                permalink: null,
-                thumbnail_url: null,
-                media_product_type: j.format === "Reel" ? "REELS" : null,
-                views: null,
-                likes: null,
-                comments: null,
-              }));
-            accounts.push({
-              account_id: account.account_id,
-              shared: true,
-              ...(fallbackProfile ? { profile: fallbackProfile } : {}),
-              ...(followersHistory ? { followers_history: followersHistory } : {}),
-              videos: fallbackVideos,
-              complete: cachedSnapshots.length >= publishedMediaIds.size &&
-                cachedSnapshots.length > 0,
-              nextCursor: null,
-              unavailable: cachedSnapshots.length === 0,
-            });
-          }
-          continue;
         }
         try {
           const { c, token } = await credential(account.account_id);
@@ -1825,7 +1665,6 @@ Deno.serve(async (req) => {
             ? (result.videos.length
               ? await loadVideoMetricsSnapshots(
                 account.account_id,
-                undefined,
                 [...freshIds],
               )
               : [])
