@@ -1,8 +1,9 @@
-# Entrada de contas em fluxos ativos
+# Entrada de contas em fluxos que já existem
 
 **Adicionar contas**, no cartão do fluxo, mostra quem pode entrar, quantos vídeos
-cada conta recebe e quando ela começa. Vale só para fluxos ativos. Quem já está no
-fluxo mantém os seus agendamentos.
+cada conta recebe e quando ela começa. Vale para fluxos ativos, pausados e concluídos;
+só o cancelado não recebe nada. Quem já está no fluxo mantém os seus agendamentos. O
+estado depois da entrada segue a regra de `flow-editing.md`.
 
 ## A fila da conta nova
 

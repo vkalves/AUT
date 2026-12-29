@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   sync: vi.fn(),
   entry: vi.fn(),
   append: vi.fn(),
+  edit: vi.fn(),
+  removeAccounts: vi.fn(),
   importReel: vi.fn(),
   deleteMedia: vi.fn(),
 }));
@@ -38,6 +40,8 @@ vi.mock("./flows-api", () => ({
   addFlowAccounts: mocks.sync,
   loadFlowEntry: mocks.entry,
   addFlowMedia: mocks.append,
+  editFlow: mocks.edit,
+  removeFlowAccounts: mocks.removeAccounts,
   savePrefs: mocks.save,
   addMedia: mocks.add,
   setMedia: mocks.setMedia,
@@ -145,8 +149,10 @@ describe("Fluxos interface", () => {
       flows:["active","paused","stopped","completed"].map(state=>({id:state,name:state,state,settings}))});
     mocks.append.mockRejectedValueOnce(new Error("A fila mudou")).mockResolvedValueOnce({added:1,queued:1,skipped:0});
     show();
-    fireEvent.click(await screen.findByRole("button",{name:"Adicionar mídias"}));
+    // Só os fluxos que ainda rodam aparecem aqui; o cancelado não recebe nada.
+    fireEvent.click((await screen.findAllByRole("button",{name:"Adicionar mídias"}))[0]);
     const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.queryByText("Quando elas saem")).toBeNull();
     expect(dialog.queryByText("Em uso")).toBeNull();
     expect(dialog.getByText("Selecionar todas (1)")).toBeInTheDocument();
     fireEvent.click(dialog.getByRole("button",{name:"Vídeo novo"}));
@@ -154,9 +160,150 @@ describe("Fluxos interface", () => {
     await dialog.findByText("A fila mudou");
     fireEvent.click(dialog.getByRole("button",{name:"Adicionar à fila (1)"}));
     await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
-    expect(mocks.append).toHaveBeenLastCalledWith("active",["new"]);
+    expect(mocks.append).toHaveBeenLastCalledWith("active",["new"],"end");
     expect(mocks.create).not.toHaveBeenCalled();
   });
+  describe("mudar um fluxo que já existe", () => {
+    const people = [{ id: "a", username: "ana" }, { id: "b", username: "bia" }, { id: "c", username: "caio" }];
+    const settings = { name: "Loja", accountIds: ["a", "b", "c"], kind: "posts", format: "Reel", mediaIds: ["old", "other"], gapMinutes: 60,
+      caption: "Oi", variations: [], repeat: "loop", startAt: null, batchSize: 500, restMinutes: 0 };
+    const video = { ...media, id: "new", url: "storage://u/video.mp4", caption: "Vídeo novo" };
+    const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const row = (account_id: string, extra = {}) => ({ account_id, shared: false, username: null, state: "ready", until: null, pending: 2,
+      posted_day: 1, failed_day: 0, last_at: inHours(-1), last_base: inHours(-1), next_base: inHours(1), ...extra });
+    const begin = async (flow: Record<string, unknown> = {}, rows = [row("a"), row("b"), row("c", { state: "reconnect" })]) => {
+      const { settings: extra, ...rest } = flow as { settings?: Record<string, unknown> };
+      mocks.load.mockResolvedValue({ media: [video], prefs: { user_id: "u", folders: [], captions: [] },
+        report: { flows: [{ id: "f", published: 9, pending: 3, review: 2 }] },
+        flows: [{ id: "f", name: "Loja", state: "active", cycle: 4, settings: { ...settings, ...extra }, ...rest }] });
+      mocks.health.mockResolvedValue({ checked_at: new Date().toISOString(), flows: { f: rows } });
+      show(people);
+      fireEvent.click(await screen.findByRole("button", { name: /^Campanhas/ }));
+    };
+    const edit = async (tab?: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      if (tab) fireEvent.click(dialog.getByRole("button", { name: tab }));
+      return dialog;
+    };
+
+    it("mostra o ritmo em palavras e o quanto falta do ciclo, não de todos eles", async () => {
+      await begin();
+      expect(await screen.findByText("a cada 1 h")).toBeInTheDocument();
+      expect(screen.getByText("50% deste ciclo")).toBeInTheDocument();
+      expect(screen.getByText("2 com falha ou sem confirmação")).toBeInTheDocument();
+    });
+
+    it("envia só o que mudou nos horários e avisa para quando a fila vai", async () => {
+      mocks.edit.mockResolvedValue({ retimed: 6, rewritten: 0, next_at: inHours(2) });
+      await begin();
+      const dialog = await edit("Horários");
+      const save = dialog.getByRole("button", { name: "Salvar" });
+      expect(save).toBeDisabled();
+      fireEvent.click(dialog.getByRole("button", { name: "4h" }));
+      expect(dialog.getByRole("status")).toHaveTextContent("6 postagens da fila passam para o novo ritmo, na mesma ordem.");
+      fireEvent.click(save);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(mocks.edit).toHaveBeenCalledWith("f", { rhythm: { schedule: "gap", gapMinutes: 240, batchSize: 500, restMinutes: 0 } });
+      expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("6 postagens mudaram de horário."));
+    });
+
+    it("não deixa salvar um horário digitado pela metade nem um intervalo curto demais", async () => {
+      await begin();
+      const dialog = await edit("Horários");
+      fireEvent.change(dialog.getByLabelText("Intervalo entre envios"), { target: { value: "0.01" } });
+      expect(dialog.getByRole("button", { name: "Salvar" })).toBeDisabled();
+      fireEvent.click(dialog.getByRole("button", { name: "Horários fixos" }));
+      expect(dialog.getByRole("button", { name: "Salvar" })).toBeEnabled();
+      fireEvent.change(dialog.getByLabelText("Novo horário"), { target: { value: "15:00" } });
+      expect(dialog.getByRole("button", { name: "Salvar" })).toBeDisabled();
+      expect(mocks.edit).not.toHaveBeenCalled();
+    });
+
+    it("abre com os horários do fluxo e não diz que mudaram", async () => {
+      await begin({ settings: { schedule: "slots", slots: ["09:00", "18:00"], timeZone: "America/Sao_Paulo", gapMinutes: 3, repeat: "once", batchSize: 4, restMinutes: 30 } });
+      const dialog = await edit("Horários");
+      expect(dialog.getByText("09:00")).toBeInTheDocument();
+      expect(dialog.getByLabelText("Fuso")).toHaveValue("America/Sao_Paulo");
+      expect(dialog.getByLabelText("Publicações por lote, por conta")).toHaveValue(4);
+      expect(dialog.getByRole("button", { name: "Salvar" })).toBeDisabled();
+      fireEvent.click(dialog.getByLabelText("Repetir campanha em loop"));
+      mocks.edit.mockRejectedValueOnce(new Error("A fila mudou"));
+      fireEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+      expect(await dialog.findByText("A fila mudou")).toBeInTheDocument();
+      expect(mocks.edit).toHaveBeenCalledWith("f", { repeat: "loop" });
+    });
+
+    it("troca nome e legendas, e esconde as legendas nos Stories", async () => {
+      mocks.edit.mockResolvedValue({ retimed: 0, rewritten: 1, next_at: null });
+      await begin();
+      const dialog = await edit("Textos");
+      fireEvent.change(dialog.getByLabelText("Nome do fluxo"), { target: { value: " Loja nova " } });
+      fireEvent.change(dialog.getByLabelText(/^Variações/), { target: { value: "Um\n---\nDois\n---\n" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(mocks.edit).toHaveBeenCalledWith("f", { name: "Loja nova", texts: { caption: "Oi", variations: ["Um", "Dois"] } });
+    });
+
+    it("não mostra legendas em um fluxo de Stories", async () => {
+      await begin({ settings: { kind: "stories" } });
+      const dialog = await edit("Nome");
+      expect(dialog.queryByLabelText("Legenda do fluxo")).toBeNull();
+    });
+
+    it("retira contas só depois de explicar o que acontece", async () => {
+      mocks.removeAccounts.mockResolvedValue({ removed: 1, cancelled: 2, moved: 0 });
+      await begin();
+      const dialog = await edit();
+      expect(await dialog.findByText("precisa reconectar")).toBeInTheDocument();
+      fireEvent.click(dialog.getByRole("button", { name: "Marcar com problema (1)" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Retirar 1 do fluxo" }));
+      expect(mocks.removeAccounts).not.toHaveBeenCalled();
+      expect(dialog.getByRole("alert")).toHaveTextContent("2 postagens que ainda sairiam são canceladas.");
+      fireEvent.click(dialog.getByRole("button", { name: "Retirar 1 conta" }));
+      await waitFor(() => expect(mocks.removeAccounts).toHaveBeenCalledWith("f", ["c"]));
+      expect(toast.success).toHaveBeenCalledWith("1 conta retirada. 2 postagens canceladas.");
+    });
+
+    it("não deixa o fluxo sem nenhuma conta", async () => {
+      await begin();
+      const dialog = await edit();
+      for (const name of ["@ana", "@bia", "@caio"]) fireEvent.click(dialog.getByRole("checkbox", { name }));
+      expect(dialog.getByRole("button", { name: "Retirar 3 do fluxo" })).toBeDisabled();
+      expect(dialog.getByRole("status")).toHaveTextContent("pelo menos uma conta");
+    });
+
+    it("deixa escolher quando as mídias novas saem", async () => {
+      mocks.append.mockResolvedValue({ added: 1, queued: 3, skipped: 0 });
+      await begin();
+      fireEvent.click(await screen.findByRole("button", { name: "Adicionar mídias" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(await dialog.findByRole("radio", { name: /No fim da fila/ })).toBeChecked();
+      fireEvent.click(dialog.getByRole("radio", { name: /Primeiro/ }));
+      fireEvent.click(dialog.getByRole("button", { name: "Vídeo novo" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Adicionar à fila (1)" }));
+      await waitFor(() => expect(mocks.append).toHaveBeenCalledWith("f", ["new"], "first"));
+    });
+
+    it.each([
+      [{ state: "paused", last_error: "no_available_media" }, /acabaram as mídias/, /volta a postar sozinho/],
+      [{ state: "paused", last_error: "no_available_accounts" }, /Reconecte uma delas/, /saem quando uma conta voltar/],
+      [{ state: "paused" }, null, /só saem quando você retomar/],
+      [{ state: "completed" }, null, /já terminou/],
+    ])("recebe mídias também quando está %j e diz o que acontece", async (flow, reason, note) => {
+      await begin(flow);
+      if (reason) expect(await screen.findByText(reason)).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("button", { name: "Adicionar mídias" }));
+      expect(within(await screen.findByRole("dialog")).getByRole("status")).toHaveTextContent(note);
+    });
+
+    it("não oferece mudanças em um fluxo cancelado", async () => {
+      await begin({ state: "stopped" });
+      expect(await screen.findByText("Cancelada")).toBeInTheDocument();
+      for (const name of ["Editar", "Adicionar mídias", "Adicionar contas"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    });
+  });
+
   it("mantém a ordem do upload e exige confirmação no painel de campanhas",async()=>{
     mocks.load.mockResolvedValue({media:[media],prefs:{user_id:"u",folders:[],captions:[]},report:null,
       flows:[{id:"f",state:"active",name:"Teste",settings:{accountIds:["a"],kind:"posts",mediaIds:["m"],gapMinutes:30}}]});
@@ -174,7 +321,7 @@ describe("Fluxos interface", () => {
     const save=await screen.findByRole("button",{name:"Adicionar à fila (2)"});
     expect(mocks.append).not.toHaveBeenCalled();
     fireEvent.click(save);
-    await waitFor(()=>expect(mocks.append).toHaveBeenCalledWith("f",["a","b"]));
+    await waitFor(()=>expect(mocks.append).toHaveBeenCalledWith("f",["a","b"],"end"));
   });
   describe("adicionar contas a um fluxo ativo", () => {
     const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -779,7 +926,7 @@ describe("Fluxos interface", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Campanhas \(1\)/ }));
     expect(screen.getByText("Reels Diários")).toBeInTheDocument();
-    expect(screen.getByText("4 publicado(s)")).toBeInTheDocument();
+    expect(screen.getByText("4 publicados")).toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Mais ações de Reels Diários" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Cancelar fluxo" }));

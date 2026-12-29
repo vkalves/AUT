@@ -20,6 +20,8 @@ Em **Instagram → Fluxos**, escolha as mídias e contas e configure:
   A legenda individual da mídia tem prioridade, seguida do sorteio da pasta,
   das variações alternadas e da legenda padrão. A campanha guarda uma cópia das
   opções da criação; editar preferências depois não muda campanhas existentes.
+  Horários, nome e legendas de uma campanha criada mudam em **Editar**
+  (`flow-editing.md`).
 - **Pausar / Retomar / Encerrar campanha**: a pausa conserva a fila. Encerrar
   cancela os envios ainda agendados e impede novos ciclos. Uma chamada de
   publicação que já foi enviada à Meta pode terminar antes da pausa efetivar.

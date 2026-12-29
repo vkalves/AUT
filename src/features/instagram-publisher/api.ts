@@ -60,7 +60,8 @@ const messages: Record<string, string> = {
   library_import_failed: "Não foi possível registrar a cópia na sua biblioteca. Tente novamente.",
   account_connection_disabled: "O administrador não liberou novas conexões para seu usuário.",
   account_limit_reached: "Você atingiu o limite de contas permitido. Solicite um aumento ao administrador.",
-  campaign_not_active: "Só é possível fazer esta alteração em um fluxo ativo.",
+  campaign_not_active: "Este fluxo não aceita mudanças agora. Se ele foi cancelado, use Reusar para criar outro.",
+  last_flow_account: "O fluxo precisa de pelo menos uma conta. Para parar tudo, pause ou cancele o fluxo.",
   flow_changed: "A fila mudou durante a inclusão. Confira a campanha e tente novamente.",
   no_split_media: "Não há vídeos suficientes na fila para dividir com mais contas. Adicione mídias ao fluxo e tente de novo.",
   invalid_campaign: "Revise o tamanho dos lotes e o descanso da campanha.",
@@ -115,6 +116,7 @@ const messages: Record<string, string> = {
   media_unavailable: "Esta mídia não está mais disponível.",
   cannot_cancel: "A postagem já está em processamento ou foi encerrada.",
   meta_190: "Token expirado ou inválido. Atualize a conexão.",
+  unknown_action: "O servidor ainda está recebendo esta novidade. Tente de novo em alguns minutos.",
   duplicate_conflict: "Este rascunho já foi agendado. Atualize a fila.",
 };
 export async function publisherRequest<T = { ok: boolean }>(

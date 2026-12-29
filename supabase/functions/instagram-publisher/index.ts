@@ -25,6 +25,7 @@ import {
 import { createBackendClient } from "../_shared/aws-backend.ts";
 import { type Draft, mediaParams, trialFormatAllowed, validate } from "./model.ts";
 import { buildFlowJobs, loopSplitOrder, type FlowInput, type LibraryMedia } from "./flow.ts";
+import { flowChanges } from "./flow-edit.ts";
 import { entryOptions, type EntrySnapshot, planEntry } from "./flow-entry.ts";
 import { drainQueue, readPages, stageJobs } from "./queue.ts";
 import { publishContainer } from "./publication.ts";
@@ -65,6 +66,8 @@ function checked<T>({ data, error }: { data: T; error: unknown }): T {
       "trial_followers_required",
       "flow_account_limit_reached",
       "invalid_trial_media",
+      "invalid_schedule",
+      "last_flow_account",
     ].includes(String(error.message))
   ) throw new Error(String(error.message));
   if (error) throw new Error("database_error");
@@ -428,21 +431,35 @@ type AppendSnapshot = {
   accounts: Record<string, { total: number; base_at: string; target_at: string }>;
 };
 
-async function appendFlowMedia(user: string, id: string, ids: string[]) {
+// A paused or finished flow also receives media and accounts: ig_extend_flow decides
+// whether it goes on. Only a cancelled one is over.
+const RECEIVES = ["active", "paused", "completed"];
+/** Nothing was saved: something changed between reading and writing, so plan again. */
+async function replan<T>(plan: () => Promise<T>, reasons: string[]): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try { return await plan(); }
+    catch (error) {
+      if (attempt === 3 || !reasons.includes((error as Error)?.message)) throw error;
+    }
+  }
+}
+
+async function appendFlowMedia(user: string, id: string, ids: string[], position: unknown) {
   const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
   if (typeof id !== "string" || !uuid.test(id)) throw new Error("invalid_flow");
   if (!Array.isArray(ids) || !ids.length || ids.some(v => typeof v !== "string" || !uuid.test(v)))
     throw new Error("invalid_media");
+  if (position !== undefined && !["first", "mixed", "end"].includes(position as string)) throw new Error("invalid_flow");
 
   const snapshot = checked(await db.rpc("ig_flow_append_snapshot", {
     p_user: user, p_id: id,
   })) as AppendSnapshot | null;
   if (!snapshot) throw new Error("invalid_flow");
-  if (snapshot.state !== "active") throw new Error("campaign_not_active");
+  if (!RECEIVES.includes(snapshot.state)) throw new Error("campaign_not_active");
   const cfg = snapshot.settings;
   const existing = new Set(cfg.mediaIds);
   const additions = [...new Set(ids)].filter(value => !existing.has(value));
-  if (!additions.length) return { added: 0, queued: 0, skipped: 0 };
+  if (!additions.length) return { added: 0, queued: 0, skipped: 0, state: snapshot.state };
 
   const input = { ...cfg, id, mediaIds: additions, gapPostDelay: true, startAt: null };
   const library = await flowLibrary(user, input);
@@ -474,10 +491,10 @@ async function appendFlowMedia(user: string, id: string, ids: string[]) {
   const jobs = buildFlowJobs(input, library, user, now, Math.random, {
     used, offsets, starts, previousTargets, splitOffset: cfg.mediaIds.length, splitOrder,
   });
-  return enqueuePlan(user, jobs, async plan => checked(await db.rpc("ig_append_flow_media", {
-    p_user: user, p_id: id,
+  return enqueuePlan(user, jobs, async plan => checked(await db.rpc("ig_extend_flow", {
+    p_user: user, p_id: id, p_accounts: null,
     p_jobs: {
-      ...plan, revision: snapshot.revision, mediaIds: additions,
+      ...plan, position, revision: snapshot.revision, mediaIds: additions,
       ...(splitOrder ? { splitOrder: [...(cfg._splitOrder ?? loopSplitOrder(id, cfg.mediaIds)), ...splitOrder] } : {}),
     },
   })));
@@ -488,7 +505,7 @@ async function flowEntry(user: string, id: unknown, owner = user) {
   if (typeof id !== "string" || !UUID.test(id)) throw new Error("invalid_flow");
   const snapshot = checked(await db.rpc("ig_flow_entry", { p_user: user, p_id: id, p_owner: owner })) as EntrySnapshot | null;
   if (!snapshot) throw new Error("invalid_flow");
-  if (snapshot.state !== "active") throw new Error("campaign_not_active");
+  if (!RECEIVES.includes(snapshot.state)) throw new Error("campaign_not_active");
   return { id, snapshot, library: await flowLibrary(user, snapshot.settings) };
 }
 /** `user` owns the flow; `owner`, the accounts. They differ when an invitation is accepted. */
@@ -507,20 +524,15 @@ async function enterFlow(
     // Without a choice, the two-hour rule decides at the moment of the entry.
     start: body.start === "next" ? "next" as const : body.start === "skip" ? "skip" as const : null,
   };
-  for (let attempt = 1; ; attempt++) {
+  return await replan(async () => {
     const { snapshot, library } = await flowEntry(user, id, owner);
     const { accepted, refused, cycles, jobs } = planEntry(snapshot, library, user, ids.map((value) => value.toLowerCase()), options);
     if (!accepted.length) return { added: 0, queued: 0, first_at: null, refused };
     const write = (plan: Record<string, unknown>) => commit(accepted, { ...plan, revision: snapshot.revision, cycles });
-    try {
-      const result = await (jobs ? enqueuePlan(user, jobs, write) : write({}));
-      return { ...result as { added: number; queued: number; first_at: string | null }, refused };
-    } catch (error) {
-      // Something changed between reading and writing (a connection, the media, another
-      // entry). Nothing was saved, so plan again with what is true now.
-      if (attempt === 3 || !["flow_changed", "account_not_connected", "media_already_used"].includes((error as Error)?.message)) throw error;
-    }
-  }
+    const result = await (jobs ? enqueuePlan(user, jobs, write) : write({}));
+    return { ...result as { added: number; queued: number; first_at: string | null }, refused };
+    // A connection, the media or another entry may change in the meantime.
+  }, ["flow_changed", "account_not_connected", "media_already_used"]);
 }
 
 async function advanceCampaigns(deadline: number) {
@@ -2078,7 +2090,7 @@ Deno.serve(async (req) => {
         }))));
     }
     if (body.action === "add_flow_media") {
-      return reply(await appendFlowMedia(user.id, body.id, body.media_ids));
+      return reply(await replan(() => appendFlowMedia(user.id, body.id, body.media_ids, body.position), ["flow_changed", "media_already_used"]));
     }
     if (body.action === "flow_entry_options") {
       const { snapshot, library } = await flowEntry(user.id, body.id);
@@ -2086,9 +2098,24 @@ Deno.serve(async (req) => {
     }
     if (body.action === "add_flow_accounts") {
       return reply(await enterFlow(user.id, body.id, user.id, body,
-        async (accounts, plan) => checked(await db.rpc("ig_enter_flow", {
-          p_user: user.id, p_id: body.id, p_owner: user.id, p_accounts: accounts, p_jobs: plan,
+        async (accounts, plan) => checked(await db.rpc("ig_extend_flow", {
+          p_user: user.id, p_id: body.id, p_accounts: accounts, p_jobs: plan,
         }))));
+    }
+    if (body.action === "edit_flow") {
+      if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Error("invalid_flow");
+      return reply(checked(await db.rpc("ig_edit_flow", {
+        p_user: user.id, p_id: body.id, p_changes: flowChanges(body.changes),
+      })));
+    }
+    if (body.action === "remove_flow_accounts") {
+      if (typeof body.id !== "string" || !UUID.test(body.id)) throw new Error("invalid_flow");
+      const ids = body.account_ids;
+      if (!Array.isArray(ids) || !ids.length || ids.some((value) => typeof value !== "string" || !UUID.test(value)))
+        throw new Error("invalid_accounts");
+      return reply(checked(await db.rpc("ig_remove_flow_accounts", {
+        p_user: user.id, p_id: body.id, p_accounts: ids,
+      })));
     }
     if (body.action === "create_flow") {
       const rawInput = body.flow as FlowInput;

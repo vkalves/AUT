@@ -42,6 +42,7 @@ import {
   Trash2,
   UserPlus,
   MoreHorizontal,
+  Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -80,11 +81,14 @@ import { ALL_FOLDERS, countLabel, dragHasFiles, mediaFolderNames, startMediaDrag
 import { readDestination, writeDestination } from "@/features/media-download/extension";
 import { FlowHealthPanel } from "./FlowHealthPanel";
 import { useFlowHealth } from "./flow-health";
+import { useRhythm } from "./flow-rhythm";
+import { count, editable, receives, rhythmLabel, stoppedReason } from "./flow-summary";
+import { EditFlowDialog } from "./EditFlowDialog";
+import { RestFields, RhythmFields, selectField } from "./RhythmFields";
 import type { Connection } from "./api";
 import type { Post } from "./model";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
 import {
-  isValidTimeZone,
   parseSlots,
   flowStartMs,
   slotInstants,
@@ -118,9 +122,6 @@ type CaptionTool =
   | "variations"
   | "folders"
   | "cover";
-
-const selectField =
-  "h-8 rounded-[8px] border border-border bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 // Reels Teste is restricted to accounts that already crossed 200 followers.
 const TRIAL_MIN_FOLLOWERS = 200;
@@ -225,6 +226,7 @@ export default function Flows({
   const [chosenFolder, setFolder] = useState(ALL_FOLDERS);
   const [folderTask, setFolderTask] = useState<FolderTask | null>(null);
   const [appendId, setAppendId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
   const [entryId, setEntryId] = useState<string | null>(null);
   /** Cancelling or deleting flows cannot be undone, so it waits for this answer. */
   const [confirmation, setConfirmation] = useState<{
@@ -240,27 +242,7 @@ export default function Flows({
   const [name, setName] = useState("");
   const [when, setWhen] = useState<"now" | "schedule">("now");
   const [start, setStart] = useState("");
-  const [scheduleMode, setScheduleMode] = useState<"gap" | "slots">("gap");
-  const [gap, setGap] = useState(1);
-  const [unit, setUnit] = useState(60);
-  const [slotDraft, setSlotDraft] = useState("09:00\n12:30\n18:00\n21:00");
-  const [slotTime, setSlotTime] = useState("");
-  const [timeZone, setTimeZone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
-
-  const supportedValuesOf = (
-    Intl as typeof Intl & {
-      supportedValuesOf?: (key: "timeZone") => string[];
-    }
-  ).supportedValuesOf;
-  const zones = useMemo(
-    () =>
-      supportedValuesOf
-        ? [...new Set(["UTC", timeZone, ...supportedValuesOf("timeZone")])].sort()
-        : [timeZone],
-    [supportedValuesOf, timeZone],
-  );
+  const rhythm = useRhythm();
 
   const [distribution, setDistribution] = useState<"all" | "split">("all");
   const [random, setRandom] = useState(true);
@@ -269,9 +251,6 @@ export default function Flows({
   const [trialGraduation, setTrialGraduation] = useState<"MANUAL" | "SS_PERFORMANCE">("MANUAL");
   const [repeat, setRepeat] = useState<"once" | "loop">("once");
   const [avoidReuse, setAvoidReuse] = useState(false);
-  const [batchRest, setBatchRest] = useState(false);
-  const [batchSize, setBatchSize] = useState(3);
-  const [restMinutes, setRestMinutes] = useState(20);
 
   // Legendas e recursos opcionais (apenas 1 subpainel aberto por vez)
   const [caption, setCaption] = useState("");
@@ -364,6 +343,7 @@ export default function Flows({
   const accountsView = useOpenFolders(eligibleFolderGroups);
   const appendFlow = flows.find(flow => flow.id === appendId);
   const entryFlow = flows.find(flow => flow.id === entryId);
+  const editFlow = flows.find(flow => flow.id === editId);
 
   const folderNames = useMemo(() => mediaFolderNames(prefs?.folders ?? [], media), [prefs?.folders, media]);
   const folderSummary = useMemo(
@@ -731,51 +711,11 @@ export default function Flows({
     if (retry.length) void enqueueUploads(retry);
   }
 
-  function readSlots(draft: string) {
-    return draft
-      .split(/[\n,;]+/)
-      .map((slot) => slot.trim())
-      .filter(Boolean);
-  }
-
-  function normalizedSlots(draft: string) {
-    return parseSlots(readSlots(draft)).map(
-      (minutes) =>
-        `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
-    );
-  }
-
-  const parsedSlotTags = readSlots(slotDraft);
-  const slotWarning = scheduleMode !== "slots" ? "" : slotTime
-    ? "Clique em Adicionar para incluir o horário digitado ou limpe o campo."
-    : (() => {
-      try {
-        parseSlots(parsedSlotTags);
-        return "";
-      } catch {
-        return "Informe de 1 a 24 horários HH:MM, sem repetir e com pelo menos 3 minutos entre eles.";
-      }
-    })();
-
-  function addSlotChip(value: string) {
-    const clean = value.trim();
-    if (!clean) return;
-    const next = [...new Set([...parsedSlotTags, clean])].sort();
-    setSlotDraft(next.join("\n"));
-    setSlotTime("");
-  }
-
-  function removeSlotChip(value: string) {
-    const next = parsedSlotTags.filter((item) => item !== value);
-    setSlotDraft(next.join("\n"));
-  }
-
   function reuseFlow(flow: Flow) {
     const s = flow.settings;
     const targetKind = s.kind === "stories" ? "stories" : "posts";
     setKind(targetKind);
     setFolder(ALL_FOLDERS);
-    setSlotTime("");
     setFolderDrafts(Object.fromEntries(Object.entries(s.folderCaptions ?? {})
       .map(([folder, captions]) => [folder, captions.join("\n---\n")])));
     setName(flow.name || "");
@@ -795,30 +735,8 @@ export default function Flows({
     setCaption(s.caption ?? "");
     setVariations((s.variations ?? []).join("\n---\n"));
 
-    if (s.schedule === "slots" && s.slots?.length) {
-      setScheduleMode("slots");
-      setSlotDraft(s.slots.join("\n"));
-      if (s.timeZone) setTimeZone(s.timeZone);
-    } else {
-      setScheduleMode("gap");
-      if (s.gapMinutes && s.gapMinutes >= 60 && s.gapMinutes % 60 === 0) {
-        setUnit(60);
-        setGap(s.gapMinutes / 60);
-      } else {
-        setUnit(1);
-        setGap(s.gapMinutes || 60);
-      }
-    }
-
+    rhythm.load(s);
     setRepeat(s.repeat ?? "once");
-    const hasRest = Boolean(
-      s.restMinutes && s.restMinutes > 0 && s.batchSize && s.batchSize <= 500,
-    );
-    setBatchRest(hasRest);
-    if (hasRest) {
-      setBatchSize(s.batchSize ?? 3);
-      setRestMinutes(s.restMinutes ?? 20);
-    }
     setAvoidReuse(s.avoidReuse ?? false);
     setCoverId(media.find(m => m.id === s.coverId && m.kind === "cover")?.id ?? null);
     setWhen("now");
@@ -829,7 +747,7 @@ export default function Flows({
     toast.success("Configurações carregadas no editor.");
   }
 
-  const startMs = flowStartMs(start, scheduleMode === "slots" ? timeZone : undefined);
+  const startMs = flowStartMs(start, rhythm.mode === "slots" ? rhythm.timeZone : undefined);
 
   function submit() {
     unlockAudio();
@@ -858,21 +776,7 @@ export default function Flows({
       const reelCover = kind === "posts" && videoCount ? coverId : null;
       if (reelCover && !media.some(m => m.id === reelCover && m.kind === "cover"))
         throw new Error("A capa selecionada não está mais disponível. Revise a capa do Reel.");
-      let slotList: string[] | null = null;
-      if (scheduleMode === "slots") {
-        if (slotWarning) throw new Error(slotWarning);
-        try {
-          slotList = normalizedSlots(slotDraft);
-        } catch {
-          throw new Error(
-            "Informe de 1 a 24 horários HH:MM, sem repetir e com pelo menos 3 minutos entre eles.",
-          );
-        }
-        if (!isValidTimeZone(timeZone))
-          throw new Error("Escolha um fuso horário válido.");
-      } else if (gap * unit < 3 || !Number.isFinite(gap * unit)) {
-        throw new Error("O intervalo mínimo é de 3 minutos.");
-      }
+      const { schedule, ...pace } = rhythm.read();
       if (when === "schedule" && (!Number.isFinite(startMs) || startMs <= Date.now()))
         throw new Error("Escolha uma data futura.");
       const selectedFolders = new Set(picked.map(item => item.folder));
@@ -881,7 +785,6 @@ export default function Flows({
         name,
         accountIds: available,
         mediaIds: picked.map((m) => m.id),
-        gapMinutes: scheduleMode === "slots" ? 3 : gap * unit,
         gapPostDelay: true,
         random,
         distribution,
@@ -895,12 +798,10 @@ export default function Flows({
         startAt: when === "schedule" ? new Date(startMs).toISOString() : null,
         coverId: reelCover,
         ...(isTrialFlow ? { trialReels: true, trialGraduation } : {}),
-        ...(slotList
-          ? { schedule: "slots" as const, slots: slotList, timeZone }
-          : {}),
+        gapMinutes: 3,
+        ...pace,
+        ...(schedule === "slots" ? { schedule } : {}),
         repeat,
-        batchSize: batchRest ? batchSize : 500,
-        restMinutes: batchRest ? restMinutes : 0,
         avoidReuse,
         folderCaptions: Object.fromEntries(Object.entries(folderPools)
           .filter(([folder, captions]) => selectedFolders.has(folder) && captions.length > 0)),
@@ -920,7 +821,7 @@ export default function Flows({
   }
 
   function nextSlotPreview() {
-    if (scheduleMode !== "slots" || !picked.length) return [];
+    if (rhythm.mode !== "slots" || !picked.length) return [];
     try {
       const now = Date.now();
       const from = when === "schedule" ? startMs : now + 1;
@@ -928,13 +829,13 @@ export default function Flows({
       return slotInstants(
         Math.min(3, picked.length),
         from,
-        parseSlots(readSlots(slotDraft)),
-        timeZone,
+        parseSlots(rhythm.slots),
+        rhythm.timeZone,
         {
-          batch: batchRest ? batchSize : 500,
-          restMs: batchRest ? restMinutes * 60000 : 0,
+          batch: rhythm.rests ? rhythm.batchSize : 500,
+          restMs: rhythm.rests ? rhythm.restMinutes * 60000 : 0,
         },
-      ).map((ms) => new Date(ms).toLocaleString("pt-BR", { timeZone }));
+      ).map((ms) => new Date(ms).toLocaleString("pt-BR", { timeZone: rhythm.timeZone }));
     } catch {
       return [];
     }
@@ -1061,7 +962,7 @@ export default function Flows({
     );
 
   function appendButtons(flow: Flow) {
-    if (flow.state !== "active") return null;
+    if (!receives(flow)) return null;
     return <>
       <Button size="sm" variant="outline" disabled={busy || uploadInProgress}
         className="h-8 text-xs" aria-label="Adicionar mídias" onClick={() => setAppendId(flow.id)}>
@@ -1085,10 +986,10 @@ export default function Flows({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {state === "paused" && (
-            <DropdownMenuItem disabled>
-              <UserPlus size={14} aria-hidden="true" />
-              Retome para adicionar contas ou mídias
+          {editable(flow) && (
+            <DropdownMenuItem onSelect={() => setEditId(flow.id)}>
+              <Pencil size={14} aria-hidden="true" />
+              Editar fluxo
             </DropdownMenuItem>
           )}
           {state === "active" && (
@@ -1154,6 +1055,14 @@ export default function Flows({
       {entryFlow && user && <AddFlowAccountsDialog key={entryFlow.id} flow={entryFlow} userId={user.id}
         accounts={accounts} accountMeta={accountMeta} accountFolders={accountFolders}
         onClose={() => setEntryId(null)}
+        onChanged={() => {
+          void query.refetch();
+          void onCreated();
+        }}
+      />}
+      {editFlow && user && <EditFlowDialog key={editFlow.id} flow={editFlow} userId={user.id} accounts={accounts}
+        onClose={() => setEditId(null)}
+        onAddAccounts={() => { setEditId(null); setEntryId(editFlow.id); }}
         onChanged={() => {
           void query.refetch();
           void onCreated();
@@ -2226,169 +2135,9 @@ export default function Flows({
 
             {/* SEÇÃO 2: Programação (Cadência) */}
             <div className="ig-composer-section space-y-3">
-              <fieldset className="border-0 p-0 m-0">
-                <legend className="ig-section-label mb-1.5">Cadência</legend>
-                <div className="ig-segmented-full">
-                  <button
-                    type="button"
-                    aria-pressed={scheduleMode === "gap"}
-                    onClick={() => setScheduleMode("gap")}
-                  >
-                    Intervalo (GAP)
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={scheduleMode === "slots"}
-                    onClick={() => setScheduleMode("slots")}
-                  >
-                    Horários fixos
-                  </button>
-                </div>
-              </fieldset>
-
-              {scheduleMode === "gap" ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Label
-                      htmlFor="flow-gap"
-                      className="text-xs text-muted-foreground"
-                    >
-                      Intervalo entre envios
-                    </Label>
-                    <div className="flex items-center gap-1.5">
-                      <Input
-                        id="flow-gap"
-                        type="number"
-                        min={unit === 60 ? 0.05 : 3}
-                        step="any"
-                        value={gap}
-                        onChange={(e) => setGap(Number(e.target.value))}
-                        className="h-8 w-20 text-xs tabular-nums"
-                      />
-                      <select
-                        className={selectField}
-                        aria-label="Unidade do intervalo"
-                        value={unit}
-                        onChange={(e) => setUnit(Number(e.target.value))}
-                      >
-                        <option value={60}>horas</option>
-                        <option value={1}>minutos</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      [
-                        ["15m", 15, 1],
-                        ["30m", 30, 1],
-                        ["1h", 1, 60],
-                        ["2h", 2, 60],
-                        ["4h", 4, 60],
-                        ["6h", 6, 60],
-                        ["12h", 12, 60],
-                      ] as const
-                    ).map(([label, g, u]) => {
-                      const active = gap === g && unit === u;
-                      return (
-                        <button
-                          key={label}
-                          type="button"
-                          aria-pressed={active}
-                          className={`ig-preset-pill ${active ? "is-active" : ""}`}
-                          onClick={() => {
-                            setGap(g);
-                            setUnit(u);
-                          }}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      Horários do dia ({parsedSlotTags.length})
-                    </span>
-                  </div>
-
-                  <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {parsedSlotTags.map((slot) => (
-                          <span key={slot} className="ig-slot-chip">
-                            <span>{slot}</span>
-                            <button
-                              type="button"
-                              aria-label={`Remover horário ${slot}`}
-                              onClick={() => removeSlotChip(slot)}
-                            >
-                              <X size={11} />
-                            </button>
-                          </span>
-                        ))}
-
-                        <div className="inline-flex items-center gap-1">
-                          <Input
-                            type="time"
-                            aria-label="Novo horário"
-                            value={slotTime}
-                            onChange={(e) => setSlotTime(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                addSlotChip(slotTime);
-                              }
-                            }}
-                            className="h-7 w-28 px-2 text-xs"
-                          />
-                          <button
-                            type="button"
-                            disabled={!slotTime}
-                            onClick={() => addSlotChip(slotTime)}
-                            className="ig-preset-pill h-7 inline-flex items-center gap-1"
-                          >
-                            <Plus size={11} /> Adicionar
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div className="flex items-center gap-2">
-                      <Label
-                        htmlFor="flow-zone"
-                        className="text-[11px] text-muted-foreground"
-                      >
-                        Fuso
-                      </Label>
-                      <select
-                        id="flow-zone"
-                        className={`${selectField} max-w-[190px] h-7 text-[11px]`}
-                        value={timeZone}
-                        onChange={(e) => setTimeZone(e.target.value)}
-                      >
-                        {zones.map((zone) => (
-                          <option key={zone} value={zone}>
-                            {zone}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <span
-                      aria-live="polite"
-                      className="text-[11px] tabular-nums text-muted-foreground"
-                    >
-                      {slotWarning || (slotPreview.length
-                        ? `Próximo: ${slotPreview[0]} (+1 a 15 min)`
-                        : picked.length ? "Verifique a data de início e o fuso." : "Selecione mídias para prévia")}
-                    </span>
-                  </div>
-                </div>
-              )}
+              <RhythmFields rhythm={rhythm} preview={slotPreview.length
+                ? `Próximo: ${slotPreview[0]} (+1 a 15 min)`
+                : picked.length ? "Verifique a data de início e o fuso." : "Selecione mídias para prévia"} />
 
               <p className="text-xs text-muted-foreground">
                 Cada postagem sai de 1 a 15 minutos depois. Se perder a janela, vai para o próximo horário.
@@ -2500,54 +2249,7 @@ export default function Flows({
 
                 {avoidReuse && <p id="flow-reuse-help" className="pl-3 text-[11px] text-muted-foreground">Desmarque para reutilizá-las neste fluxo.</p>}
 
-                <label className="ig-check-row">
-                  <input
-                    type="checkbox"
-                    checked={batchRest}
-                    disabled={busy}
-                    onChange={(e) => setBatchRest(e.target.checked)}
-                  />
-                  <span>Descansar entre lotes</span>
-                </label>
-
-                {batchRest && (
-                  <div className="ig-flow-grid pt-1.5 pl-6">
-                    <div>
-                      <Label
-                        htmlFor="flow-batch-size"
-                        className="text-[11px] text-muted-foreground"
-                      >
-                        Publicações por lote, por conta
-                      </Label>
-                      <Input
-                        id="flow-batch-size"
-                        type="number"
-                        min={1}
-                        max={500}
-                        value={batchSize}
-                        onChange={(e) => setBatchSize(Number(e.target.value))}
-                        className="mt-1 h-8 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <Label
-                        htmlFor="flow-rest"
-                        className="text-[11px] text-muted-foreground"
-                      >
-                        Descanso extra entre lotes (minutos)
-                      </Label>
-                      <Input
-                        id="flow-rest"
-                        type="number"
-                        min={0}
-                        max={10080}
-                        value={restMinutes}
-                        onChange={(e) => setRestMinutes(Number(e.target.value))}
-                        className="mt-1 h-8 text-xs"
-                      />
-                    </div>
-                  </div>
-                )}
+                <RestFields rhythm={rhythm} disabled={busy} />
               </fieldset>
             </div>
 
@@ -2863,7 +2565,7 @@ export default function Flows({
               {when === "schedule" && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Label htmlFor="flow-start" className="text-xs text-muted-foreground">
-                    Início do fluxo{scheduleMode === "slots" ? ` (${timeZone})` : ""}
+                    Início do fluxo{rhythm.mode === "slots" ? ` (${rhythm.timeZone})` : ""}
                   </Label>
                   <Input
                     id="flow-start"
@@ -2884,9 +2586,9 @@ export default function Flows({
                   {total} publicação(ões)
                 </span>
                 <span className="text-[11px] text-muted-foreground">
-                  {scheduleMode === "slots"
-                    ? `${parsedSlotTags.length} horário(s)/dia`
-                    : `GAP ${gap}${unit === 60 ? "h" : "min"}`}
+                  {rhythm.mode === "slots"
+                    ? `${rhythm.slots.length} horário(s)/dia`
+                    : `GAP ${rhythm.gap}${rhythm.unit === 60 ? "h" : "min"}`}
                 </span>
               </div>
 
@@ -2897,16 +2599,8 @@ export default function Flows({
                   uploadInProgress ||
                   !picked.length ||
                   !available.length ||
-                  (scheduleMode === "gap"
-                    ? gap * unit < 3 || !Number.isFinite(gap * unit)
-                    : Boolean(slotWarning) || slotPreview.length === 0) ||
-                  (batchRest &&
-                    (!Number.isInteger(batchSize) ||
-                      batchSize < 1 ||
-                      batchSize > 500 ||
-                      !Number.isFinite(restMinutes) ||
-                      restMinutes < 0 ||
-                      restMinutes > 10080))
+                  rhythm.invalid ||
+                  (rhythm.mode === "slots" && slotPreview.length === 0)
                 }
                 onClick={submit}
               >
@@ -3079,10 +2773,14 @@ export default function Flows({
             <div className="divide-y divide-border border-t border-border">
               {filteredFlows.map((flow) => {
                 const { published: done, pending, review } = counts.get(flow.id) ?? emptyCounts;
-                const pct = Math.min(
-                  100,
-                  Math.round((done / (done + pending || 1)) * 100),
-                );
+                const loop = flow.settings.repeat === "loop";
+                const members = flow.settings.accountIds.length;
+                // A loop never ends: what matters is how much of this cycle is done.
+                const cycle = flow.settings.mediaIds.length * (flow.settings.distribution === "split" ? 1 : members);
+                const pct = Math.max(0, Math.min(100, Math.round(
+                  (loop ? 1 - pending / (cycle || 1) : done / (done + pending || 1)) * 100,
+                )));
+                const stopped = stoppedReason(flow);
                 const state = flow.state || "active";
                 const stateLabel = {
                   active: "Ativa",
@@ -3112,41 +2810,31 @@ export default function Flows({
                                 : "Reels Teste (manual)"
                               : "Posts"}{" "}
                           ·{" "}
-                          {flow.settings.repeat === "loop"
+                          {loop
                             ? `Loop (ciclo ${flow.cycle || 1})`
                             : "Ciclo único"}
                         </span>
                       </div>
 
-                      {flow.last_error && (
-                        <p role="status" className="text-xs text-warning">
-                          {flow.last_error === "no_available_accounts"
-                            ? "Nenhuma conta disponível para publicar neste fluxo."
-                            : flow.last_error === "no_available_media"
-                              ? "Nenhuma mídia disponível para continuar neste fluxo."
-                              : "Não foi possível preparar o próximo ciclo. As tentativas anteriores estão registradas na fila."}
-                        </p>
-                      )}
+                      {stopped && <p role="status" className="text-xs text-warning">{stopped}</p>}
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                        <span>{flow.settings.accountIds.length} conta(s)</span>
+                        <span>{count(members, "conta", "contas")}</span>
                         <span>·</span>
-                        <span>{done} publicado(s)</span>
+                        <span>{count(done, "publicado", "publicados")}</span>
                         <span>·</span>
                         <span>{pending.toLocaleString("pt-BR")} na fila</span>
                         {review > 0 && (
                           <>
                             <span>·</span>
                             <span className="text-warning">
-                              {review} item(ns) ignorado(s) após erro ou falta de confirmação
+                              {review.toLocaleString("pt-BR")} com falha ou sem confirmação
                             </span>
                           </>
                         )}
                         <span>·</span>
                         <span>
-                          {flow.settings.schedule === "slots"
-                            ? `Horários: ${flow.settings.slots?.join(", ")}`
-                            : `GAP ${flow.settings.gapMinutes} min`}
+                          {rhythmLabel(flow.settings)}
                         </span>
                       </div>
 
@@ -3158,13 +2846,18 @@ export default function Flows({
                           />
                         </div>
                         <span className="text-[11px] tabular-nums text-muted-foreground">
-                          {pct}%
+                          {pct}%{loop ? " deste ciclo" : ""}
                         </span>
                       </div>
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {appendButtons(flow)}
+                      {editable(flow) && (
+                        <Button size="sm" variant="outline" disabled={busy} className="h-8 text-xs" onClick={() => setEditId(flow.id)}>
+                          <Pencil size={13} className="mr-1.5" aria-hidden="true" />Editar
+                        </Button>
+                      )}
                       {["active", "paused"].includes(state) && (
                         <Button
                           size="sm"
