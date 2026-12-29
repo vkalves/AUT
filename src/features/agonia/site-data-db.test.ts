@@ -214,3 +214,42 @@ describe("métricas guardadas", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("contas de outras pessoas", () => {
+  const list = async (user = owner) => {
+    vi.resetModules();
+    const publisher = await flowWorkerHarness(db, user);
+    const metrics = await publisher.request({ action: "analytics", list_only: true }) as Reply;
+    const today = await publisher.request({ action: "published_today", timezone: "UTC" }) as Reply;
+    const ids = metrics.accounts.map((item: Reply) => item.account_id).sort();
+    expect(today.accounts.map((item: Reply) => item.account_id).sort()).toEqual(ids);
+    return { ids, shared: metrics.accounts.filter((item: Reply) => item.shared).map((item: Reply) => item.account_id), publisher };
+  };
+  const state = (value: string) => db.query("update ig_flows set state=$2 where id=$1", [flow, value]);
+  const reconnect = (value: boolean) => db.query("update ig_publisher_connections set reconnect_required=$2 where account_id=$1", [foreign, value]);
+
+  it("só aparecem enquanto estão em um fluxo aberto da pessoa, e somem quando saem", async () => {
+    await db.query("insert into ig_flow_shared_accounts(flow_id,account_id,account_owner) values($1,$2,$3)", [flow, foreign, other]);
+    await db.query("insert into ig_publication_jobs(id,user_id,account_id,shared_account_owner,caption,format,media_urls,scheduled_at,flow_id,status,published_at,media_id) values(gen_random_uuid(),$1::uuid,$2,$3,'','Reel',array['storage://'||$1::text||'/v.mp4'],now(),$4,'published',now(),'m1')", [owner, foreign, other, flow]);
+    expect((await list()).shared).toEqual([foreign]);
+    await state("paused");
+    expect((await list()).shared).toEqual([foreign]);
+    await state("completed");
+    expect((await list()).ids).toEqual([near, far]);
+    await state("active");
+    await reconnect(true);
+    expect((await list()).ids).toEqual([near, far]);
+    await reconnect(false);
+    expect((await list()).shared).toEqual([foreign]);
+
+    // The post they published stays in the history, but the account leaves the dashboard.
+    await db.query("delete from ig_flow_shared_accounts where account_id=$1", [foreign]);
+    const gone = await list();
+    expect(gone.ids).toEqual([near, far]);
+    expect((await gone.publisher.request({ action: "analytics", account_id: foreign }) as Reply).accounts).toEqual([]);
+    expect((await gone.publisher.request({ action: "analytics", saved: [foreign] }) as Reply).accounts).toEqual([]);
+    expect((await db.query("select 1 from ig_publication_jobs where account_id=$1 and status='published'", [foreign])).rows).toHaveLength(1);
+    // Whoever owns the account keeps seeing it.
+    expect((await list(other)).ids).toEqual([foreign]);
+  });
+});

@@ -11,7 +11,7 @@ const migrationSql = readFileSync(
   "utf8",
 );
 
-describe("video metrics snapshots & historical shared accounts migration", () => {
+describe("video metrics snapshots migration", () => {
   let db: PGlite;
 
   beforeAll(async () => {
@@ -50,59 +50,6 @@ describe("video metrics snapshots & historical shared accounts migration", () =>
     await db.exec(
       "truncate public.ig_video_metrics_snapshots, public.ig_publication_jobs, public.ig_flow_shared_accounts, public.ig_flows cascade",
     );
-  });
-
-  it("lists both active and historical shared accounts for a flow owner, deduplicated with active winning", async () => {
-    const owner = "11111111-1111-1111-1111-111111111111";
-    const otherOwner = "22222222-2222-2222-2222-222222222222";
-    const guest1 = "33333333-3333-3333-3333-333333333333";
-    const guest2 = "44444444-4444-4444-4444-444444444444";
-    const flowActive = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-    const accActive = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
-    const accBoth = "cccccccc-cccc-cccc-cccc-cccccccccccc";
-    const accHistorical = "dddddddd-dddd-dddd-dddd-dddddddddddd";
-    const accCancelledOnly = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
-    const accForeign = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-
-    await db.query("insert into public.ig_flows(id, user_id) values($1, $2)", [
-      flowActive,
-      owner,
-    ]);
-    await db.query(
-      "insert into public.ig_flow_shared_accounts(flow_id, account_id, account_owner) values($1,$2,$3),($1,$4,$3)",
-      [flowActive, accActive, guest1, accBoth],
-    );
-    await db.query(
-      `insert into public.ig_publication_jobs(user_id, account_id, shared_account_owner, status, media_id) values
-        ($1, $2, $3, 'published', 'm-both'),
-        ($1, $4, $5, 'published', 'm-hist-1'),
-        ($1, $4, $5, 'published', 'm-hist-2'),
-        ($1, $6, $5, 'cancelled', null),
-        ($7, $8, $5, 'published', 'm-foreign')`,
-      [
-        owner,
-        accBoth,
-        guest1,
-        accHistorical,
-        guest2,
-        accCancelledOnly,
-        otherOwner,
-        accForeign,
-      ],
-    );
-
-    const res = await db.query<{
-      result: { account_id: string; account_owner: string; active: boolean }[];
-    }>("select public.ig_list_owner_shared_accounts($1) as result", [owner]);
-
-    const rows = res.rows[0].result.sort((a, b) =>
-      a.account_id.localeCompare(b.account_id)
-    );
-    expect(rows).toEqual([
-      { account_id: accActive, account_owner: guest1, active: true },
-      { account_id: accBoth, account_owner: guest1, active: true },
-      { account_id: accHistorical, account_owner: guest2, active: false },
-    ]);
   });
 
   it("persists and updates video metrics snapshots idempotently on (account_id, media_id)", async () => {

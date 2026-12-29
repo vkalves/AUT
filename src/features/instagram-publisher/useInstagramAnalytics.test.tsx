@@ -343,3 +343,18 @@ it("shows what the server keeps, asks Instagram only for the accounts it wants, 
   expect(asked).toEqual([{ list_only: true }]);
   expect(again.accounts[0].videos[0].views).toBe(10);
 });
+
+it("never lists another person's account that has nothing to show", async () => {
+  const partials: string[][] = [];
+  request.mockImplementation(async (_action: string, values: { list_only?: boolean; account_id?: string }) => {
+    if (values.list_only) return { metadata_only: true, checked_at: "2026-12-29T10:00:00Z", accounts: ["own", "gone", "guest"].map((id) => ({ account_id: id, shared: id !== "own", videos: [], complete: false, unavailable: false })) };
+    // A server from before the change still sends accounts that left the flow.
+    if (values.account_id === "gone") return { checked_at: "", accounts: [{ account_id: "gone", shared: true, profile: { username: "desconhecida" }, videos: [], complete: false, unavailable: true }] };
+    if (values.account_id === "own") throw new Error("offline");
+    return { checked_at: "", accounts: [{ account_id: "guest", shared: true, profile: { username: "parceira" }, videos: [], complete: true, unavailable: false }] };
+  });
+  const report = await fetchAnalyticsReport(false, (partial) => partials.push(partial.accounts.map((account) => account.account_id)));
+  expect(report.accounts.map((account) => account.account_id)).toEqual(["own", "guest"]);
+  expect(report.accounts[0].unavailable).toBe(true);
+  expect(partials.flat()).not.toContain("gone");
+});

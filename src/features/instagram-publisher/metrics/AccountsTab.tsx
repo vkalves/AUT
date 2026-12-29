@@ -275,7 +275,7 @@ export function AccountsTab({ accounts, allAccounts, known, controls, name, onOp
                       <button type="button" aria-label={`Ver detalhes de ${name(item.account_id)}`} onClick={() => onOpen(item.account_id)}>
                         {name(item.account_id)}
                       </button>
-                      {item.shared && <span className="mx-tag">Compartilhada</span>}
+                      {item.shared && <span className="mx-tag" title="Conta de outra pessoa que está postando em um fluxo seu">Compartilhada</span>}
                     </div>
                   </td>
                   <td className="is-muted">{item.folder || "Sem pasta"}</td>
@@ -328,7 +328,7 @@ export function AccountsTab({ accounts, allAccounts, known, controls, name, onOp
                   <div>
                     <strong>
                       {name(item.account_id)}
-                      {item.shared && <span className="mx-tag">Compartilhada</span>}
+                      {item.shared && <span className="mx-tag" title="Conta de outra pessoa que está postando em um fluxo seu">Compartilhada</span>}
                     </strong>
                     <small>
                       {item.folder || "Sem pasta"}
