@@ -511,11 +511,39 @@ export async function addFlowMedia(id: string, mediaIds: string[]) {
     throw new Error("Não foi possível confirmar a inclusão. Confira a fila antes de tentar novamente.");
   return result;
 }
-export async function addFlowAccounts(id: string, accountIds: string[]) {
-  const result = await publisherRequest<{ added: number; queued: number }>("add_flow_accounts", { id, account_ids: accountIds });
+export type EntryAccountState =
+  | "ready" | "in_flow" | "disconnected" | "paused" | "permissions"
+  | "reconnect" | "unavailable" | "followers" | "no_media";
+/** Who can join an active flow, when and with how many videos. */
+export type FlowEntry = {
+  split: boolean;
+  loop: boolean;
+  time_zone: string | null;
+  times: { skip: string; next: string };
+  videos: { all: number; remaining: number };
+  movable: number;
+  accounts: { id: string; username: string; state: EntryAccountState; all: number; remaining: number }[];
+};
+export async function loadFlowEntry(id: string) {
+  const entry = await publisherRequest<FlowEntry>("flow_entry_options", { id });
+  if (!Array.isArray(entry?.accounts) || !entry.times || !entry.videos)
+    throw new Error("Não foi possível carregar as contas deste fluxo.");
+  return entry;
+}
+export async function addFlowAccounts(
+  id: string,
+  accountIds: string[],
+  options: { media?: "all" | "remaining"; start?: "skip" | "next" } = {},
+) {
+  const result = await publisherRequest<{
+    added: number;
+    queued: number;
+    first_at: string | null;
+    refused: { id: string; username: string | null; state: EntryAccountState }[];
+  }>("add_flow_accounts", { id, account_ids: accountIds, ...options });
   if (!Number.isInteger(result?.added) || !Number.isInteger(result?.queued))
-    throw new Error("Não foi possível confirmar a sincronização. Confira as contas do fluxo.");
-  return result;
+    throw new Error("Não foi possível confirmar a inclusão. Confira as contas do fluxo.");
+  return { ...result, refused: result.refused ?? [] };
 }
 export async function controlFlow(id: string, control: "pause" | "resume" | "stop") {
   const result = await publisherRequest("control_flow", { id, control });

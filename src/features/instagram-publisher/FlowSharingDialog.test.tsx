@@ -72,6 +72,22 @@ describe("FlowSharingDialog", () => {
     expect(screen.queryByRole("button",{name:/Autorizar/})).not.toBeInTheDocument();
   });
 
+  it("tells the guest which accounts stayed out while the others joined", async () => {
+    request.mockImplementation(async (action: string) => {
+      if (action === "preview_flow_invite") return { name: "Fluxo", accounts: [{ id: "a", username: "alfa" }, { id: "b", username: "beta" }] };
+      if (action === "accept_flow_invite") return { added: 1, queued: 4, refused: [{ id: "b", username: "beta", state: "reconnect" }] };
+      return [];
+    });
+    const { onChanged } = mount(null);
+    fireEvent.change(screen.getByLabelText("Código do fluxo"), { target: { value: "a".repeat(32) } });
+    fireEvent.click(screen.getByRole("button", { name: "Buscar fluxo" }));
+    for (const box of await screen.findAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: /Autorizar/ }));
+    expect(await screen.findByText(/Ficaram de fora: @beta/)).toBeInTheDocument();
+    expect(screen.getByText(/1 conta\(s\) sincronizada\(s\)/)).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalled();
+  });
+
   it("lets a guest preview a Reels Teste invite, select accounts, and see sync counts", async () => {
     request.mockImplementation(async (action: string) => {
       if (action === "list_shared_flow_accounts") return [];

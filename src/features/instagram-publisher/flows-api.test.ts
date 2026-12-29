@@ -88,6 +88,7 @@ describe("Fluxo API", () => {
     await expect(controlFlow("flow","pause")).rejects.toThrow("confirmar");
     await expect(addFlowAccounts("flow",["account"])).rejects.toThrow("confirmar");
     mocks.request.mockResolvedValue({added:0,queued:0});
-    await expect(addFlowAccounts("flow",["account"])).resolves.toEqual({added:0,queued:0});
+    await expect(addFlowAccounts("flow",["account"])).resolves.toEqual({added:0,queued:0,refused:[]});
+    expect(mocks.request).toHaveBeenLastCalledWith("add_flow_accounts",{id:"flow",account_ids:["account"]});
   });
 });

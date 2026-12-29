@@ -62,6 +62,7 @@ const messages: Record<string, string> = {
   account_limit_reached: "Você atingiu o limite de contas permitido. Solicite um aumento ao administrador.",
   campaign_not_active: "Só é possível fazer esta alteração em um fluxo ativo.",
   flow_changed: "A fila mudou durante a inclusão. Confira a campanha e tente novamente.",
+  no_split_media: "Não há vídeos suficientes na fila para dividir com mais contas. Adicione mídias ao fluxo e tente de novo.",
   invalid_campaign: "Revise o tamanho dos lotes e o descanso da campanha.",
   no_unused_media:
     "Todas as mídias selecionadas já foram usadas ou reservadas nessas contas. Escolha outras mídias ou desative a proteção contra repetição.",
