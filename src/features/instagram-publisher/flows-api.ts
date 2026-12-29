@@ -3,6 +3,8 @@ import { storage } from '@/lib/storage';
 import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
 import { publisherRequest, uploadMedia } from "./api";
 import type { FlowHealthReport } from "./flow-health";
+import { chunks } from "./chunks";
+import { mediaFolderNames } from "./media-folders";
 import type { FlowInput } from "../../../supabase/functions/instagram-publisher/flow";
 export type Media = {
   id: string;
@@ -156,11 +158,24 @@ async function loadFollowerCounts(
   return fromSnapshots ?? fromView;
 }
 
-export async function loadFlowFolders(userId: string) {
+async function savedFolders(userId: string) {
   const { data, error } = await db.from("ig_flow_preferences")
     .select("folders").eq("user_id", userId).maybeSingle();
   if (error) throw new Error("Não foi possível carregar as pastas.");
   return (data as Pick<Prefs, "folders"> | null)?.folders ?? [];
+}
+
+export async function loadFlowFolders(userId: string) {
+  const [saved, used] = await Promise.all([
+    savedFolders(userId),
+    readPages<Pick<Media, "folder">>(async (from, to) => {
+      const result = await db.from("ig_flow_library").select("folder").eq("user_id", userId)
+        .eq("retired", false).neq("folder", "").order("id").range(from, to);
+      if (result.error) throw new Error("Não foi possível carregar as pastas.");
+      return (result.data ?? []) as Pick<Media, "folder">[];
+    }, 2000),
+  ]);
+  return mediaFolderNames(saved, used);
 }
 
 export async function loadFlowData(userId: string) {
@@ -310,6 +325,19 @@ export async function setMedia(
     .eq("id", id);
   if (error) throw new Error("Não foi possível salvar a mídia.");
 }
+/** Moves many videos with a few requests. Returns the ids the server confirmed. */
+export async function moveMedia(ids: string[], folder: string): Promise<string[]> {
+  const moved: string[] = [];
+  for (const part of chunks(ids)) {
+    const { data, error } = await db
+      .from("ig_flow_library")
+      .update({ folder })
+      .in("id", part)
+      .select("id");
+    if (!error) moved.push(...((data ?? []) as unknown as Pick<Media, "id">[]).map((item) => item.id));
+  }
+  return moved;
+}
 export async function mediaInUseReason(id: string, url: string, userId: string): Promise<string | null> {
   const [activeFlows, activeCovers, pendingJobs, pendingCovers, pendingDrafts] = await Promise.all([
     db
@@ -418,77 +446,38 @@ export async function deleteMedia(id: string, url: string, userId: string) {
       `O arquivo foi excluído, mas não foi possível remover o registro da biblioteca${error?.message ? ` (${error.message})` : "."}`,
     );
 }
-export async function savePrefs(prefs: Prefs) {
-  const folderCaptions = prefs.folder_captions;
-  const payload: Prefs = {
-    user_id: prefs.user_id,
-    folders: prefs.folders ?? [],
-    captions: prefs.captions ?? [],
-    ...(folderCaptions ? { folder_captions: folderCaptions } : {}),
-  };
+/**
+ * Saves only the preferences that changed. Sending all of them would undo a folder
+ * created or renamed in another tab since this screen was loaded.
+ */
+export async function savePrefs(
+  userId: string,
+  changes: Partial<Pick<Prefs, "folders" | "captions" | "folder_captions">>,
+) {
   const { error } = await db
     .from("ig_flow_preferences")
-    .upsert(payload, { onConflict: "user_id" });
+    .upsert({ user_id: userId, ...changes }, { onConflict: "user_id" });
   if (error) throw new Error("Não foi possível salvar suas preferências.");
 }
 
-export async function renameFolder(
-  userId: string,
-  oldName: string,
-  newName: string,
-  currentPrefs: Prefs,
-): Promise<Prefs> {
-  const trimmedNew = newName.trim();
-  const trimmedOld = oldName.trim();
-  if (!trimmedNew || trimmedNew === trimmedOld) {
-    return currentPrefs;
-  }
-  if (!userId) {
-    throw new Error("Usuário não autenticado.");
-  }
-
-  const { error: mediaError } = await db
-    .from("ig_flow_library")
-    .update({ folder: trimmedNew })
-    .eq("user_id", userId)
-    .eq("folder", trimmedOld);
-
-  if (mediaError) {
-    throw new Error("Não foi possível atualizar as mídias da pasta.");
-  }
-
-  const rawFolders = currentPrefs.folders ?? [];
-  const updatedFolders = rawFolders.map((f) =>
-    f === trimmedOld ? trimmedNew : f,
-  );
-  if (!updatedFolders.includes(trimmedNew)) {
-    updatedFolders.push(trimmedNew);
-  }
-  const uniqueFolders = [...new Set(updatedFolders)];
-
-  const updatedFolderCaptions: Record<string, string[]> = {
-    ...(currentPrefs.folder_captions ?? {}),
-  };
-  if (updatedFolderCaptions[trimmedOld] !== undefined) {
-    const oldCaptions = updatedFolderCaptions[trimmedOld];
-    delete updatedFolderCaptions[trimmedOld];
-    updatedFolderCaptions[trimmedNew] = [
-      ...new Set([
-        ...(updatedFolderCaptions[trimmedNew] ?? []),
-        ...oldCaptions,
-      ]),
-    ];
-  }
-
-  const nextPrefs: Prefs = {
-    ...currentPrefs,
-    folders: uniqueFolders,
-    ...(currentPrefs.folder_captions ? { folder_captions: updatedFolderCaptions } : {}),
-  };
-
-  await savePrefs(nextPrefs);
-  return nextPrefs;
+/** Adds a folder to the list as it is on the server now. Returns the new list. */
+export async function createFolder(userId: string, name: string): Promise<string[]> {
+  const folders = [...new Set([...await savedFolders(userId), name])];
+  await savePrefs(userId, { folders });
+  return folders;
 }
+
+type FolderChange = { folders: string[]; folder_captions: Record<string, string[]>; moved: number };
+
+async function replaceFolder(from: string, to: string) {
+  const result = await publisherRequest<FolderChange>("replace_media_folder", { from, to });
+  if (!Array.isArray(result?.folders)) throw new Error("Não foi possível confirmar a mudança. Atualize a biblioteca.");
+  return result;
+}
+/** Renames the folder, its captions and the flows that use them, all or nothing. */
+export const renameFolder = (from: string, to: string) => replaceFolder(from, to);
+/** Removes the folder. Its videos stay in the library, without a folder. */
+export const deleteFolder = (name: string) => replaceFolder(name, "");
 // The AWS gateway stops waiting after 30 s, but the server goes on saving for up
 // to two minutes. The flow appears only when it is complete.
 async function flowSaved(id: string, started: number) {

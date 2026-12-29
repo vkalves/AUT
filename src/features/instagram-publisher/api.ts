@@ -77,6 +77,8 @@ const messages: Record<string, string> = {
   invalid_timezone: "Escolha um fuso horário válido.",
   invalid_flow_invite: "O código é inválido, expirou ou o fluxo não está ativo.",
   invalid_flow: "Revise os dados do fluxo.",
+  invalid_folder: "Escolha outro nome para a pasta.",
+  folder_exists: "Já existe uma pasta com esse nome.",
   invalid_accounts: "Selecione ao menos uma conta.",
   flow_account_limit_reached: "Este fluxo atingiu o limite máximo de 50 contas.",
   trial_followers_required: "Fluxos de Reels Teste exigem contas com mais de 200 seguidores.",

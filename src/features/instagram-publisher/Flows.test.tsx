@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   add: vi.fn(),
   setMedia: vi.fn(),
   renameFolder: vi.fn(),
+  deleteFolder: vi.fn(),
+  createFolder: vi.fn(),
+  moveMedia: vi.fn(),
   control: vi.fn(),
   cancel: vi.fn(),
   remove: vi.fn(),
@@ -36,6 +39,9 @@ vi.mock("./flows-api", () => ({
   addMedia: mocks.add,
   setMedia: mocks.setMedia,
   renameFolder: mocks.renameFolder,
+  deleteFolder: mocks.deleteFolder,
+  createFolder: mocks.createFolder,
+  moveMedia: mocks.moveMedia,
   previewMedia: vi.fn().mockResolvedValue(null),
   deleteMedia: mocks.deleteMedia,
   cancelFlow: mocks.cancel,
@@ -73,6 +79,11 @@ function show(accounts = [{ id: "a", username: "perfil" }]) {
       />
     </QueryClientProvider>,
   );
+}
+const folderCard = (name: RegExp) => within(screen.getByRole("navigation", { name: "Pastas da biblioteca" })).getByRole("button", { name });
+async function folderAction(name: string, action: string) {
+  fireEvent.keyDown(screen.getByRole("button", { name: `Opções da pasta ${name}` }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
 }
 describe("Fluxos interface", () => {
   it("mostra a saúde do fluxo aberto em Campanhas e não a pede enquanto a pessoa cria um fluxo", async () => {
@@ -238,8 +249,8 @@ describe("Fluxos interface", () => {
     });
     show();
     fireEvent.click(await screen.findByRole("checkbox", { name: "Ofertas · N" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Selecionar pasta" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Sem pasta" }));
+    fireEvent.click(folderCard(/^Sem pasta/));
+    expect(screen.getByRole("group", { name: "Ações das mídias da pasta aberta" })).toHaveTextContent("1 mídia · 1 selecionada em outras pastas");
     fireEvent.click(screen.getByLabelText("Selecionar todas as mídias desta pasta"));
     fireEvent.click(screen.getByRole("button", { name: "Manter ordem" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "@perfil" }));
@@ -291,14 +302,12 @@ describe("Fluxos interface", () => {
     mocks.add.mockRejectedValueOnce(new Error("erro 1")).mockRejectedValueOnce(new Error("erro 2"))
       .mockResolvedValue({ids:["ok"],errors:[]});
     show();
-    const picker = await screen.findByRole("button",{name:"Selecionar pasta"});
-    fireEvent.keyDown(picker,{key:"Enter"});
-    fireEvent.click(await screen.findByRole("menuitem",{name:/Ofertas/}));
+    await screen.findByRole("navigation",{name:"Pastas da biblioteca"});
+    fireEvent.click(folderCard(/^Ofertas/));
     const files = ["a","b"].map(name=>new File(["x"],name+".mp4",{type:"video/mp4"}));
     fireEvent.change(screen.getByLabelText("Adicionar mídias à fila"),{target:{files}});
     await screen.findByText("erro 1");
-    fireEvent.keyDown(picker,{key:"Enter"});
-    fireEvent.click(await screen.findByRole("menuitem",{name:"Sem pasta"}));
+    fireEvent.click(folderCard(/^Sem pasta/));
     fireEvent.click(screen.getAllByRole("button",{name:"Tentar novamente"})[0]);
     await waitFor(()=>expect(mocks.add).toHaveBeenCalledTimes(3));
     expect(mocks.add.mock.calls[2].slice(0,4)).toEqual([[files[0]],"u","posts","Ofertas"]);
@@ -517,7 +526,7 @@ describe("Fluxos interface", () => {
   });
 
   it("move mídia para uma pasta pelo inspetor individual", async () => {
-    mocks.setMedia.mockResolvedValue(undefined);
+    mocks.moveMedia.mockImplementation(async (ids: string[]) => ids);
     mocks.load.mockResolvedValue({
       media: [media],
       prefs: { user_id: "u", folders: ["Ofertas"], captions: [] },
@@ -534,7 +543,7 @@ describe("Fluxos interface", () => {
     );
 
     await waitFor(() => {
-      expect(mocks.setMedia).toHaveBeenCalledWith("m", { folder: "Ofertas" });
+      expect(mocks.moveMedia).toHaveBeenCalledWith(["m"], "Ofertas");
     });
   });
   it("valida o link do Reel e encaminha o vídeo baixado pela mesma fila de limpeza", async () => {
@@ -557,7 +566,7 @@ describe("Fluxos interface", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   it("mostra ações de pasta só após selecionar mídias e move pela pasta escolhida", async () => {
-    mocks.setMedia.mockResolvedValue(undefined);
+    mocks.moveMedia.mockImplementation(async (ids: string[]) => ids);
     mocks.load.mockResolvedValue({ media: [media], prefs: { user_id: "u", folders: ["Ofertas"], captions: [] }, flows: [], report: { flows: [], usage: [] } });
     show(); await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
     const actions = screen.getByRole("group", { name: "Ações das mídias da pasta aberta" });
@@ -568,11 +577,11 @@ describe("Fluxos interface", () => {
     expect(within(actions).getByRole("status")).toHaveTextContent("1 selecionada");
     fireEvent.keyDown(within(actions).getByRole("button", { name: "Mover para" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Ofertas" }));
-    await waitFor(() => expect(mocks.setMedia).toHaveBeenCalledWith("m", { folder: "Ofertas" }));
+    await waitFor(() => expect(mocks.moveMedia).toHaveBeenCalledWith(["m"], "Ofertas"));
     await waitFor(() => expect(within(actions).queryByRole("button", { name: "Mover para" })).not.toBeInTheDocument());
     fireEvent.click(within(actions).getByRole("checkbox", { name: "Selecionar todas as mídias desta pasta" }));
     fireEvent.click(within(actions).getByRole("button", { name: "Limpar seleção" }));
-    expect(screen.getByRole("checkbox", { name: "Foto · M" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Ofertas · M" })).not.toBeChecked();
   });
 
   it("exclui somente as mídias selecionadas e permite cancelar antes de apagar", async () => {
@@ -890,91 +899,122 @@ describe("Fluxos interface", () => {
     expect(screen.getByText("Contas (0/1)")).toBeInTheDocument();
   });
 
-  it("permite renomear pasta de mídias pela ação da lista e atualiza o estado", async () => {
-    mocks.load.mockResolvedValue({
-      media: [{ ...media, id: "m1", folder: "Ofertas" }],
-      prefs: { user_id: "u", folders: ["Ofertas"], captions: [] },
-      flows: [],
-      report: null,
+  describe("pastas da biblioteca", () => {
+    const library = [
+      { ...media, id: "a", folder: "Ofertas" }, { ...media, id: "b", folder: "Ofertas" },
+      { ...media, id: "c", folder: "Importada" }, { ...media, id: "s", folder: "Só stories", kind: "stories" },
+    ];
+    const load = (changes = {}) => mocks.load.mockResolvedValue({
+      media: library, prefs: { user_id: "u", folders: ["Ofertas", "Vazia"], captions: [], folder_captions: { Ofertas: ["Só hoje"] } }, flows: [], report: null, ...changes,
     });
-    mocks.renameFolder.mockResolvedValue({
-      user_id: "u",
-      folders: ["Promoções"],
-      captions: [],
-    });
-
-    show();
-    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
-
-    // Abre o dropdown de pastas via teclado (padrão Radix)
-    const pickerBtn = screen.getByRole("button", { name: "Selecionar pasta" });
-    fireEvent.keyDown(pickerBtn, { key: "Enter" });
-
-    // Clica no botão de editar da pasta "Ofertas"
-    const editBtn = await screen.findByRole("button", { name: 'Editar nome da pasta "Ofertas"' });
-    expect(editBtn).toBeInTheDocument();
-    fireEvent.click(editBtn);
-
-    // Modal de edição abre com input preenchido com "Ofertas"
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Editar nome da pasta")).toBeInTheDocument();
-    const input = within(dialog).getByLabelText("Nome da pasta");
-    expect(input).toHaveValue("Ofertas");
-
-    // Altera o nome e salva
-    fireEvent.change(input, { target: { value: "Promoções" } });
-    const saveBtn = within(dialog).getByRole("button", { name: "Salvar" });
-    fireEvent.click(saveBtn);
-
-    await waitFor(() =>
-      expect(mocks.renameFolder).toHaveBeenCalledWith(
-        "u",
-        "Ofertas",
-        "Promoções",
-        expect.objectContaining({ folders: ["Ofertas"] }),
-      ),
-    );
-  });
-
-  it("permite renomear pasta ativa pelo botão de edição rápido ao lado do seletor", async () => {
-    mocks.load.mockResolvedValue({
-      media: [{ ...media, id: "m1", folder: "Ofertas" }],
-      prefs: { user_id: "u", folders: ["Ofertas"], captions: [] },
-      flows: [],
-      report: null,
-    });
-    mocks.renameFolder.mockResolvedValue({
-      user_id: "u",
-      folders: ["Novidades"],
-      captions: [],
+    const ready = () => screen.findByRole("navigation", { name: "Pastas da biblioteca" });
+    beforeEach(() => {
+      localStorage.clear();
+      for (const mock of [mocks.moveMedia, mocks.renameFolder, mocks.deleteFolder, mocks.createFolder]) mock.mockReset();
+      mocks.moveMedia.mockImplementation(async (ids: string[]) => ids);
     });
 
-    show();
-    await screen.findByRole("heading", { name: /Biblioteca de mídias/ });
-
-    // Seleciona a pasta "Ofertas"
-    const pickerBtn = screen.getByRole("button", { name: "Selecionar pasta" });
-    fireEvent.keyDown(pickerBtn, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Ofertas/ }));
-
-    // Botão rápido de editar aparece ao lado do seletor
-    const quickEditBtn = await screen.findByRole("button", { name: 'Editar nome da pasta "Ofertas"' });
-    expect(quickEditBtn).toBeInTheDocument();
-    fireEvent.click(quickEditBtn);
-
-    const dialog = await screen.findByRole("dialog");
-    const input = within(dialog).getByLabelText("Nome da pasta");
-    fireEvent.change(input, { target: { value: "Novidades" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
-
-    await waitFor(() =>
-      expect(mocks.renameFolder).toHaveBeenCalledWith(
-        "u",
-        "Ofertas",
-        "Novidades",
-        expect.anything(),
-      ),
-    );
+    it("mostra a quantidade de cada pasta, inclusive das que vieram com mídias importadas", async () => {
+      load(); show(); await ready();
+      expect(folderCard(/^Todas/)).toHaveTextContent("3 mídias");
+      expect(folderCard(/^Ofertas/)).toHaveTextContent("2 mídias");
+      expect(folderCard(/^Importada/)).toHaveTextContent("1 mídia");
+      expect(folderCard(/^Vazia/)).toHaveTextContent("0 mídias");
+      fireEvent.click(folderCard(/^Só stories/));
+      expect(screen.getByText("1 mídia é de outro formato e não aparece aqui")).toBeInTheDocument();
+      expect(screen.getByText("Adicionar em Só stories")).toBeInTheDocument();
+    });
+    it("esconde as pastas que passam de duas linhas, menos a que está aberta", async () => {
+      load({ prefs: { user_id: "u", folders: Array.from({ length: 12 }, (_, i) => `P${i}`), captions: [] }, media: [] });
+      show(); await ready();
+      expect(screen.queryByRole("button", { name: /^P11/ })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Ver todas as 12 pastas" }));
+      fireEvent.click(folderCard(/^P11/));
+      fireEvent.click(screen.getByRole("button", { name: "Mostrar menos" }));
+      expect(folderCard(/^P11/)).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByRole("button", { name: /^P10/ })).not.toBeInTheDocument();
+    });
+    it("renomeia sem trocar a pasta aberta e leva junto o destino da extensão", async () => {
+      localStorage.setItem("avanca:extensao-destino:u", JSON.stringify({ kind: "posts", folder: "Ofertas" }));
+      load(); show(); await ready();
+      fireEvent.click(folderCard(/^Importada/));
+      await folderAction("Ofertas", "Renomear");
+      const input = await screen.findByLabelText("Nome da pasta");
+      expect(input).toHaveValue("Ofertas");
+      fireEvent.change(input, { target: { value: "importada" } });
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+      expect(screen.getByRole("alert")).toHaveTextContent("Já existe uma pasta com esse nome.");
+      expect(mocks.renameFolder).not.toHaveBeenCalled();
+      mocks.renameFolder.mockResolvedValue({ folders: ["Promoções", "Vazia"], folder_captions: { Promoções: ["Só hoje"] }, moved: 2 });
+      load({ media: library.map(m => m.folder === "Ofertas" ? { ...m, folder: "Promoções" } : m), prefs: { user_id: "u", folders: ["Promoções", "Vazia"], captions: [] } });
+      fireEvent.change(input, { target: { value: " Promoções " } });
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+      await waitFor(() => expect(folderCard(/^Promoções/)).toHaveTextContent("2 mídias"));
+      expect(mocks.renameFolder).toHaveBeenCalledWith("Ofertas", "Promoções");
+      expect(folderCard(/^Importada/)).toHaveAttribute("aria-pressed", "true");
+      expect(JSON.parse(localStorage.getItem("avanca:extensao-destino:u")!)).toEqual({ kind: "posts", folder: "Promoções" });
+    });
+    it("explica o que acontece antes de excluir e mantém a janela aberta se falhar", async () => {
+      load({ flows: [{ id: "f", name: "Loop da loja", state: "active", settings: { accountIds: [], mediaIds: [], repeat: "loop", folderCaptions: { Ofertas: ["Só hoje"] } } }] });
+      mocks.deleteFolder.mockRejectedValueOnce(new Error("sem conexão"))
+        .mockResolvedValue({ folders: ["Vazia"], folder_captions: {}, moved: 2 });
+      show(); await ready();
+      fireEvent.click(folderCard(/^Ofertas/));
+      await folderAction("Ofertas", "Excluir pasta");
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent("As 2 mídias dela não são apagadas: elas vão para Sem pasta.");
+      expect(dialog).toHaveTextContent("A legenda sorteada desta pasta também sai.");
+      expect(dialog).toHaveTextContent('O fluxo "Loop da loja" usa essas legendas.');
+      fireEvent.click(within(dialog).getByRole("button", { name: "Excluir pasta" }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith("sem conexão"));
+      expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+      load({ media: library.map(m => m.folder === "Ofertas" ? { ...m, folder: "" } : m), prefs: { user_id: "u", folders: ["Vazia"], captions: [] } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Excluir pasta" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(folderCard(/^Sem pasta/)).toHaveTextContent("2 mídias");
+      expect(folderCard(/^Todas/)).toHaveAttribute("aria-pressed", "true");
+      expect(mocks.deleteMedia).not.toHaveBeenCalled();
+    });
+    it("cria a pasta e já leva a seleção para ela", async () => {
+      load(); mocks.createFolder.mockResolvedValue(["Ofertas", "Vazia", "Leva 2"]);
+      show(); await ready();
+      fireEvent.click(folderCard(/^Ofertas/));
+      fireEvent.click(screen.getByLabelText("Selecionar todas as mídias desta pasta"));
+      fireEvent.keyDown(screen.getByRole("button", { name: "Mover para" }), { key: "Enter" });
+      expect(screen.queryByRole("menuitem", { name: "Ofertas" })).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Nova pasta…" }));
+      fireEvent.change(await screen.findByLabelText("Nome da pasta"), { target: { value: "Leva 2" } });
+      fireEvent.click(screen.getByRole("button", { name: "Criar pasta" }));
+      await waitFor(() => expect(folderCard(/^Leva 2/)).toHaveTextContent("2 mídias"));
+      expect(mocks.createFolder).toHaveBeenCalledWith("u", "Leva 2");
+      expect(mocks.moveMedia).toHaveBeenCalledWith(["a", "b"], "Leva 2");
+    });
+    it("arrasta uma mídia solta ou a seleção inteira e avisa o que não foi movido", async () => {
+      load(); show(); await ready();
+      const drag = (name: RegExp, target: RegExp) => {
+        const store = new Map<string, string>();
+        const dataTransfer = { setData: (type: string, value: string) => store.set(type, value), getData: (type: string) => store.get(type), get types() { return [...store.keys()]; }, files: [] };
+        fireEvent.dragStart(screen.getAllByRole("checkbox", { name })[0].closest("article")!, { dataTransfer });
+        fireEvent.drop(folderCard(target).closest("li")!, { dataTransfer });
+      };
+      drag(/Importada · C/, /^Vazia/);
+      await waitFor(() => expect(mocks.moveMedia).toHaveBeenCalledWith(["c"], "Vazia"));
+      await waitFor(() => expect(folderCard(/^Vazia/)).toHaveTextContent("1 mídia"));
+      mocks.moveMedia.mockResolvedValue(["a"]);
+      fireEvent.click(screen.getByRole("checkbox", { name: /Ofertas · A/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Ofertas · B/ }));
+      drag(/Ofertas · B/, /^Vazia/);
+      await waitFor(() => expect(mocks.moveMedia).toHaveBeenLastCalledWith(["a", "b"], "Vazia"));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("1 mídia(s) não foram movidas")));
+      expect(screen.getByRole("checkbox", { name: /Ofertas · B/ })).toBeChecked();
+    });
+    it("envia para a pasta o arquivo do computador solto em cima dela, uma vez só", async () => {
+      load(); mocks.add.mockReset(); mocks.add.mockResolvedValue({ ids: [], errors: [] });
+      show(); await ready();
+      const file = new File(["x"], "novo.mp4", { type: "video/mp4" });
+      fireEvent.drop(folderCard(/^Vazia/).closest("li")!, { dataTransfer: { types: ["Files"], files: [file] } });
+      await waitFor(() => expect(mocks.add).toHaveBeenCalledTimes(1));
+      expect(mocks.add.mock.calls[0].slice(0, 4)).toEqual([[file], "u", "posts", "Vazia"]);
+    });
   });
 });
-

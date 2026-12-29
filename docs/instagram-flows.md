@@ -42,6 +42,19 @@ Em **Campanhas**, cada fluxo ativo ou pausado mostra se está tudo certo, quanta
 - De contas compartilhadas por outras pessoas, o dono do fluxo vê só se podem postar, nunca o motivo.
 - A ação só faz leitura e é repetida a cada 60 segundos enquanto a tela está aberta.
 
+## Pastas de mídias
+
+A biblioteca mostra as pastas com capa, nome e quantidade. Clicar abre a pasta, e o que for enviado entra nela. Passando de duas linhas, o restante aparece em **Ver todas**.
+
+- **Mover:** arraste uma mídia (ou a seleção inteira) para a pasta, ou use **Mover para**, que também cria uma pasta nova. O envio é em grupos de 100. Arquivos do computador podem ser soltos direto em cima de uma pasta.
+- **Renomear e excluir** ficam no menu de cada pasta e esperam os envios terminarem. Excluir não apaga mídias: elas vão para **Sem pasta**.
+- A lista junta as pastas salvas com as que só existem nas mídias, como as que vêm de uma biblioteca importada.
+- A quantidade segue o que a tela lista. Stories, e fotos no modo Reels Teste, contam como ocultas.
+
+`ig_replace_media_folder` (ação `replace_media_folder`) faz a troca numa transação só: mídias, lista, legendas da pasta e as legendas por pasta dos fluxos já criados, que são guardadas pelo nome. Sem isso, os próximos vídeos de uma pasta renomeada sairiam sem a legenda sorteada. Ao excluir, os fluxos não mudam; a janela avisa quando um fluxo em loop usa as legendas da pasta.
+
+As preferências são gravadas por campo, para uma aba aberta há mais tempo não desfazer pastas criadas em outra. A migração e a função precisam estar publicadas para renomear e excluir; criar e mover não dependem delas.
+
 ## Limpeza e armazenamento
 
 Na biblioteca do Modo Fluxo, selecione mídias individualmente ou use **Selecionar todas** na pasta aberta e clique em **Excluir selecionadas**. A confirmação informa quantos arquivos serão removidos permanentemente. A exclusão verifica cada item e preserva mídias em uso em fluxos, postagens ou rascunhos. Falhas não interrompem o restante do lote; os itens que não foram excluídos permanecem na biblioteca e selecionados para tentar novamente. O botão **Limpar seleção** apenas desmarca os itens.
