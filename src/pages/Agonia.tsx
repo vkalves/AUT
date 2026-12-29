@@ -72,7 +72,6 @@ import {
   connections,
   queueCounts,
   listAccounts,
-  listFailedPosts,
   listQueuePosts,
   publisherRequest,
   savePost,
@@ -98,10 +97,10 @@ import {
   localToUtcIso,
   parseCaptionVariants,
   saveAccountMeta,
-  saveAgoniaProfile,
-  saveSettings,
   type AccountMetaMap,
 } from "@/features/agonia/schedule";
+import { shrinkPhoto, useSavePreferences } from "@/features/agonia/preferences";
+import { accountScope, cleanSearch, usePostList } from "@/features/agonia/post-list";
 import { AccountsOrganizer } from "@/features/instagram-publisher/AccountsOrganizer";
 import { useAccountOrganization } from "@/features/instagram-publisher/useAccountOrganization";
 import type { OrganizerAccount } from "@/features/instagram-publisher/account-organization";
@@ -202,6 +201,15 @@ function statusBadge(status: Post["status"]) {
       );
   }
 }
+
+const NO_POSTS: Post[] = [];
+const TAB_STATUSES: Record<"all" | "scheduled" | "published" | "failed" | "cancelled", Post["status"][]> = {
+  all: ["draft", "waiting_integration", "scheduled", "processing", "published", "failed", "uncertain"],
+  scheduled: ["scheduled", "processing"],
+  published: ["published"],
+  failed: ["failed", "uncertain"],
+  cancelled: ["cancelled"],
+};
 
 export default function Agonia() {
   const { section: rawSection } = useParams<{ section?: string }>();
@@ -421,12 +429,6 @@ export default function Agonia() {
   const [pubFormatFilter, setPubFormatFilter] = useState("all");
   const [pubSearch, setPubSearch] = useState("");
   const [pubPage, setPubPage] = useState(1);
-  const failedQuery = useQuery({
-    queryKey: ["instagram-publisher", user?.id, "failed"],
-    queryFn: () => listFailedPosts(user!.id),
-    enabled: !!user && section === "reels" && pubTab === "failed",
-  });
-
   // Diagnostic Reel Test state
   const [diagAccountId, setDiagAccountId] = useState("");
   const [diagVideo, setDiagVideo] = useState<File | null>(null);
@@ -446,16 +448,50 @@ export default function Agonia() {
     loadAgoniaProfile(user?.id, fallbackDisplayName),
   );
 
+  const storePreferences = useSavePreferences(user?.id);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const savedSettings = useRef(settings);
+  const savedProfile = useRef(profile);
   useEffect(() => {
-    const loaded = loadSettings(user?.id);
-    setSettings(loaded);
-    setReelTimezone(loaded.timezone);
-    setStoryTimezone(loaded.timezone);
-    setReelInterval(loaded.intervalMinutes || 10);
-    setReelCaption((prev) => prev || loaded.defaultCaption);
     setAccountMeta(loadAccountMeta(user?.id));
-    setProfile(loadAgoniaProfile(user?.id, fallbackDisplayName));
+    // Settings may arrive later, from another device: what is being typed here stays.
+    const adoptSettings = () => {
+      const before = savedSettings.current;
+      const loaded = loadSettings(user?.id);
+      savedSettings.current = loaded;
+      setSettings((current) => JSON.stringify(current) === JSON.stringify(before) ? loaded : current);
+      setReelTimezone((current) => current === before.timezone ? loaded.timezone : current);
+      setStoryTimezone((current) => current === before.timezone ? loaded.timezone : current);
+      setReelInterval((current) => current === (before.intervalMinutes || 10) ? loaded.intervalMinutes || 10 : current);
+      setReelCaption((current) => !current || current === before.defaultCaption ? loaded.defaultCaption : current);
+    };
+    const adoptProfile = () => {
+      const before = savedProfile.current;
+      const loaded = loadAgoniaProfile(user?.id, fallbackDisplayName);
+      savedProfile.current = loaded;
+      setProfile((current) => current.username === before.username && current.avatarDataUrl === before.avatarDataUrl ? loaded : current);
+    };
+    adoptSettings();
+    adoptProfile();
+    window.addEventListener("agonia-settings-updated", adoptSettings);
+    window.addEventListener("agonia-profile-updated", adoptProfile);
+    return () => {
+      window.removeEventListener("agonia-settings-updated", adoptSettings);
+      window.removeEventListener("agonia-profile-updated", adoptProfile);
+    };
   }, [user?.id, fallbackDisplayName]);
+
+  async function savePreference(values: Parameters<typeof storePreferences>[0], done: string) {
+    setSavingPreferences(true);
+    try {
+      await storePreferences(values);
+      toast.success(done);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível salvar.");
+    } finally {
+      setSavingPreferences(false);
+    }
+  }
 
   // Recebe conexões concluídas (popup ou mesma aba) para aplicar pasta ou oferecer organização rápida
   useEffect(() => {
@@ -595,6 +631,32 @@ export default function Agonia() {
     [accounts, accountMeta, allKnownFolders],
   );
 
+  // The loaded queue only has the first rows; a filter has to look at all of them.
+  const postNames = { account: (id: string) => accountNames.get(id), flow: (id: string) => flowById.get(id)?.name };
+  const folderOf = (id: string) => accountMeta[id]?.folder?.trim() || "";
+  const accountIds = accounts.map((account) => account.id);
+  const schedFiltered = !!schedSearch.trim() || schedFolderFilter !== "*" || !!schedAccountFilter || schedFormatFilter !== "all";
+  const schedList = usePostList({
+    userId: user?.id, enabled: section === "scheduled", page: schedPage, onPage: setSchedPage, size: 30, names: postNames,
+    loaded: section === "scheduled" ? posts : NO_POSTS,
+    filter: {
+      statuses: ["scheduled", "processing"], upcoming: true,
+      ...accountScope(schedFolderFilter, schedAccountFilter, accountIds, folderOf),
+      format: schedFormatFilter === "all" ? undefined : schedFormatFilter, search: cleanSearch(schedSearch) || undefined,
+    },
+  });
+  const pubFiltered = !!pubSearch.trim() || pubFolderFilter !== "*" || !!pubAccountFilter || pubFormatFilter !== "all";
+  const pubList = usePostList({
+    // "Todos" without a filter is only a glance at what is closest.
+    userId: user?.id, enabled: section === "reels" && (pubTab !== "all" || pubFiltered), page: pubPage, onPage: setPubPage, size: 25, names: postNames,
+    loaded: section === "reels" ? posts : NO_POSTS,
+    filter: {
+      statuses: TAB_STATUSES[pubTab], upcoming: pubTab === "scheduled",
+      ...accountScope(pubFolderFilter, pubAccountFilter, accountIds, folderOf),
+      format: pubFormatFilter === "all" ? undefined : pubFormatFilter, search: cleanSearch(pubSearch) || undefined,
+    },
+  });
+
   // A post to a disconnected account is refused, so these cannot be chosen.
   const disconnected = useMemo(() => new Set(links.filter((link) => link.reconnect_required).map((link) => link.account_id)), [links]);
   const reelTargets = accounts.map((a) => a.id).filter((id) => reelAccountIds.includes(id) && !disconnected.has(id));
@@ -664,7 +726,7 @@ export default function Agonia() {
         : !viewsReport.isPending && metric.value === null ? "Métrica indisponível" : "";
     return note && <span className="home-metric-note">{note}</span>;
   };
-  const viewsHint = (metric: { partial: boolean }) => `${metric.partial ? "Total parcial: há Reels que a consulta ainda não trouxe. " : ""}Total dos Reels consultados, atualizado a cada 5 minutos.`;
+  const viewsHint = (metric: { partial: boolean }) => `${metric.partial ? "Total parcial: há Reels que a consulta ainda não trouxe. " : ""}Total dos Reels consultados; cada conta é atualizada a cada 30 minutos.`;
   const publishedToday = usePublishedReelsToday(user?.id, section === "dashboard", settings.timezone);
   const dashboardAccounts = useMemo(() => {
     const byId = new Map<string, { id: string; username: string; shared: boolean }>();
@@ -720,6 +782,18 @@ export default function Agonia() {
     ]);
   }
 
+  async function cancelOne(post: Post) {
+    if (!user) return;
+    try {
+      await cancelPost(post, user.id);
+      toast.success("Agendamento cancelado.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível cancelar.");
+    }
+    // Also after a refusal: the post may have just left, and the list still showed it waiting.
+    await refreshAll();
+  }
+
   function saveModelForAccount(accountId: string, username: string) {
     if (!user) return;
     const value = (
@@ -747,15 +821,7 @@ export default function Agonia() {
       accountMeta[accountId]?.customName ??
       ""
     ).trim();
-    const next: AccountMetaMap = {
-      ...accountMeta,
-      [accountId]: {
-        ...accountMeta[accountId],
-        customName: value,
-      },
-    };
-    setAccountMeta(next);
-    saveAccountMeta(user.id, next);
+    organization.nameAccount(accountId, value);
     toast.success(
       value
         ? `Nome "${value}" salvo para @${username}`
@@ -1334,7 +1400,7 @@ export default function Agonia() {
             {viewsReport.isFetching && <p role="status" className="text-xs text-muted-foreground">Consultando visualizações na Meta…</p>}
             {viewsReport.isError && <p role="alert" className="text-xs text-rose-300">Não foi possível atualizar as métricas. Tente novamente; os dados já consultados são mantidos.</p>}
             {viewsReport.data && accountViewsMetrics.partial && <p className="text-xs text-muted-foreground">Consulta parcial: há mais vídeos ou métricas indisponíveis. Carregue mais vídeos; se o acesso estiver indisponível, confira a permissão de insights e reconecte a conta.</p>}
-            {viewsReport.data && <p className="text-xs text-muted-foreground">Última consulta: {new Date(viewsReport.data.checked_at).toLocaleString("pt-BR")}.</p>}
+            {viewsReport.data && <p className="text-xs text-muted-foreground">Números de {new Date(viewsReport.data.checked_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}. Cada conta é atualizada a cada 30 minutos.</p>}
 
             {/* Filtro de Ranking por Modelo e Pasta */}
             <div className="ranking-filter-bar" role="tablist" aria-label="Filtrar ranking por modelo">
@@ -2203,30 +2269,8 @@ export default function Agonia() {
             const nextJob = allActive[0] ?? null;
             const queuedAccounts = new Set(allActive.map((p) => p.account_id)).size;
 
-            const term = schedSearch.trim().toLowerCase();
-            const filtered = allActive.filter((p) => {
-              if (schedAccountFilter && p.account_id !== schedAccountFilter) return false;
-              if (schedFolderFilter !== "*") {
-                const folder = accountMeta[p.account_id]?.folder?.trim() || "";
-                if (folder !== schedFolderFilter) return false;
-              }
-              if (schedFormatFilter !== "all" && p.format !== schedFormatFilter) return false;
-              if (term) {
-                const uname = (accountNames.get(p.account_id) || "").toLowerCase();
-                const flowName = (p.flow_id ? flowById.get(p.flow_id)?.name || "" : "").toLowerCase();
-                const hay = `${uname} ${p.caption || ""} ${flowName}`.toLowerCase();
-                if (!hay.includes(term)) return false;
-              }
-              return true;
-            });
-
-            const pageSize = 30;
-            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-            const safePage = Math.min(schedPage, totalPages);
-            const slice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-
             const dayGroups = new Map<string, { label: string; items: Post[] }>();
-            for (const post of slice) {
+            for (const post of schedList.posts) {
               const d = post.scheduled_at ? new Date(post.scheduled_at) : null;
               const key = d && Number.isFinite(d.getTime()) ? d.toLocaleDateString("sv-SE") : "no-date";
               if (!dayGroups.has(key)) {
@@ -2268,7 +2312,7 @@ export default function Agonia() {
 
                 <section className="panel">
                   <div className="toolbar ws-toolbar">
-                  <h2 className="panel-title">Próximos envios{filtered.length !== allActive.length && <span className="muted"> {filtered.length} no filtro</span>}</h2>
+                  <h2 className="panel-title">Próximos envios{schedFiltered && !schedList.waiting && <span className="muted"> {schedList.total.toLocaleString("pt-BR")} no filtro</span>}</h2>
                   <div className="ws-filters">
                       <input
                         type="text"
@@ -2337,7 +2381,7 @@ export default function Agonia() {
                         <option value="Carrossel">Carrossel</option>
                       </select>
                   </div>
-                  {(schedSearch || schedFolderFilter !== "*" || schedAccountFilter || schedFormatFilter !== "all") && (
+                  {schedFiltered && (
                       <button
                         type="button"
                         className="link"
@@ -2356,12 +2400,12 @@ export default function Agonia() {
 
                   {postsQuery.isLoading ? (
                     <div className="empty">Carregando agendamentos…</div>
-                  ) : filtered.length === 0 ? (
-                    <div className="empty">
-                      {allActive.length ? "Nenhum agendamento neste filtro." : "Nada na fila."}
+                  ) : schedList.posts.length === 0 ? (
+                    <div className="empty" role="status">
+                      {schedList.waiting ? "Buscando na fila…" : schedFiltered ? "Nenhum agendamento neste filtro." : "Nada na fila."}
                     </div>
                   ) : (
-                    <div className="space-y-5">
+                    <div className="space-y-5" aria-busy={schedList.waiting}>
                       {[...dayGroups.entries()].map(([dayKey, group]) => (
                         <div key={dayKey} className="space-y-2">
                           <div className="flex items-center justify-between">
@@ -2412,18 +2456,7 @@ export default function Agonia() {
                                       <button
                                         type="button"
                                         className="ig-accounts-text-button"
-                                        onClick={async () => {
-                                          if (!user) return;
-                                          try {
-                                            await cancelPost(post, user.id);
-                                            await refreshAll();
-                                            toast.success("Agendamento cancelado.");
-                                          } catch (err) {
-                                            toast.error(
-                                              err instanceof Error ? err.message : "Erro ao cancelar.",
-                                            );
-                                          }
-                                        }}
+                                        onClick={() => void cancelOne(post)}
                                       >
                                         Cancelar
                                       </button>
@@ -2438,25 +2471,25 @@ export default function Agonia() {
                     </div>
                   )}
 
-                  {totalPages > 1 && (
+                  {schedList.pages > 1 && (
                     <div className="pagination">
                       <span className="muted">
-                        Página {safePage} de {totalPages}
-                        {totals.scheduled > allActive.length && ` · os ${allActive.length} próximos de ${totals.scheduled.toLocaleString("pt-BR")}`}
+                        Página {schedList.page.toLocaleString("pt-BR")} de {schedList.pages.toLocaleString("pt-BR")}
+                        {!schedList.complete && !schedList.waiting && totals.scheduled > allActive.length && " · só os envios mais próximos"}
                       </span>
                       <div className="pagination-actions">
                         <button
                           type="button"
-                          disabled={safePage <= 1}
-                          onClick={() => setSchedPage((p) => Math.max(1, p - 1))}
+                          disabled={schedList.page <= 1}
+                          onClick={() => setSchedPage(schedList.page - 1)}
                           className="button button-secondary"
                         >
                           Anterior
                         </button>
                         <button
                           type="button"
-                          disabled={safePage >= totalPages}
-                          onClick={() => setSchedPage((p) => Math.min(totalPages, p + 1))}
+                          disabled={schedList.page >= schedList.pages}
+                          onClick={() => setSchedPage(schedList.page + 1)}
                           className="button button-secondary"
                         >
                           Próxima
@@ -2511,46 +2544,7 @@ export default function Agonia() {
           )}
 
           {(() => {
-            const term = pubSearch.trim().toLowerCase();
-            const listed = pubTab === "failed" ? failedQuery.data ?? posts : posts;
-            const filtered = listed
-              .filter((p) => {
-                if (pubTab === "all" && p.status === "cancelled") return false;
-                if (pubTab === "scheduled" && p.status !== "scheduled" && p.status !== "processing") return false;
-                if (pubTab === "published" && p.status !== "published") return false;
-                if (pubTab === "failed" && p.status !== "failed" && p.status !== "uncertain") return false;
-                if (pubTab === "cancelled" && p.status !== "cancelled") return false;
-                if (pubAccountFilter && p.account_id !== pubAccountFilter) return false;
-                if (pubFolderFilter !== "*") {
-                  const folder = accountMeta[p.account_id]?.folder?.trim() || "";
-                  if (folder !== pubFolderFilter) return false;
-                }
-                if (pubFormatFilter !== "all" && p.format !== pubFormatFilter) return false;
-                if (term) {
-                  const uname = (accountNames.get(p.account_id) || "").toLowerCase();
-                  const flowName = (p.flow_id ? flowById.get(p.flow_id)?.name || "" : "").toLowerCase();
-                  const hay = `${uname} ${p.caption || ""} ${flowName} ${p.error_code || ""}`.toLowerCase();
-                  if (!hay.includes(term)) return false;
-                }
-                return true;
-              })
-              .sort((a, b) => {
-                if (pubTab === "scheduled") {
-                  const ta = Date.parse(a.scheduled_at || a.created_at) || 0;
-                  const tb = Date.parse(b.scheduled_at || b.created_at) || 0;
-                  return ta - tb;
-                }
-                const ta = Date.parse(a.published_at || a.created_at || a.scheduled_at || "") || 0;
-                const tb = Date.parse(b.published_at || b.created_at || b.scheduled_at || "") || 0;
-                return tb - ta;
-              });
-
-            const partial = !!countsQuery.data && (pubTab === "failed" ? !failedQuery.data && totals.failed > filtered.length
-              : totals.active + totals.cancelled > posts.length);
-            const pageSize = 25;
-            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-            const safePage = Math.min(pubPage, totalPages);
-            const slice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+            const partial = !pubList.complete && !pubList.waiting && !!countsQuery.data && totals.active + totals.cancelled > posts.length;
 
             return (
               <>
@@ -2651,12 +2645,12 @@ export default function Agonia() {
 
                   {postsQuery.isLoading ? (
                     <div className="empty">Carregando publicações…</div>
-                  ) : slice.length === 0 ? (
-                    <div className="empty">
-                      Nenhum registro encontrado neste filtro.
+                  ) : pubList.posts.length === 0 ? (
+                    <div className="empty" role="status">
+                      {pubList.waiting ? "Buscando publicações…" : "Nenhum registro encontrado neste filtro."}
                     </div>
                   ) : (
-                    <div className="table-wrap">
+                    <div className="table-wrap" aria-busy={pubList.waiting}>
                       <table className="data-table">
                         <thead>
                           <tr>
@@ -2668,7 +2662,7 @@ export default function Agonia() {
                           </tr>
                         </thead>
                         <tbody>
-                          {slice.map((post) => {
+                          {pubList.posts.map((post) => {
                             const flowName = post.flow_id ? flowById.get(post.flow_id)?.name : null;
                             const knownUsername = accountNames.get(post.account_id);
                             const accountDisplay = knownUsername
@@ -2736,12 +2730,7 @@ export default function Agonia() {
                                     <button
                                       type="button"
                                       className="ig-accounts-text-button"
-                                      onClick={async () => {
-                                        if (!user) return;
-                                        await cancelPost(post, user.id);
-                                        await refreshAll();
-                                        toast.success("Cancelado.");
-                                      }}
+                                      onClick={() => void cancelOne(post)}
                                     >
                                       Cancelar
                                     </button>
@@ -2755,24 +2744,24 @@ export default function Agonia() {
                     </div>
                   )}
 
-                  {filtered.length > 0 && <div className="pagination">
-                    <span className="muted" title={partial ? "A lista traz só os próximos agendados e os mais recentes; os totais das abas contam tudo." : undefined}>
-                      Página {safePage} de {totalPages}
-                      {partial && " · só os registros mais próximos"}
+                  {pubList.posts.length > 0 && <div className="pagination">
+                    <span className="muted" title={partial ? "Escolha uma aba ou um filtro para ver tudo; os totais das abas contam tudo." : undefined}>
+                      Página {pubList.page.toLocaleString("pt-BR")} de {pubList.pages.toLocaleString("pt-BR")}
+                      {partial ? " · só os registros mais próximos" : pubFiltered && !pubList.waiting ? ` · ${pubList.total.toLocaleString("pt-BR")} no filtro` : ""}
                     </span>
                     <div className="pagination-actions">
                       <button
                         type="button"
-                        disabled={safePage <= 1}
-                        onClick={() => setPubPage((p) => Math.max(1, p - 1))}
+                        disabled={pubList.page <= 1}
+                        onClick={() => setPubPage(pubList.page - 1)}
                         className="button button-secondary"
                       >
                         Anterior
                       </button>
                       <button
                         type="button"
-                        disabled={safePage >= totalPages}
-                        onClick={() => setPubPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={pubList.page >= pubList.pages}
+                        onClick={() => setPubPage(pubList.page + 1)}
                         className="button button-secondary"
                       >
                         Próxima
@@ -2943,50 +2932,21 @@ export default function Agonia() {
                     }
                   />
                 </div>
-                <div className="field">
-                  <label htmlFor="settings-limit">
-                    Limite diário por usuário
-                  </label>
-                  <input
-                    id="settings-limit"
-                    type="number"
-                    min={0}
-                    max={10000}
-                    value={settings.dailyLimit ?? 0}
-                    onChange={(e) =>
-                      setSettings((s) => ({
-                        ...s,
-                        dailyLimit: Number(e.target.value),
-                      }))
-                    }
-                  />
-                  <span className="field-help">0 = sem limite</span>
-                </div>
-                <div className="field">
-                  <label htmlFor="settings-retries">
-                    Tentativas automáticas
-                  </label>
-                  <input
-                    id="settings-retries"
-                    type="number"
-                    min={1}
-                    max={5}
-                    value={settings.maxRetries ?? 3}
-                    onChange={(e) =>
-                      setSettings((s) => ({
-                        ...s,
-                        maxRetries: Number(e.target.value),
-                      }))
-                    }
-                  />
-                </div>
+              </div>
+              <div className="settings-facts">
+                <strong>O que já é automático</strong>
+                <ul>
+                  <li>O limite diário de postagens do Instagram é respeitado em cada conta.</li>
+                  <li>Uma falha passageira é tentada de novo sozinha.</li>
+                  <li>Uma conta que o Instagram bloqueou espera 1 hora antes da próxima tentativa.</li>
+                </ul>
               </div>
             </div>
 
             <div className="panel">
               <div className="panel-header">
                 <div>
-                  <h2 className="panel-title">Legenda e proteção</h2>
+                  <h2 className="panel-title">Legenda</h2>
                 </div>
               </div>
               <div className="field">
@@ -3006,34 +2966,15 @@ export default function Agonia() {
                   placeholder="Já vem preenchida nos novos Reels; dá para editar antes de publicar"
                 />
               </div>
-              <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={settings.pauseOnRepeatedFailures ?? true}
-                  onChange={(e) =>
-                    setSettings((s) => ({
-                      ...s,
-                      pauseOnRepeatedFailures: e.target.checked,
-                    }))
-                  }
-                />
-                <span>
-                  <strong>Pausar contas com falhas repetidas</strong>
-                </span>
-              </label>
               <div className="settings-actions">
                 <button
                   type="button"
                   className="button button-primary"
+                  disabled={savingPreferences}
                   onClick={() => {
-                    if (!user) return;
-                    const normalized = {
-                      ...settings,
-                      intervalMinutes: clampInterval(settings.intervalMinutes),
-                    };
+                    const normalized = { ...settings, intervalMinutes: clampInterval(settings.intervalMinutes) };
                     setSettings(normalized);
-                    saveSettings(user.id, normalized);
-                    toast.success("Configurações salvas com sucesso!");
+                    void savePreference({ settings: normalized }, "Configurações salvas com sucesso!");
                   }}
                 >
                   Salvar configurações
@@ -3085,7 +3026,7 @@ export default function Agonia() {
 
               <label className="profile-field">
                 <span>Foto de perfil</span>
-                <small>PNG, JPG ou WebP até 1,5 MB</small>
+                <small>PNG, JPG ou WebP</small>
                 <input
                   className="profile-file-input"
                   type="file"
@@ -3093,17 +3034,13 @@ export default function Agonia() {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    if (file.size > 1.5 * 1024 * 1024) {
-                      toast.error("Escolha uma imagem de até 1,5 MB.");
-                      return;
-                    }
                     const reader = new FileReader();
-                    reader.onload = () => {
-                      if (typeof reader.result === "string") {
-                        setProfile((p) => ({
-                          ...p,
-                          avatarDataUrl: reader.result as string,
-                        }));
+                    reader.onload = async () => {
+                      try {
+                        const avatarDataUrl = await shrinkPhoto(String(reader.result));
+                        setProfile((p) => ({ ...p, avatarDataUrl }));
+                      } catch {
+                        toast.error("Não foi possível abrir esta imagem. Escolha outra.");
                       }
                     };
                     reader.readAsDataURL(file);
@@ -3115,23 +3052,18 @@ export default function Agonia() {
                 <button
                   className="button button-primary"
                   type="button"
-                  onClick={() => {
-                    if (!user) return;
-                    saveAgoniaProfile(user.id, profile);
-                    toast.success("Perfil atualizado!");
-                  }}
+                  disabled={savingPreferences}
+                  onClick={() => void savePreference({ display_name: profile.username.trim(), avatar: profile.avatarDataUrl }, "Perfil atualizado!")}
                 >
                   Salvar perfil
                 </button>
                 {profile.avatarDataUrl && <button
                   className="button button-secondary"
                   type="button"
+                  disabled={savingPreferences}
                   onClick={() => {
-                    if (!user) return;
-                    const next = { ...profile, avatarDataUrl: "" };
-                    setProfile(next);
-                    saveAgoniaProfile(user.id, next);
-                    toast.success("Foto removida.");
+                    setProfile((p) => ({ ...p, avatarDataUrl: "" }));
+                    void savePreference({ avatar: "" }, "Foto removida.");
                   }}
                 >
                   Remover foto

@@ -83,7 +83,7 @@ jobs:
               raise RuntimeError("DATABASE_URL not found in Secrets Manager avanca/backend/config")
 
           migrations = sorted(
-              p for p in pathlib.Path("supabase/migrations").glob("2026*.sql")
+              p for p in pathlib.Path("supabase/migrations").glob("20*.sql")
               if p.name >= "20261124"
           )
           # Each file opens and closes its own transaction. Drop those two lines so

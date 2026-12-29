@@ -70,6 +70,16 @@ describe("reconcileOrganization", () => {
     });
     expect(noColumn.meta.a.folder).toBe("Moda");
   });
+
+  it("follows the account names of the server and sends once the ones it never had", () => {
+    const result = reconcileOrganization({
+      remote: { exists: true, folders: [] }, localFolders: [],
+      localMeta: { a: { customName: "Antigo" }, b: { customName: "Só aqui" }, c: { customName: "Tirado" }, d: { customName: "Sem coluna" } },
+      accounts: [{ id: "a", custom_name: "Novo" }, { id: "b", custom_name: null }, { id: "c", custom_name: "" }, { id: "d" }],
+    });
+    expect(result.meta).toMatchObject({ a: { customName: "Novo" }, b: { customName: "Só aqui" }, c: { customName: "" }, d: { customName: "Sem coluna" } });
+    expect(result.pushNames).toEqual([{ id: "b", name: "Só aqui" }]);
+  });
 });
 
 describe("filters and order", () => {

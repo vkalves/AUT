@@ -3,6 +3,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "qa", email: "qa@example.test" }, signOut: vi.fn() }) }));
 vi.mock("@/components/shortcuts/Shortcuts", () => ({ Shortcuts: () => null }));
+vi.mock("@/features/agonia/preferences", () => ({ usePreferencesSync: () => undefined }));
 vi.mock("@/features/instagram-publisher/PublicationSound", () => ({ PublicationFeedback: () => null }));
 vi.mock("@/features/instagram-publisher/InstagramAlerts", () => ({ useInstagramMonitor: () => ({ data: { alerts: [] } }), InstagramAlerts: () => null }));
 const adminAccess = vi.hoisted(() => ({ is_admin: false }));

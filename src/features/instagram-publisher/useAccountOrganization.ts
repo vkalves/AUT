@@ -11,6 +11,7 @@ import {
 import {
   loadRemoteAccountFolders,
   renameFolderOnAccounts,
+  saveAccountCustomName,
   saveAccountsFolderBatch,
   saveRemoteAccountFolders,
   type PublisherAccount,
@@ -23,7 +24,7 @@ import {
 } from "./account-organization";
 
 /**
- * Account folders of one user. Changes show at once, are written in order and,
+ * Account folders and names of one user. Changes show at once, are written in order and,
  * if the server refuses one, the server copy is loaded again. The browser copy
  * is only a cache for the other screens.
  */
@@ -99,6 +100,11 @@ export function useAccountOrganization({ userId, accounts, accountsReady, accoun
     for (const item of push) {
       migrated.current.add(item.id);
       write(() => saveAccountsFolderBatch(userId, [item.id], item.folder));
+    }
+    for (const { id, name } of next.pushNames) {
+      if (migrated.current.has(`name:${id}`)) continue;
+      migrated.current.add(`name:${id}`);
+      write(() => saveAccountCustomName(userId, id, name));
     }
     if (next.saveFolders) write(() => saveRemoteAccountFolders(userId, next.folders));
   }, [userId, accountsReady, remote, accounts, settled, storeFolders, storeMeta, setAccountMeta, write]);
@@ -189,5 +195,17 @@ export function useAccountOrganization({ userId, accounts, accountsReady, accoun
     write(() => saveAccountsFolderBatch(userId, ids, name));
   }
 
-  return { folders, createFolder, renameFolder, deleteFolder, reorderFolder, moveAccounts };
+  /** The name shows at once; if the server refuses it, the saved one comes back. */
+  function nameAccount(id: string, name: string) {
+    if (!userId) return;
+    const clean = name.trim().slice(0, 80);
+    const meta = { ...loadAccountMeta(userId) };
+    meta[id] = { ...accountMeta[id], ...meta[id], customName: clean };
+    storeMeta(meta);
+    queryClient.setQueryData<PublisherAccount[]>(["instagram-publisher-accounts", userId], (current) =>
+      current?.map((account) => account.id === id && account.custom_name !== undefined ? { ...account, custom_name: clean } : account));
+    write(() => saveAccountCustomName(userId, id, clean));
+  }
+
+  return { folders, nameAccount, createFolder, renameFolder, deleteFolder, reorderFolder, moveAccounts };
 }

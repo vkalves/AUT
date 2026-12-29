@@ -2221,36 +2221,24 @@
   display: grid;
 }
 
-.agonia-root .settings-toggle {
-  border: 1px solid var(--line);
-  cursor: pointer;
-  background: rgb(255 255 255 / 3%);
-  border-radius: 12px;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 18px;
-  padding: 13px;
-  display: flex;
-}
-
-.agonia-root .settings-toggle input {
-  accent-color: #e9ecf6;
-  margin-top: 3px;
-}
-
-.agonia-root .settings-toggle span {
-  gap: 4px;
+.agonia-root .settings-facts {
+  color: var(--workspace-muted-ink);
+  gap: 8px;
+  margin-top: 22px;
+  font-size: 13px;
   display: grid;
 }
 
-.agonia-root .settings-toggle strong {
-  font-size: 14px;
+.agonia-root .settings-facts strong {
+  font-weight: 500;
 }
 
-.agonia-root .settings-toggle small {
-  color: var(--workspace-muted-ink);
-  font-size: 12px;
-  font-weight: 400;
+.agonia-root .settings-facts ul {
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+  display: grid;
 }
 
 .agonia-root .settings-actions {

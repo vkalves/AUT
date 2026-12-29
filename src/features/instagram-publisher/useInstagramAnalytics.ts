@@ -26,51 +26,106 @@ export type AnalyticsReport = {
     profile?: AccountProfile | null;
     overview?: AccountInsights | null;
     followers_history?: FollowerHistoryPoint[];
+    /** Quando o Instagram respondeu pela última vez; o servidor guarda essa resposta. */
+    saved_at?: string | null;
+    /** O servidor pede uma nova consulta desta conta. */
+    due?: boolean;
     /** Só no aparelho: a conta ainda não respondeu nesta primeira consulta. */
     loading?: boolean;
   }[];
   checked_at: string;
 };
 
+type AccountReport = AnalyticsReport["accounts"][number];
+
+/** Runs three at a time: the server also needs room to publish. */
+async function threeAtATime<T>(items: T[], work: (item: T) => Promise<void>) {
+  const queue = items.values();
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    for (const item of queue) await work(item);
+  }));
+}
+
+/**
+ * Brings the answers the server keeps, without asking Instagram. What is already on
+ * screen and did not change is not downloaded again.
+ */
+async function readSaved(accounts: AccountReport[], held: AccountReport[], onRead: () => void) {
+  const heldById = new Map(held.map((account) => [account.account_id, account]));
+  const place = new Map(accounts.map((account, index) => [account.account_id, index]));
+  const missing: string[] = [];
+  for (const account of accounts) {
+    if (!account.saved_at) continue;
+    const known = heldById.get(account.account_id);
+    if (known?.saved_at === account.saved_at && !known.loading) {
+      accounts[place.get(account.account_id)!] = { ...known, due: account.due };
+    } else missing.push(account.account_id);
+  }
+  const groups: string[][] = [];
+  for (let start = 0; start < missing.length; start += 8) groups.push(missing.slice(start, start + 8));
+  await threeAtATime(groups, async (group) => {
+    let left = group;
+    while (left.length) {
+      const answer = await publisherRequest<AnalyticsReport>("analytics", { saved: left }).catch(() => null);
+      const got = new Set<string>();
+      for (const entry of answer?.accounts ?? []) {
+        const index = place.get(entry.account_id);
+        if (index === undefined) continue;
+        got.add(entry.account_id);
+        accounts[index] = { ...entry, due: accounts[index].due };
+      }
+      if (!got.size) break;
+      onRead();
+      // Long histories come in more than one answer.
+      left = left.filter((id) => !got.has(id));
+    }
+  });
+}
+
 export async function fetchAnalyticsReport(
   allPages = false,
   onProgress?: (partial: AnalyticsReport) => void,
+  held: AccountReport[] = [],
 ): Promise<AnalyticsReport> {
   const report = await publisherRequest<
     AnalyticsReport & { metadata_only?: boolean }
   >("analytics", { list_only: true });
   if (report.metadata_only) {
     const pending = new Set(report.accounts.map((account) => account.account_id));
-    for (let start = 0; start < report.accounts.length; start += 3) {
-      await Promise.all(
-        report.accounts.slice(start, start + 3).map(async (account, index) => {
-          try {
-            const next = await publisherRequest<AnalyticsReport>("analytics", {
-              account_id: account.account_id,
-              ...(allPages ? { force: true } : {}),
-            });
-            const result = next.accounts.find((item) =>
-              item.account_id === account.account_id
-            );
-            if (!result) throw new Error("missing_account_metrics");
-            report.accounts[start + index] = result;
-          } catch {
-            report.accounts[start + index] = {
-              ...account,
-              unavailable: true,
-              complete: false,
-            };
-          }
-          pending.delete(account.account_id);
-          onProgress?.({
-            ...report,
-            accounts: report.accounts.map((item) =>
-              pending.has(item.account_id) ? { ...item, loading: true } : item
-            ),
-          });
-        }),
-      );
-    }
+    const publish = () => onProgress?.({
+      ...report,
+      accounts: report.accounts.map((item) =>
+        pending.has(item.account_id) && !item.videos.length && !item.profile ? { ...item, loading: true } : item
+      ),
+    });
+    await readSaved(report.accounts, held, publish);
+    // A server without saved answers never sends `due`: then every account is asked.
+    // One whose saved answer did not arrive is asked too.
+    const due = report.accounts.flatMap((account, index) =>
+      allPages || account.due !== false || (!account.profile && !account.videos.length) ? [{ account, index }] : []);
+    await threeAtATime(due, async ({ account, index }) => {
+      try {
+        const next = await publisherRequest<AnalyticsReport>("analytics", {
+          account_id: account.account_id,
+          ...(allPages ? { force: true } : {}),
+        });
+        const result = next.accounts.find((item) =>
+          item.account_id === account.account_id
+        );
+        if (!result) throw new Error("missing_account_metrics");
+        // Instagram did not answer: the saved numbers are better than half of them.
+        report.accounts[index] = account.profile && !result.saved_at
+          ? { ...account, insights_error: result.insights_error ?? account.insights_error }
+          : result;
+      } catch {
+        report.accounts[index] = account.videos.length || account.profile
+          ? account
+          : { ...account, unavailable: true, complete: false };
+      }
+      pending.delete(account.account_id);
+      publish();
+    });
+    report.checked_at = oldestReading(report);
   }
   if (!allPages) return report;
   // Bound API work for large histories and preserve a cursor for manual continuation.
@@ -99,6 +154,13 @@ export async function fetchAnalyticsReport(
     }
   }
   return report;
+}
+
+/** The numbers on screen are at least this recent. An account that stopped answering does not count. */
+function oldestReading(report: AnalyticsReport): string {
+  const limit = Date.parse(report.checked_at) - 40 * 60_000;
+  const times = report.accounts.map((account) => Date.parse(account.saved_at ?? "")).filter((time) => time > limit);
+  return times.length ? new Date(Math.min(...times)).toISOString() : report.checked_at;
 }
 
 export function useInstagramAnalytics(
@@ -130,7 +192,7 @@ export function useInstagramAnalytics(
           });
         }
         : undefined;
-      const fresh = await fetchAnalyticsReport(allPages, publish);
+      const fresh = await fetchAnalyticsReport(allPages, publish, previous?.accounts);
       if (!previous) return fresh;
       return {
         ...fresh,
