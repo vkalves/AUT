@@ -122,10 +122,13 @@ forma original.
 
 Vídeos H.264 8-bit 4:2:0 que o navegador reproduz dispensam a extração de capa
 por FFmpeg; a prévia usa o próprio arquivo. Os demais formatos ainda geram a capa
-no Worker. A recodificação de compatibilidade mantém a resolução, limita a taxa a
-30 fps em modo CFR e usa CRF 23, podendo produzir arquivos maiores. Se a
-codificação ultrarrápida exceder o limite de envio, o encoder tenta a compressão
-anterior. A medição anterior de 5,2 s para 1,9 s no primeiro arquivo e 1,5 s com
+no Worker. A recodificação de compatibilidade mantém
+a resolução até 1080p e a taxa de quadros de origem, limitada a 30 fps, e usa CRF
+18: `superfast` até 15 segundos e `ultrafast` acima disso, para caber no limite de
+tempo. A taxa máxima é de 22 Mbps, ou menor quando a duração exige para o arquivo
+caber no limite de envio. Vídeos longos demais para 8 Mbps usam CRF 23 e, se ainda
+passarem do limite, o encoder tenta `veryfast`. Fotos reconstruídas usam JPEG 0,95
+e voltam a 0,9 quando passam de 5 MB. A medição anterior de 5,2 s para 1,9 s no primeiro arquivo e 1,5 s com
 o encoder carregado foi feita só com um vídeo sintético 720×1280, 24 fps e 4
 segundos; não mede o remux e os tempos dependem do dispositivo e do vídeo.
 

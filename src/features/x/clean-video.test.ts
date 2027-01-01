@@ -189,6 +189,16 @@ it("stream-copies both H.264 video and mp4a audio on standard MP4 Reels without 
   expect(args).toContain("filter_units=remove_types=6");
 });
 
+it("usa a duração do vídeo para caber no limite de envio sem recodificar duas vezes", async () => {
+  const mvhd = box("mvhd", concat(new Uint8Array(12), u32(1000), u32(80_000), new Uint8Array(80)));
+  const bytes = concat(box("ftyp", text("isom")), box("moov", mvhd), box("mdat", text("hevc")));
+  const { cleanVideo } = await import("./clean-video");
+  await cleanVideo({ arrayBuffer: async () => bytes.buffer } as File, undefined, 100 * 1024 * 1024);
+  const args = mocks.exec.mock.calls[0][0] as string[];
+  expect(args[args.indexOf("-crf") + 1]).toBe("18");
+  expect(args[args.indexOf("-maxrate") + 1]).toBe("9518k");
+});
+
 it("skips the FFmpeg poster for H.264 that the browser can preview", async () => {
   const mp4Bytes = standardMp4();
   const mp4File = { arrayBuffer: async () => mp4Bytes.buffer } as File;

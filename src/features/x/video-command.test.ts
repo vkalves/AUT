@@ -3,6 +3,7 @@ import {
   canFastRemuxH264,
   inspectFastRemuxMp4,
   videoCleanCommand,
+  videoQuality,
   videoRemuxCommand,
 } from "./video-command";
 
@@ -107,7 +108,9 @@ describe("video command", () => {
     const command = videoCleanCommand("in.mp4", "out.mp4");
     expect(command[command.indexOf("-fps_mode") + 1]).toBe("cfr");
     expect(command).not.toContain("vfr");
-    expect(command[command.indexOf("-r") + 1]).toBe("30");
+    // Mantém 24 e 25 fps como estão; só limita acima de 30 e corrige abaixo de 23.
+    expect(command).not.toContain("-r");
+    expect(command[command.indexOf("-vf") + 1]).toContain("fps=if(lt(source_fps\\,23)\\,30\\,min(source_fps\\,30))");
     expect(command[command.indexOf("-ac") + 1]).toBe("2");
     expect(command[command.indexOf("-ar") + 1]).toBe("48000");
 
@@ -119,12 +122,24 @@ describe("video command", () => {
     expect(copyAudio).not.toContain("-ar");
   });
 
+  it("escolhe qualidade alta sem passar do limite de envio", () => {
+    const limit = 100 * 1024 * 1024;
+    expect(videoQuality(10, limit)).toEqual({ preset: "superfast", crf: 18, maxKbps: 22_000 });
+    expect(videoQuality(30, limit)).toEqual({ preset: "ultrafast", crf: 18, maxKbps: 22_000 });
+    const minute = videoQuality(60, limit);
+    expect(minute.crf).toBe(18);
+    expect(((minute.maxKbps + 128) * 1000 * 60) / 8).toBeLessThan(limit);
+    expect(videoQuality(600, limit)).toEqual({ preset: "ultrafast", crf: 23, maxKbps: 22_000 });
+    expect(videoQuality()).toEqual({ preset: "ultrafast", crf: 18, maxKbps: 22_000 });
+  });
+
   it("fast-remuxes H.264 8-bit 4:2:0 with stereo 48 kHz AAC", () => {
     const input = buildMp4();
     expect(inspectFastRemuxMp4(input)).toEqual({
       canRemuxVideo: true,
       canCopyAudio: true,
       browserPlayable: true,
+      duration: 0,
     });
     expect(canFastRemuxH264(input)).toBe(true);
   });
@@ -135,6 +150,7 @@ describe("video command", () => {
       canRemuxVideo: false,
       canCopyAudio: false,
       browserPlayable: true,
+      duration: 0,
     });
     expect(canFastRemuxH264(input)).toBe(false);
   });
@@ -145,6 +161,7 @@ describe("video command", () => {
       canRemuxVideo: false,
       canCopyAudio: false,
       browserPlayable: true,
+      duration: 0,
     });
   });
 
@@ -154,12 +171,14 @@ describe("video command", () => {
       canRemuxVideo: true,
       canCopyAudio: false,
       browserPlayable: true,
+      duration: 0,
     });
     const unusualRate = buildMp4({ audioRate: 32_000 });
     expect(inspectFastRemuxMp4(unusualRate)).toEqual({
       canRemuxVideo: true,
       canCopyAudio: false,
       browserPlayable: true,
+      duration: 0,
     });
   });
 
@@ -169,6 +188,7 @@ describe("video command", () => {
       canRemuxVideo: false,
       canCopyAudio: false,
       browserPlayable: false,
+      duration: 0,
     });
   });
 });

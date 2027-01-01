@@ -1,6 +1,7 @@
 import { processInWorker } from "./media-worker-client";
 import type { CleaningProgress } from "./clean-video";
 import { canStripImageWithoutReencode } from "./image-fast-path";
+import { encodePhoto } from "./photo-quality";
 import { readBlobBytes } from "./read-blob";
 import { stripImageMetadata, stripVideoMetadata } from "./strip-metadata";
 import {
@@ -63,15 +64,18 @@ async function cleanImage(
       if (!ctx)
         throw new Error("Não foi possível preparar a foto neste navegador.");
       ctx.drawImage(image, 0, 0);
-      const encoded = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(
-          (blob) =>
-            blob
-              ? resolve(blob)
-              : reject(new Error("Não foi possível limpar a foto.")),
-          outputType,
-          0.9,
-        ),
+      const encoded = await encodePhoto(
+        (quality) =>
+          new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob(
+              (blob) =>
+                blob
+                  ? resolve(blob)
+                  : reject(new Error("Não foi possível limpar a foto.")),
+              outputType,
+              quality,
+            ),
+          ),
       );
       return new Blob(
         [stripImageMetadata(await readBlobBytes(encoded), outputType)],

@@ -3,6 +3,7 @@ import coreURL from "@ffmpeg/core?url";
 import {
   inspectFastRemuxMp4,
   videoCleanCommand,
+  videoQuality,
   videoRemuxCommand,
 } from "./video-command";
 import { readBlobBytes } from "./read-blob";
@@ -302,10 +303,10 @@ export async function cleanVideoBytes(
       }
 
       // Compatibility transcode when stream-copy is unsafe (e.g. HEVC, rotation, odd size).
-      for (const preset of ["ultrafast", "veryfast"]) {
-        const command = videoCleanCommand(inputPath, outputPath).map(
-          (arg) => (arg === "ultrafast" ? preset : arg),
-        );
+      const quality = videoQuality(remuxInfo.duration, maxOutputBytes);
+      const compact = { ...quality, preset: "veryfast", crf: 23 };
+      for (const attempt of [quality, compact]) {
+        const command = videoCleanCommand(inputPath, outputPath, attempt);
         const exit = await ffmpeg.exec(command, 360_000);
         if (exit !== 0)
           throw new Error(
@@ -314,7 +315,7 @@ export async function cleanVideoBytes(
         const bytes = await ffmpeg.readFile(outputPath);
         if (typeof bytes === "string")
           throw new Error("Formato de vídeo inválido.");
-        if (preset === "ultrafast" && bytes.byteLength > maxOutputBytes) {
+        if (attempt === quality && bytes.byteLength > maxOutputBytes) {
           await ffmpeg.deleteFile(outputPath);
           progress?.("encoding", 0);
           continue;
