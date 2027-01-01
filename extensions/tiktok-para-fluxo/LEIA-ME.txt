@@ -1,4 +1,4 @@
-Avança · TikTok e Instagram para o Modo Fluxo · v1.4.0
+Avança · TikTok e Instagram para o Modo Fluxo · v1.5.0
 Para Chrome e Edge no computador.
 
 INSTALAR
@@ -25,6 +25,18 @@ USAR
 5. Vídeos em alta: num perfil, clique no ícone e em "Ver em alta" (ou botão
    direito > Ver vídeos em alta deste perfil). No Instagram, use a aba Reels.
    Role a página para ler mais vídeos, marque e clique em Enviar.
+6. Minerar: num perfil do Instagram, clique no ícone e em "Acompanhar" (ou botão
+   direito > Acompanhar este perfil em Minerar). Também dá para colar vários
+   perfis na tela Minerar da Avança.
+
+COMO A TELA MINERAR LÊ OS PERFIS
+Com a tela Minerar aberta, a extensão lê os perfis públicos da sua lista, um de
+cada vez, numa aba do Instagram deste navegador. É preciso estar com um login
+aberto no Instagram: prefira um que não seja de uma conta em que você publica,
+porque o Instagram pode limitar um login que lê muitos perfis.
+Há um intervalo entre os perfis e um limite de 250 leituras por dia. Se o
+Instagram pedir uma pausa, a leitura para e espera uma hora. Perfis privados
+nunca são lidos, mesmo que o seu login siga a pessoa.
 
 COMO OS VÍDEOS EM ALTA SÃO ESCOLHIDOS
 "8x o normal" quer dizer que o vídeo teve 8 vezes as visualizações comuns
@@ -43,8 +55,11 @@ Enviar salva na biblioteca. Nada é agendado nem publicado.
 Use apenas vídeos que você tem autorização para baixar e publicar.
 
 PRIVACIDADE
-A extensão não lê senha, cookies nem a sessão do TikTok, do Instagram ou da
-Avança. Quando você clica, ela lê na página o endereço, a miniatura e as
-visualizações das publicações. Os números ficam só no seu navegador, e só os
-links que você envia vão para a página Baixar mídias da Avança. A Avança baixa o conteúdo público (do
-TikTok, pelo serviço TikWM) sem usar nenhuma conta sua.
+A extensão não lê senha nem a sessão do TikTok ou da Avança. Quando você clica,
+ela lê na página o endereço, a miniatura e as visualizações das publicações; só
+os links que você envia vão para a página Baixar mídias da Avança. A Avança
+baixa o conteúdo público (do TikTok, pelo serviço TikWM) sem usar conta sua.
+Para a tela Minerar, as consultas saem da própria página do Instagram com o
+login que já está aberto nela. O login e os cookies ficam no navegador e nunca
+são enviados à Avança: para lá vão só o nome, a foto, os seguidores e os números
+das publicações dos perfis públicos que você acompanha.

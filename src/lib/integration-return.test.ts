@@ -17,3 +17,9 @@ it("permite voltar ao módulo de downloads somente pelo caminho exato", () => {
   expect(integrationReturnPath("/avanca/baixar-midias?token=x")).toBe("/avanca");
   expect(integrationReturnPath("//example.org/avanca/baixar-midias")).toBe("/avanca");
 });
+it("volta para Minerar com o perfil que a extensão pediu", () => {
+  expect(integrationReturnPath("/avanca/minerar")).toBe("/avanca/minerar");
+  expect(integrationReturnPath("/avanca/minerar?perfil=loja.um&token=x")).toBe("/avanca/minerar?perfil=loja.um");
+  expect(integrationReturnPath("/avanca/minerar?perfil=%3Cscript%3E")).toBe("/avanca/minerar");
+  expect(integrationReturnPath("//example.org/avanca/minerar")).toBe("/avanca");
+});
