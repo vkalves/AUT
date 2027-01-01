@@ -1,4 +1,5 @@
 import { canStripImageWithoutReencode } from "./image-fast-path";
+import { encodePhoto } from "./photo-quality";
 import { readBlobBytes } from "./read-blob";
 import { stripImageMetadata, stripVideoMetadata } from "./strip-metadata";
 
@@ -46,10 +47,9 @@ self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
           if (!ctx)
             throw new Error("Não foi possível preparar a foto neste navegador.");
           ctx.drawImage(image, 0, 0);
-          const encoded = await canvas.convertToBlob({
-            type: data.outputType,
-            quality: 0.9,
-          });
+          const encoded = await encodePhoto((quality) =>
+            canvas.convertToBlob({ type: data.outputType, quality }),
+          );
           const verified = stripImageMetadata(
             await readBlobBytes(encoded),
             data.outputType,

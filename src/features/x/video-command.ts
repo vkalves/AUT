@@ -1,6 +1,38 @@
 // Decode/re-encode only picture and first audio stream. Do not copy original
 // container tags, track tags, chapters, thumbnails, data or subtitle streams.
-export const videoCleanCommand = (input: string, output: string) => [
+//
+// Videos up to 15 s use "superfast", which looks better at the same bitrate but
+// takes about twice as long. Longer ones stay on "ultrafast" to finish inside
+// the time limit; CRF 18 costs them no extra time over CRF 23.
+// The bitrate ceiling keeps the file inside Instagram's 25 Mbps and the upload
+// limit, without needing a second encode.
+const MAX_VIDEO_KBPS = 22_000;
+const MIN_QUALITY_KBPS = 8_000;
+const AUDIO_KBPS = 128;
+const SUPERFAST_SECONDS = 15;
+
+/** Quality settings that fit `maxBytes`. Unknown durations keep only the ceiling. */
+export function videoQuality(durationSeconds = 0, maxBytes = Infinity) {
+  // 8% of slack: the ceiling is an average over the buffer, plus MP4 overhead.
+  const budget =
+    durationSeconds > 0 && Number.isFinite(maxBytes)
+      ? Math.floor((maxBytes * 8 * 0.92) / durationSeconds / 1000) - AUDIO_KBPS
+      : Infinity;
+  // Too long for high quality: CRF 23 is less likely to need the compact retry.
+  const preset =
+    durationSeconds > 0 && durationSeconds <= SUPERFAST_SECONDS
+      ? "superfast"
+      : "ultrafast";
+  return budget < MIN_QUALITY_KBPS
+    ? { preset, crf: 23, maxKbps: MAX_VIDEO_KBPS }
+    : { preset, crf: 18, maxKbps: Math.min(MAX_VIDEO_KBPS, budget) };
+}
+
+export const videoCleanCommand = (
+  input: string,
+  output: string,
+  { preset, crf, maxKbps } = videoQuality(),
+) => [
   "-i",
   input,
   "-map",
@@ -14,19 +46,19 @@ export const videoCleanCommand = (input: string, output: string) => [
   "-map_chapters",
   "-1",
   "-vf",
-  "scale=if(gt(iw\\,ih)\\,min(1920\\,iw)\\,min(1080\\,iw)):if(gt(iw\\,ih)\\,min(1080\\,ih)\\,min(1920\\,ih)):flags=fast_bilinear:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2,sidedata=delete",
+  "scale=if(gt(iw\\,ih)\\,min(1920\\,iw)\\,min(1080\\,iw)):if(gt(iw\\,ih)\\,min(1080\\,ih)\\,min(1920\\,ih)):flags=bicubic:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2,fps=if(lt(source_fps\\,23)\\,30\\,min(source_fps\\,30)),sidedata=delete",
   "-fps_mode",
   "cfr",
-  "-r",
-  "30",
   "-c:v",
   "libx264",
   "-preset",
-  "ultrafast",
-  "-tune",
-  "zerolatency",
+  preset,
   "-crf",
-  "23",
+  String(crf),
+  "-maxrate",
+  `${maxKbps}k`,
+  "-bufsize",
+  `${maxKbps}k`,
   "-pix_fmt",
   "yuv420p",
   "-bsf:v",
@@ -236,13 +268,28 @@ export type FastRemuxInspection = {
   canCopyAudio: boolean;
   /** First video track is H.264 8-bit 4:2:0, which browsers can preview. */
   browserPlayable: boolean;
+  /** Movie duration in seconds; 0 when the header does not say. */
+  duration: number;
 };
 
-const noFastRemux = (browserPlayable = false): FastRemuxInspection => ({
+const noFastRemux = (browserPlayable = false, duration = 0): FastRemuxInspection => ({
   canRemuxVideo: false,
   canCopyAudio: false,
   browserPlayable,
+  duration,
 });
+
+function readDuration(bytes: Uint8Array, view: DataView, mvhd?: Mp4Box) {
+  if (!mvhd) return 0;
+  const long = bytes[mvhd.body] === 1;
+  if (mvhd.body + (long ? 32 : 20) > mvhd.end) return 0;
+  const scale = view.getUint32(mvhd.body + (long ? 20 : 12));
+  const units = long
+    ? Number(view.getBigUint64(mvhd.body + 24))
+    : view.getUint32(mvhd.body + 16);
+  const unknown = long ? units >= 2 ** 63 : units === 0xffffffff;
+  return scale && !unknown ? units / scale : 0;
+}
 
 function isCopyableAacAudio(view: DataView, entry: Mp4Box) {
   if (entry.type !== "mp4a" || entry.body + 28 > entry.end) return false;
@@ -278,6 +325,11 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
       moovs[0].end,
     );
     if (!moovChildren) return noFastRemux();
+    const duration = readDuration(
+      input,
+      view,
+      moovChildren.find((box) => box.type === "mvhd"),
+    );
     let checkedFirstVideo = false;
     let firstVideoValid = false;
     let checkedFirstAudio = false;
@@ -291,7 +343,7 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
         ? readMp4Children(input, view, mdia.body, mdia.end)
         : null;
       const handler = mdiaChildren?.find((box) => box.type === "hdlr");
-      if (!handler || handler.body + 12 > handler.end) return noFastRemux();
+      if (!handler || handler.body + 12 > handler.end) return noFastRemux(false, duration);
       const handlerType = String.fromCharCode(
         ...input.subarray(handler.body + 8, handler.body + 12),
       );
@@ -331,8 +383,8 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
 
       if (handlerType !== "vide" || checkedFirstVideo) continue;
       checkedFirstVideo = true;
-      if (!stsd || stsd.body + 8 > stsd.end) return noFastRemux();
-      if (view.getUint32(stsd.body + 4) !== 1) return noFastRemux();
+      if (!stsd || stsd.body + 8 > stsd.end) return noFastRemux(false, duration);
+      if (view.getUint32(stsd.body + 4) !== 1) return noFastRemux(false, duration);
       const entry = readMp4Box(input, view, stsd.body + 8, stsd.end);
       if (
         !entry ||
@@ -341,7 +393,7 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
         (entry.type !== "avc1" && entry.type !== "avc3") ||
         entry.body + 78 > entry.end
       ) {
-        return noFastRemux();
+        return noFastRemux(false, duration);
       }
       const entryChildren = readMp4Children(
         input,
@@ -351,20 +403,20 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
       );
       const avcC = entryChildren?.find((box) => box.type === "avcC");
       if (!avcC || !hasEightBit420AvcC(input, view, avcC)) {
-        return noFastRemux();
+        return noFastRemux(false, duration);
       }
       const tkhd = trackChildren?.find((box) => box.type === "tkhd");
-      if (!tkhd) return noFastRemux();
+      if (!tkhd) return noFastRemux(false, duration);
       // The codec itself is decodable by browsers even when rotation or odd
       // dimensions force the FFmpeg compatibility transcode.
       browserPlayable = true;
       if (!hasIdentityTrackMatrix(input, view, tkhd)) {
-        return noFastRemux(true);
+        return noFastRemux(true, duration);
       }
       const width = view.getUint16(entry.body + 24);
       const height = view.getUint16(entry.body + 26);
       if (!width || !height || width % 2 || height % 2) {
-        return noFastRemux(true);
+        return noFastRemux(true, duration);
       }
       firstVideoValid = true;
     }
@@ -373,6 +425,7 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
       canRemuxVideo: firstVideoValid,
       canCopyAudio: firstVideoValid && firstAudioMp4a,
       browserPlayable,
+      duration,
     };
   } catch {
     return noFastRemux();

@@ -1,4 +1,4 @@
-import { mediaURL, parseTikTokLink, VIDEO_ID } from "./tiktok";
+import { MAX_VIDEO_BYTES, mediaURL, parseTikTokLink, VIDEO_ID } from "./tiktok";
 
 type Link = ReturnType<typeof parseTikTokLink>;
 export const providerURL = (link: Link) =>
@@ -13,9 +13,15 @@ export function providerMediaURL(raw: string) {
   return url.href;
 }
 
+/**
+ * A HD (1080p) costuma vir em HEVC, que a limpeza precisa recodificar: cerca de 3 s por segundo de vídeo.
+ * Acima disto ela arriscaria passar do tempo limite, e a versão comum é copiada sem recodificar.
+ */
+const MAX_HD_SECONDS = 45;
+
 export function providerVideo(payload: unknown, link: Link) {
   const response = payload as {code?:number; msg?:unknown; data?:{
-    id?:string; play?:string; hdplay?:string; wmplay?:string; images?:unknown[];
+    id?:string; play?:string; hdplay?:string; wmplay?:string; images?:unknown[]; duration?:number; hd_size?:number;
   }};
   // Acima do limite gratuito, o TikWM responde 200 com um aviso em vez do vídeo.
   if (response?.code !== 0 && /limit/i.test(String(response?.msg ?? ""))) throw new Error("busy");
@@ -25,7 +31,9 @@ export function providerVideo(payload: unknown, link: Link) {
     throw new Error("provider_unavailable");
   }
   const urls = new Set<string>();
-  for (const raw of [data.play, data.hdplay, data.wmplay]) {
+  const hdFirst = Number(data.duration) > 0 && Number(data.duration) <= MAX_HD_SECONDS &&
+    !(Number(data.hd_size) > MAX_VIDEO_BYTES);
+  for (const raw of hdFirst ? [data.hdplay, data.play, data.wmplay] : [data.play, data.hdplay, data.wmplay]) {
     if (typeof raw !== "string" || !raw.trim()) continue;
     try { urls.add(providerMediaURL(raw)); } catch { /* Skip other hosts. */ }
   }
