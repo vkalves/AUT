@@ -7,7 +7,7 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 source = root / "extensions/tiktok-para-fluxo"
 target = root / "public/extensions/tiktok-para-fluxo.zip"
-files = ["manifest.json", "background.js", "site.js", "alta.js", "minerar.js", "icon16.png", "icon48.png", "icon128.png", "LEIA-ME.txt"]
+files = ["manifest.json", "background.js", "site.js", "alta.js", "minerar.js", "captura.js", "icon16.png", "icon48.png", "icon128.png", "LEIA-ME.txt"]
 parser = argparse.ArgumentParser()
 parser.add_argument("--check", action="store_true")
 args = parser.parse_args()

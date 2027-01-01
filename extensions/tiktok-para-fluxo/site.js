@@ -33,11 +33,11 @@ window.addEventListener("message", async (event) => {
     ask({ type: "resultado", id: typeof id === "string" ? id : undefined, ok: ok === true, message: String(message ?? "").slice(0, 200) });
   } else if (event.data.type === "oi") {
     window.postMessage({ source: "avanca-extensao", type: "versao", version: chrome.runtime?.getManifest?.().version }, origin);
-  } else if (event.data.type === "ler_perfil") {
-    const { id, username, pages, followers } = event.data;
+  } else if (event.data.type === "ler") {
+    const { id, what, word, username, pages, followers, similar } = event.data;
     // Com a extensão recarregada e esta página antiga, a chamada falha na hora.
-    const answer = await Promise.resolve().then(() => chrome.runtime.sendMessage({ type: "ler_perfil", username, pages, followers })).catch(() => undefined);
-    window.postMessage({ source: "avanca-extensao", type: "perfil_lido", id, answer: answer ?? { stop: "reload" } }, origin);
+    const answer = await Promise.resolve().then(() => chrome.runtime.sendMessage({ type: "ler", what, word, username, pages, followers, similar })).catch(() => undefined);
+    window.postMessage({ source: "avanca-extensao", type: "lido", id, answer: answer ?? { stop: "reload" } }, origin);
   } else if (event.data.type === "ler_fim") {
     Promise.resolve().then(() => chrome.runtime.sendMessage({ type: "ler_fim" })).catch(() => {});
   }

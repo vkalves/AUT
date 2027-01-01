@@ -1,16 +1,23 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { sendQueue, subscribeSendQueue, type SendItem } from "@/features/media-download/send-queue";
-import type { FollowerDay, MinedPost, MinedProfile, ProfileStats, ScoredPost, Suggestion } from "./analysis";
+import type { FollowerDay, MinedPost, MinedProfile, Niche, ProfileStats, ScoredPost } from "./analysis";
 import { loadCovers, type Cover } from "./api";
 
 export type Mining = {
-  userId: string;
-  /** Só os acompanhados; os removidos ficam de fora. */
-  profiles: MinedProfile[]; posts: ScoredPost[]; history: FollowerDay[]; stats: ProfileStats[]; suggestions: Suggestion[]; tags: string[];
+  userId: string; niche: Niche | null;
+  /** Os recusados pela pessoa ficam de fora. */
+  profiles: MinedProfile[]; posts: ScoredPost[]; history: FollowerDay[]; stats: ProfileStats[];
+  /** A extensão está pronta e nada está rodando. */
+  canMine: boolean;
   openPost: (post: ScoredPost) => void; openProfile: (username: string) => void;
-  add: (names?: string) => void; refresh: (profiles: MinedProfile[]) => void;
+  /** Procura criadores parecidos com este. */
+  mineLike: (username: string) => void;
   send: (posts: Pick<MinedPost, "code" | "kind">[]) => void;
+  /** Tira os posts da lista. */
+  dismiss: (posts: MinedPost[]) => void;
+  /** "Não é do meu nicho": apaga o que veio deste criador e não deixa ele voltar. */
+  refuse: (username: string) => Promise<boolean>;
 };
 export const MiningContext = createContext<Mining | null>(null);
 export function useMining() {

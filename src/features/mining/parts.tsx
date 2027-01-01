@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { BadgeCheck, Check, ExternalLink, FolderInput, Heart, Images, Loader2, MessageCircle, Music2, Play } from "lucide-react";
+import { BadgeCheck, Check, ExternalLink, FolderInput, Heart, Images, Loader2, MessageCircle, Music2, Play, Search, UserX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { SendItem } from "@/features/media-download/send-queue";
-import { VIRAL, type Kind, type MinedPost, type MinedProfile, type ScoredPost } from "./analysis";
+import { isNew, VIRAL, type Kind, type MinedPost, type MinedProfile, type ScoredPost } from "./analysis";
 import { useCovers, useMining, useSending } from "./context";
 import { age, KINDS, postLink, profileLink, short, timesText } from "./format";
 
@@ -24,7 +24,7 @@ export function Cover({ src, kind }: { src?: string; kind: Kind }) {
 }
 export function Times({ value }: { value: number | null }) {
   return value === null ? null
-    : <span className={`mn-times${value >= VIRAL ? " is-viral" : ""}`} title="Quantas vezes o normal deste perfil">{timesText(value)}</span>;
+    : <span className={`mn-times${value >= VIRAL ? " is-viral" : ""}`} title="Quantas vezes o normal deste criador">{timesText(value)}</span>;
 }
 export function ProfileName({ profile }: { profile: MinedProfile }) {
   return <span className="mn-name">@{profile.username}{profile.verified && <BadgeCheck aria-label="Verificado" />}</span>;
@@ -45,11 +45,12 @@ export function SendButton({ post, item, full }: { post: MinedPost; item?: SendI
 export function PostCard({ post, thumb, caption, item, marked, onMark }: {
   post: ScoredPost; thumb?: string; caption?: string; item?: SendItem; marked?: boolean; onMark?: () => void;
 }) {
-  const { openPost, openProfile } = useMining();
+  const { niche, openPost, openProfile, canMine, mineLike, dismiss } = useMining();
   return <li className={`mn-post${marked ? " is-marked" : ""}`}>
     <div className="mn-cover">
       <button type="button" aria-label={`Ver ${KINDS[post.kind].toLowerCase()} de @${post.username}`} onClick={() => openPost(post)}>
         <Cover src={thumb} kind={post.kind} />
+        {onMark && isNew(post, niche?.runAt ?? null) && <span className="mn-new">Novo</span>}
         <span className="mn-kind">{KINDS[post.kind]}{post.seconds ? ` ${clock(post.seconds)}` : post.slides ? ` ${post.slides}` : ""}</span>
         <Times value={post.times} />
         <strong>{post.views ? <>{short(post.views)} <small>views</small></> : post.likes !== null && <>{short(post.likes)} <small>curtidas</small></>}</strong>
@@ -65,17 +66,21 @@ export function PostCard({ post, thumb, caption, item, marked, onMark }: {
       <span title="Curtidas"><Heart aria-label="Curtidas" />{short(post.likes)}</span>
       <span title="Comentários"><MessageCircle aria-label="Comentários" />{short(post.comments)}</span>
     </p>
-    <SendButton post={post} item={item} /></>}
+    <SendButton post={post} item={item} />
+    <div className="mn-more">
+      <button type="button" disabled={!canMine} title={`Procurar criadores parecidos com @${post.username}`} onClick={() => mineLike(post.username)}><Search />Mais como este</button>
+      <button type="button" aria-label={`Descartar post de @${post.username}`} title="Descartar" onClick={() => dismiss([post])}><X /></button>
+    </div></>}
   </li>;
 }
 
 export function PostDialog({ post, onClose }: { post: ScoredPost; onClose: () => void }) {
-  const { openProfile } = useMining();
+  const { openProfile, canMine, mineLike, refuse } = useMining();
   const cover = useCovers([post.code]).get(post.code);
   const item = useSending().get(postLink(post));
   const numbers: [string, string][] = [
     ["Visualizações", short(post.views)], ["Curtidas", short(post.likes)], ["Comentários", short(post.comments)],
-    ["Normal do perfil", post.usual === null ? "—" : `${short(Math.round(post.usual))} ${post.kind === "reel" && post.views ? "views" : "interações"}`],
+    ["Normal do criador", post.usual === null ? "—" : `${short(Math.round(post.usual))} ${post.kind === "reel" && post.views ? "views" : "interações"}`],
   ];
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="mn-dialog max-w-3xl">
@@ -86,13 +91,15 @@ export function PostDialog({ post, onClose }: { post: ScoredPost; onClose: () =>
           <DialogTitle>{KINDS[post.kind]} de <button type="button" onClick={() => openProfile(post.username)}>@{post.username}</button></DialogTitle>
           <DialogDescription>{new Date(post.at).toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" })}</DialogDescription>
         </div>
-        {post.times !== null && <p className="mn-big"><Times value={post.times} /> o normal deste perfil</p>}
+        {post.times !== null && <p className="mn-big"><Times value={post.times} /> o normal deste criador</p>}
         <dl className="mn-facts">{numbers.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         {post.music && <p className="mn-song-line"><Music2 aria-hidden="true" />{post.music}{post.artist && ` · ${post.artist}`}</p>}
         {cover?.caption && <p className="mn-full-caption">{cover.caption}</p>}
         <div className="mn-actions">
           <SendButton post={post} item={item} full />
           <Button asChild size="sm" variant="outline"><a href={postLink(post)} target="_blank" rel="noopener noreferrer"><ExternalLink />Abrir no Instagram</a></Button>
+          <Button type="button" size="sm" variant="outline" disabled={!canMine} onClick={() => { mineLike(post.username); onClose(); }}><Search />Mais como este</Button>
+          <Button type="button" size="sm" variant="outline" onClick={async () => { if (await refuse(post.username)) onClose(); }}><UserX />Não é do meu nicho</Button>
         </div>
         <p className="mn-hint">Envie só o que você tem autorização para publicar.</p>
       </div>

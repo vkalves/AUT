@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Avança — TikTok e Instagram para o Fluxo",
-  "version": "1.5.0",
-  "description": "Salva do TikTok e do Instagram na biblioteca do Modo Fluxo, mostra os vídeos em alta de um perfil e lê os perfis da tela Minerar.",
+  "version": "1.6.0",
+  "description": "Salva do TikTok e do Instagram na biblioteca do Modo Fluxo, mostra os vídeos em alta de um perfil e procura vídeos do seu nicho para a tela Minerar.",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
   "host_permissions": ["https://www.instagram.com/*"],
   "action": { "default_title": "Enviar ao Modo Fluxo" },

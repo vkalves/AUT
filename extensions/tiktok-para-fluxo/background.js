@@ -179,7 +179,7 @@ function startSelection(grid) {
     chrome.runtime.sendMessage({ type: "lote", links });
   }, true);
   const trending = grid.trending ? [button("Ver em alta", () => chrome.runtime.sendMessage({ type: "alta" }))] : [];
-  if (grid.follow) trending.push(button("Acompanhar", () => chrome.runtime.sendMessage({ type: "acompanhar" })));
+  if (grid.follow) trending.push(button("Minerar parecidos", () => chrome.runtime.sendMessage({ type: "parecidos" })));
   bar.append(count, ...trending, all, send, button("Cancelar", stop));
   document.documentElement.append(bar);
   window.addEventListener("click", pick, true);
@@ -271,12 +271,13 @@ async function showTrending(tab) {
     .catch(() => notify(tab.id, "Não foi possível abrir os vídeos em alta. Atualize a página e tente de novo.", "error"));
 }
 
-// Minerar: o site pede um perfil de cada vez; aqui ficam o ritmo e os limites, que valem para todas as abas.
+// Minerar: o site pede uma busca ou um criador de cada vez; aqui ficam o ritmo e os limites, que valem para todas as abas.
 const READING = {
-  gap: 3000, // entre um perfil e outro, mais um tempo ao acaso
-  wait: 1500, // entre as consultas do mesmo perfil
-  daily: 250, // perfis lidos por dia
+  gap: 3000, // entre um pedido e outro, mais um tempo ao acaso
+  wait: 1500, // entre as consultas do mesmo pedido
+  daily: 300, // pedidos por dia
   pause: 3600000, // descanso quando o Instagram pede
+  search: 20000, // tempo para a página de busca montar os resultados
 };
 const loadReading = async () => ({ day: "", count: 0, last: 0, until: 0, ...(await chrome.storage.local.get("reading")).reading });
 const saveReading = (reading) => chrome.storage.local.set({ reading });
@@ -309,7 +310,48 @@ async function closeReadingTab() {
   if (tab && !tab.active) await chrome.tabs.remove(readingTab).catch(() => {});
 }
 
-async function readProfile({ username, pages, followers }, siteTab) {
+// Último recurso de uma busca: abre a página de busca do Instagram numa aba à parte e guarda o que ela mesma recebe.
+async function searchPage(word) {
+  const id = "avanca-captura";
+  await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
+  await chrome.scripting.registerContentScripts([{
+    id, matches: ["https://www.instagram.com/explore/*"], js: ["captura.js"], world: "MAIN", runAt: "document_start", persistAcrossSessions: false,
+  }]);
+  const tab = await chrome.tabs.create({ url: "https://www.instagram.com/explore/search/keyword/?q=" + encodeURIComponent(word), active: false });
+  let found = { posts: [], people: [] };
+  try {
+    for (const end = Date.now() + READING.search; Date.now() < end;) {
+      await new Promise((resolve) => setTimeout(resolve, READING.search / 10));
+      const target = { tabId: tab.id };
+      await chrome.scripting.executeScript({ target, world: "MAIN", files: ["minerar.js"] });
+      const [done] = await chrome.scripting.executeScript({
+        target, world: "MAIN", func: () => { const now = avancaColher(); window.scrollTo(0, document.documentElement.scrollHeight); return now; },
+      });
+      const before = found.posts.length;
+      if (done?.result?.posts.length >= before) found = done.result;
+      // Uma volta inteira sem nada novo: a página já mostrou o que ia mostrar.
+      if (before && found.posts.length === before) break;
+    }
+  } catch { /* a aba foi fechada no meio */ }
+  await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
+  await chrome.tabs.remove(tab.id).catch(() => {});
+  return found;
+}
+
+// O que cada pedido do site roda dentro da página do Instagram.
+const TASKS = {
+  perfil: ({ username, pages, followers, similar }) => ({
+    valid: /^[a-z0-9._]{1,30}$/.test(username),
+    func: (name, options) => avancaLerPerfil(name, options),
+    args: [username, { pages: pages === 2 ? 2 : 1, followers: followers === true, similar: similar === true, wait: READING.wait }],
+  }),
+  busca: ({ word }) => ({
+    valid: typeof word === "string" && word.length >= 2 && word.length <= 40, func: (text, options) => avancaBuscar(text, options), args: [word, { wait: READING.wait }],
+  }),
+  explorar: () => ({ valid: true, func: (options) => avancaExplorar(options), args: [{ wait: READING.wait }] }),
+};
+
+async function readNow(message, task, siteTab) {
   const reading = await loadReading();
   const today = new Date().toDateString();
   if (reading.day !== today) Object.assign(reading, { day: today, count: 0 });
@@ -325,12 +367,13 @@ async function readProfile({ username, pages, followers }, siteTab) {
   let answer;
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ["minerar.js"] });
-    const [done] = await chrome.scripting.executeScript({
-      target: { tabId }, func: (name, options) => avancaLerPerfil(name, options),
-      args: [username, { pages: pages === 2 ? 2 : 1, followers: followers === true, wait: READING.wait }],
-    });
+    const [done] = await chrome.scripting.executeScript({ target: { tabId }, func: task.func, args: task.args });
     answer = done?.result;
   } catch { /* a aba fechou ou mudou de página no meio da leitura */ }
+  if (message.what === "busca" && answer && !answer.stop && !answer.posts.length) {
+    const found = await searchPage(message.word);
+    answer = { ...answer, ...found, tried: [...(answer.tried ?? []), "aba " + found.posts.length] };
+  }
   reading.last = Date.now();
   if (answer?.stop === "pause") reading.until = Date.now() + READING.pause;
   await saveReading(reading);
@@ -338,21 +381,22 @@ async function readProfile({ username, pages, followers }, siteTab) {
 }
 
 function readingRequest(message, siteTab) {
-  const username = String(message.username ?? "").toLowerCase();
-  if (!/^[a-z0-9._]{1,30}$/.test(username)) return Promise.resolve({ problem: "missing" });
+  const request = { ...message, username: String(message.username ?? "").toLowerCase() };
+  const task = Object.hasOwn(TASKS, message.what) ? TASKS[message.what](request) : null;
+  if (!task?.valid) return Promise.resolve({ problem: "missing" });
   const run = readingTurn.then(async () => {
     // Sem isto o navegador pode desligar a extensão no meio de uma leitura demorada.
     const awake = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
-    try { return await readProfile({ ...message, username }, siteTab); } finally { clearInterval(awake); }
+    try { return await readNow(request, task, siteTab); } finally { clearInterval(awake); }
   });
   readingTurn = run.catch(() => {});
   return run;
 }
 
-// Leva o perfil aberto para a tela Minerar, onde a pessoa confirma.
+// Leva o perfil aberto para a tela Minerar, como exemplo do que procurar.
 async function followProfile(tab) {
   const owner = PROFILE_PAGE.test(tab?.url ?? "") && new URL(tab.url).hostname.endsWith("instagram.com") && new URL(tab.url).pathname.split("/")[1];
-  if (!owner) return notify(tab?.id, "Abra o perfil de alguém no Instagram para acompanhar em Minerar.", "error");
+  if (!owner) return notify(tab?.id, "Abra um perfil do seu nicho no Instagram para usar de exemplo em Minerar.", "error");
   const { site } = await chrome.storage.local.get("site");
   await chrome.tabs.create({ url: (SITES.includes(site) ? site : SITES[0]) + "/avanca/minerar?perfil=" + encodeURIComponent(owner.toLowerCase()) });
 }
@@ -410,7 +454,7 @@ function fromSite(message, sender) {
   const tabId = sender.tab?.id;
   if (tabId === undefined || !SITES.includes(new URL(sender.url).origin)) return Promise.resolve({});
   if (message.type === "site") chrome.storage.local.set({ site: new URL(sender.url).origin });
-  if (message.type === "ler_perfil") return readingRequest(message, tabId);
+  if (message.type === "ler") return readingRequest(message, tabId);
   if (message.type === "ler_fim") return closeReadingTab().then(() => ({}));
   return withQueue(async (queue) => {
     if (tabId !== queue.tabId) return {};
@@ -457,7 +501,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply({});
     return false;
   }
-  if (message?.type === "acompanhar") {
+  if (message?.type === "parecidos") {
     if (siteOf(sender.url) && sender.tab) followProfile({ id: sender.tab.id, url: sender.tab.url ?? sender.url });
     reply({});
     return false;
@@ -504,7 +548,7 @@ chrome.runtime.onInstalled.addListener(() => {
       documentUrlPatterns: pages,
     });
     chrome.contextMenus.create({
-      id: "follow", title: "Acompanhar este perfil em Minerar", contexts: ["page", "video", "image", "link"],
+      id: "follow", title: "Minerar vídeos parecidos com os deste perfil", contexts: ["page", "video", "image", "link"],
       documentUrlPatterns: ["*://*.instagram.com/*"],
     });
   });

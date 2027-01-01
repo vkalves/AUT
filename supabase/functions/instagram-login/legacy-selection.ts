@@ -23,8 +23,10 @@ export async function upgradeLegacySelection(nonce: string, verifier: string, se
   if (typeof nonce !== "string" || !/^[a-f0-9]{64}$/.test(nonce) ||
     typeof verifier !== "string" || !/^[a-f0-9]{64}$/.test(verifier)) throw new Error("invalid_selection");
   const hash = await digest("selection:" + nonce), proof = await digest(verifier);
+  const current = async () => validateCurrent(await store.findCurrent(hash, proof, new Date().toISOString()), hash, proof);
   const previous = await store.findLegacy(hash, proof, new Date().toISOString());
-  if (!eligible(previous)) return null;
+  // A simultaneous request may have finished the upgrade since the caller looked for the new row.
+  if (!eligible(previous)) return current();
   const { grant } = await readAccountSelection(nonce, verifier, serverKey, {
     async find() { return previous; },
   });
@@ -43,5 +45,5 @@ export async function upgradeLegacySelection(nonce: string, verifier: string, se
   const upgraded = await store.upgrade(previous, next, new Date().toISOString());
   // Another new request may already have upgraded/claimed/completed this same choice.
   // An old request may have consumed it: no row then means no duplicate operation.
-  return validateCurrent(upgraded ?? await store.findCurrent(hash, proof, new Date().toISOString()), hash, proof);
+  return upgraded ? validateCurrent(upgraded, hash, proof) : current();
 }

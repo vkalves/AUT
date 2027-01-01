@@ -2,14 +2,17 @@
 
 export type Kind = "reel" | "carousel" | "photo";
 export type MinedProfile = {
-  username: string; name: string; avatar: string; verified: boolean; followers: number | null; tags: string[];
+  username: string; name: string; avatar: string; verified: boolean; followers: number | null;
   hidden: boolean; problem: "" | "private" | "missing" | "changed"; checkedAt: number | null; followersAt: number | null;
 };
 export type MinedPost = {
   code: string; username: string; kind: Kind; at: number;
   views: number | null; likes: number | null; comments: number | null; seconds: number | null; slides: number | null;
   musicId: string; music: string; artist: string; partners: string[]; sentAt: number | null;
+  /** Quando a mineração trouxe este post pela primeira vez. */
+  foundAt: number;
 };
+export type Niche = { words: string[]; explore: boolean; runAt: number | null };
 /** times: quantas vezes o normal do próprio perfil. null quando ainda não dá para saber. */
 export type ScoredPost = MinedPost & { times: number | null; usual: number | null };
 export type FollowerDay = { username: string; day: string; followers: number };
@@ -65,13 +68,15 @@ export function scorePosts(posts: MinedPost[], now = Date.now()): ScoredPost[] {
 }
 
 export type Period = "today" | "yesterday" | 7 | 15 | 30 | 90;
-export type Sort = "times" | "views" | "likes" | "comments" | "recent";
+export type Sort = "rising" | "times" | "views" | "likes" | "comments" | "recent";
 export type Length = "" | "15" | "30" | "60" | "more";
 export type Filters = {
-  period: Period; sort: Sort; kind: Kind | "all"; length: Length; tag: string; minViews: number; viral: boolean; hideSent: boolean;
+  period: Period; sort: Sort; kind: Kind | "all"; length: Length; minViews: number; viral: boolean; hideSent: boolean;
+  /** Só o que chegou na última mineração. */
+  fresh: boolean;
 };
 
-export const DEFAULT_FILTERS: Filters = { period: 7, sort: "times", kind: "all", length: "", tag: "", minViews: 0, viral: false, hideSent: false };
+export const DEFAULT_FILTERS: Filters = { period: 30, sort: "rising", kind: "reel", length: "", minViews: 0, viral: false, hideSent: true, fresh: false };
 
 /** Início e fim do período, no fuso de quem está vendo. */
 export function periodRange(period: Period, now = Date.now()): [number, number] {
@@ -83,25 +88,60 @@ export function periodRange(period: Period, now = Date.now()): [number, number] 
 
 const LENGTHS: Record<Exclude<Length, "">, [number, number]> = { 15: [0, 15], 30: [16, 30], 60: [31, 60], more: [61, Infinity] };
 
-export function selectPosts(posts: ScoredPost[], profiles: MinedProfile[], filters: Filters, now = Date.now()): ScoredPost[] {
+/** Visualizações por dia no ar: mostra o que está subindo agora, e não o que juntou números por meses. */
+export const perDay = (post: MinedPost, now = Date.now()) => post.views === null ? null : post.views / Math.max(0.5, (now - post.at) / DAY);
+
+export function selectPosts(posts: ScoredPost[], filters: Filters, runAt: number | null, now = Date.now()): ScoredPost[] {
   const [from, to] = periodRange(filters.period, now);
-  const tagged = filters.tag && new Set(profiles.filter(profile => profile.tags.includes(filters.tag)).map(profile => profile.username));
   const order: Record<Sort, (post: ScoredPost) => number | null> = {
-    times: post => post.times, views: post => post.views, likes: post => post.likes, comments: post => post.comments, recent: post => post.at,
+    rising: post => perDay(post, now), times: post => post.times, views: post => post.views, likes: post => post.likes,
+    comments: post => post.comments, recent: post => post.at,
   };
   const value = order[filters.sort];
   return posts.filter(post => {
     if (post.at < from || post.at >= to) return false;
     if (filters.kind !== "all" && post.kind !== filters.kind) return false;
-    if (tagged && !tagged.has(post.username)) return false;
     if (filters.length) {
       const [least, most] = LENGTHS[filters.length];
       if (post.seconds === null || post.seconds < least || post.seconds > most) return false;
     }
     if (filters.minViews && (post.views ?? 0) < filters.minViews) return false;
     if (filters.viral && (post.times ?? 0) < VIRAL) return false;
+    if (filters.fresh && !isNew(post, runAt)) return false;
     return !(filters.hideSent && post.sentAt);
   }).sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1) || b.at - a.at);
+}
+export const isNew = (post: MinedPost, runAt: number | null) => runAt !== null && post.foundAt >= runAt;
+
+/** Uma leitura de criador vale por meio dia. */
+const FRESH = DAY / 2;
+/**
+ * Quem ler nesta mineração. A maior parte vai para quem ainda não foi lido, começando pelos mais vistos na busca;
+ * o resto, para quem já rendeu: vídeos enviados ao Fluxo e virais.
+ */
+export function pickCreators(profiles: MinedProfile[], posts: ScoredPost[], limit: number, now = Date.now()): MinedProfile[] {
+  const own = groupBy(posts, post => post.username);
+  const due = profiles.filter(profile => !profile.hidden && profile.problem !== "private" && profile.problem !== "missing"
+    && (!profile.checkedAt || now - profile.checkedAt > FRESH));
+  const worth = (profile: MinedProfile) => {
+    const mine = own.get(profile.username) ?? [];
+    return profile.checkedAt ? mine.filter(post => post.sentAt).length * 5 + mine.filter(post => (post.times ?? 0) >= VIRAL).length
+      : Math.max(0, ...mine.map(post => post.views ?? 0));
+  };
+  const ranked = (list: MinedProfile[]) => list.map(profile => ({ profile, worth: worth(profile) })).sort((a, b) => b.worth - a.worth).map(item => item.profile);
+  const unread = ranked(due.filter(profile => !profile.checkedAt)), known = ranked(due.filter(profile => profile.checkedAt));
+  const forNew = Math.max(Math.ceil(limit * .6), limit - known.length);
+  const first = unread.slice(0, forNew);
+  return [...first, ...known.slice(0, limit - first.length)];
+}
+
+/** Quem aparece marcado ou citado pelos criadores já lidos, a começar por quem aparece em mais deles. */
+export function pickPartners(profiles: MinedProfile[], posts: MinedPost[], limit: number): string[] {
+  const known = new Set(profiles.map(profile => profile.username)), from = new Map<string, Set<string>>();
+  for (const post of posts) for (const partner of post.partners) {
+    if (!known.has(partner)) from.set(partner, (from.get(partner) ?? new Set()).add(post.username));
+  }
+  return [...from].sort((a, b) => b[1].size - a[1].size).slice(0, limit).map(([username]) => username);
 }
 
 /** Quanto os seguidores mudaram entre a primeira e a última leitura do período. */
@@ -137,21 +177,6 @@ export function profileStats(profiles: MinedProfile[], posts: ScoredPost[], hist
       growth: growthOf(days.get(profile.username) ?? [], 30, now),
     };
   });
-}
-
-export type Suggestion = { username: string; from: string[] };
-/** Quem assina posts junto ou é citado pelos perfis acompanhados. Quem já foi removido não volta. */
-export function suggestProfiles(profiles: MinedProfile[], posts: MinedPost[]): Suggestion[] {
-  const known = new Set(profiles.map(profile => profile.username));
-  const found = new Map<string, Map<string, number>>();
-  for (const post of posts) for (const partner of post.partners) {
-    if (known.has(partner)) continue;
-    const from = found.get(partner) ?? new Map<string, number>();
-    found.set(partner, from.set(post.username, (from.get(post.username) ?? 0) + 1));
-  }
-  const total = (from: Map<string, number>) => sum([...from.values()]);
-  return [...found].sort(([, a], [, b]) => b.size - a.size || total(b) - total(a))
-    .map(([username, from]) => ({ username, from: [...from.keys()] }));
 }
 
 export type Song = { id: string; title: string; artist: string; posts: number; profiles: number; views: number; times: number | null; best: ScoredPost };
@@ -239,15 +264,15 @@ export function topHashtags(captions: string[], limit = 8): [string, number][] {
   return [...counts].sort((a, b) => b[1] - a[1]).slice(0, limit);
 }
 
-/** "@loja", "loja" e links de perfil do Instagram, separados por espaço, vírgula ou linha. */
-export function parseProfiles(text: string): { names: string[]; refused: string[] } {
-  const names = new Set<string>(), refused: string[] = [];
-  for (const piece of text.split(/[\s,;]+/).filter(Boolean)) {
-    const link = piece.match(/^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/([^/?#]+)/i);
-    const name = (link ? link[1] : piece.replace(/^@/, "")).toLowerCase();
-    const reserved = link && /^(p|reel|reels|stories|explore|direct|accounts|tv|share)$/.test(name);
-    if (!reserved && /^[a-z0-9._]{1,30}$/.test(name)) names.add(name); else refused.push(piece);
+export const MAX_WORDS = 12;
+/** Palavras, hashtags, "@perfil" e links de perfil, separados por vírgula ou linha. */
+export function parseNiche(text: string): string[] {
+  const words = new Set<string>();
+  for (const piece of text.split(/[,;\n]+/)) {
+    const clean = piece.trim().replace(/\s+/g, " ").toLowerCase();
+    const link = clean.match(/^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/([a-z0-9._]{1,30})\/?(?:[?#].*)?$/);
+    const word = link ? `@${link[1]}` : clean.replace(/^#/, "");
+    if (/^@[a-z0-9._]{1,30}$/.test(word) || (word.length >= 2 && word.length <= 40 && !/[@/<>"\\]/.test(word))) words.add(word);
   }
-  return { names: [...names], refused };
+  return [...words].slice(0, MAX_WORDS);
 }
-export const parseTags = (text: string) => [...new Set(text.split(",").map(tag => tag.trim().slice(0, 30)).filter(Boolean))].slice(0, 10);

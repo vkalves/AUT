@@ -63,6 +63,17 @@ describe('legacy OAuth selection rolling-upgrade compatibility',()=>{
   const results=await Promise.all([1,2].map(()=>upgradeLegacySelection(choice.selection,proof,key,s.legacy)));
   expect(results[0]).toEqual(results[1]);expect(results.every(Boolean)).toBe(true);expect(s.counts()).toEqual({swaps:1,consumes:0});expect(await openGrant(results[0]!,key)).toEqual(grant);
  });
+ it('re-reads the winning representation when the other request finished before the old row was looked up',async()=>{
+  const s=stores(),choice=await createAccountSelection(grant,'owner',proof,key,s.selection);
+  const first=upgradeLegacySelection(choice.selection,proof,key,s.legacy);
+  const late:LegacySelectionStore={...s.legacy,async findLegacy(...args){await first;return s.legacy.findLegacy(...args);}};
+  const second=await upgradeLegacySelection(choice.selection,proof,key,late);
+  expect(second).not.toBeNull();expect(second).toEqual(await first);expect(s.counts()).toEqual({swaps:1,consumes:0});
+  // Losing the race must not open the choice to another browser or revive an expired one.
+  expect(await upgradeLegacySelection(choice.selection,'b'.repeat(64),key,s.legacy)).toBeNull();
+  [...s.rows.values()][0].expires_at='2020-01-01T00:00:00Z';
+  expect(await upgradeLegacySelection(choice.selection,proof,key,s.legacy)).toBeNull();
+ });
  it('does not recreate an operation consumed by an old request during upgrade',async()=>{
   const s=stores(),choice=await createAccountSelection(grant,'owner',proof,key,s.selection);
   s.legacy.upgrade=async previous=>{s.rows.delete(previous.state_hash);return null;};
