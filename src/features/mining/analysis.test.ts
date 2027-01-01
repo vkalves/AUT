@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DAY, findStrategy, growthOf, parseProfiles, periodRange, profileStats, rankSongs, scorePosts, selectPosts, suggestProfiles, topHashtags,
+  DAY, findStrategy, growthOf, parseNiche, periodRange, pickCreators, pickPartners, profileStats, rankSongs, scorePosts, selectPosts, topHashtags,
   type Filters, type FollowerDay, type MinedPost, type MinedProfile,
 } from "./analysis";
 import { age, timesText } from "./format";
@@ -9,13 +9,13 @@ const now = new Date(2027, 0, 20, 15).getTime();
 let serial = 0;
 const post = (values: Partial<MinedPost> = {}): MinedPost => ({
   code: `C${serial++}`, username: "loja", kind: "reel", at: now - 5 * DAY, views: 1000, likes: 100, comments: 10, seconds: 12, slides: null,
-  musicId: "", music: "", artist: "", partners: [], sentAt: null, ...values,
+  musicId: "", music: "", artist: "", partners: [], sentAt: null, foundAt: now, ...values,
 });
 const profile = (username: string, values: Partial<MinedProfile> = {}): MinedProfile => ({
-  username, name: "", avatar: "", verified: false, followers: 1000, tags: [], hidden: false, problem: "", checkedAt: now, followersAt: now, ...values,
+  username, name: "", avatar: "", verified: false, followers: 1000, hidden: false, problem: "", checkedAt: now, followersAt: now, ...values,
 });
 const many = (amount: number, values: (n: number) => Partial<MinedPost>) => Array.from({ length: amount }, (_, n) => post(values(n)));
-const filters: Filters = { period: 30, sort: "times", kind: "all", length: "", tag: "", minViews: 0, viral: false, hideSent: false };
+const filters: Filters = { period: 30, sort: "times", kind: "all", length: "", minViews: 0, viral: false, hideSent: false, fresh: false };
 
 describe("comparação com o normal do perfil", () => {
   it("compara Reels por views e fotos por curtidas, cada perfil com ele mesmo", () => {
@@ -53,12 +53,11 @@ describe("comparação com o normal do perfil", () => {
 
 describe("filtros", () => {
   const posts = scorePosts([
-    ...many(6, () => ({})), post({ code: "VIRAL", views: 9000, seconds: 20 }), post({ code: "ENVIADO", views: 5000, sentAt: now }),
+    ...many(6, () => ({})), post({ code: "VIRAL", views: 9000, seconds: 20, foundAt: now - DAY }), post({ code: "ENVIADO", views: 5000, sentAt: now }),
     post({ code: "HOJE", at: now - 3600_000, views: 500 }), post({ code: "ONTEM", at: now - DAY, views: 700 }),
     post({ code: "OUTRA", username: "outra", kind: "carousel", views: null }),
   ], now);
-  const profiles = [profile("loja"), profile("outra", { tags: ["Loira"] })];
-  const codes = (changes: Partial<Filters>) => selectPosts(posts, profiles, { ...filters, ...changes }, now).map(item => item.code);
+  const codes = (changes: Partial<Filters>) => selectPosts(posts, { ...filters, ...changes }, now - 1000, now).map(item => item.code);
 
   it("separa por período no dia de quem vê", () => {
     expect(codes({ period: "today" })).toEqual(["HOJE"]);
@@ -70,13 +69,16 @@ describe("filtros", () => {
     expect(codes({ viral: true, hideSent: true })).toEqual(["VIRAL"]);
     expect(codes({ length: "30" })).toEqual(["VIRAL"]);
     expect(codes({ minViews: 5000 })).toEqual(["VIRAL", "ENVIADO"]);
-    expect(codes({ tag: "Loira" })).toEqual(["OUTRA"]);
+    expect(codes({ fresh: true, minViews: 5000 })).toEqual(["ENVIADO"]);
     expect(codes({ kind: "carousel" })).toEqual(["OUTRA"]);
     expect(codes({ sort: "recent" })[0]).toBe("HOJE");
+    // 9 mil em cinco dias perdem para 2 mil em duas horas.
+    const quick = scorePosts([post({ code: "LENTO", views: 9000 }), post({ code: "RAPIDO", at: now - 7200_000, views: 2000 })], now);
+    expect(selectPosts(quick, { ...filters, sort: "rising" }, null, now).map(item => item.code)).toEqual(["RAPIDO", "LENTO"]);
   });
 });
 
-describe("perfis", () => {
+describe("criadores", () => {
   const day = (username: string, daysAgo: number, followers: number): FollowerDay => ({ username, day: new Date(now - daysAgo * DAY).toISOString().slice(0, 10), followers });
 
   it("soma só os 30 dias e mede o crescimento entre a primeira e a última leitura", () => {
@@ -88,16 +90,32 @@ describe("perfis", () => {
     expect(growthOf([day("loja", 0, 1200)], 30, now)).toBeNull();
   });
 
-  it("sugere quem aparece em mais perfis e nunca quem já é conhecido ou foi removido", () => {
-    const posts = [post({ partners: ["nova", "removida", "uma"] }), post({ username: "outra", partners: ["nova", "loja"] }), post({ partners: ["uma"] })];
-    expect(suggestProfiles([profile("loja"), profile("outra"), profile("removida", { hidden: true })], posts))
-      .toEqual([{ username: "nova", from: ["loja", "outra"] }, { username: "uma", from: ["loja"] }]);
+  it("lê primeiro quem a busca trouxe e reserva lugar para quem já rendeu", () => {
+    const old = now - 2 * DAY;
+    const posts = scorePosts([
+      post({ username: "novo1", views: 10 }), post({ username: "novo2", views: 9000 }), post({ username: "rendeu", sentAt: now }), post({ username: "comum" }),
+    ], now);
+    const profiles = [
+      profile("novo1", { checkedAt: null }), profile("novo2", { checkedAt: null }), profile("novo3", { checkedAt: null }), profile("comum", { checkedAt: old }),
+      profile("rendeu", { checkedAt: old }), profile("hoje"), profile("fechado", { checkedAt: old, problem: "private" }), profile("recusado", { checkedAt: null, hidden: true }),
+    ];
+    const pick = (limit: number) => pickCreators(profiles, posts, limit, now).map(item => item.username);
+    expect(pick(3)).toEqual(["novo2", "novo1", "rendeu"]);
+    expect(pick(20)).toEqual(["novo2", "novo1", "novo3", "rendeu", "comum"]);
   });
 
-  it("entende nomes e links, e avisa o que não é perfil", () => {
-    expect(parseProfiles("@Loja.Um, duas_\nhttps://www.instagram.com/tres/?hl=pt https://instagram.com/reel/ABC/ não!")).toEqual({
-      names: ["loja.um", "duas_", "tres"], refused: ["https://instagram.com/reel/ABC/", "não!"],
-    });
+  it("chega a novos criadores por quem é citado, menos os já conhecidos ou recusados", () => {
+    const posts = [post({ partners: ["nova", "recusada", "uma"] }), post({ username: "outra", partners: ["nova", "loja"] }), post({ partners: ["uma"] })];
+    const profiles = [profile("loja"), profile("outra"), profile("recusada", { hidden: true })];
+    expect(pickPartners(profiles, posts, 5)).toEqual(["nova", "uma"]);
+    expect(pickPartners(profiles, posts, 1)).toEqual(["nova"]);
+    expect(pickPartners(profiles, posts, 0)).toEqual([]);
+  });
+
+  it("entende palavras, hashtags, @perfis e links", () => {
+    expect(parseNiche("Modelo  Biquíni, #praia; @Loja.Um\nhttps://www.instagram.com/tres/?hl=pt, praia, x, https://site.com/a, @não vale"))
+      .toEqual(["modelo biquíni", "praia", "@loja.um", "@tres"]);
+    expect(parseNiche(Array.from({ length: 20 }, (_, n) => `palavra${n}`).join())).toHaveLength(12);
   });
 });
 

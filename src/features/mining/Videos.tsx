@@ -10,12 +10,13 @@ import { Avatar, Choice, Empty, PostCard, ProfileName } from "./parts";
 const PERIODS: [Period, string][] = [["today", "Hoje"], ["yesterday", "Ontem"], [7, "7 dias"], [15, "15 dias"], [30, "30 dias"], [90, "90 dias"]];
 const PAGE = 30;
 
-export function Radar({ filters, onFilters, onTab }: { filters: Filters; onFilters: (filters: Filters) => void; onTab: (tab: "profiles" | "songs") => void }) {
-  const { userId, posts, profiles, stats, tags, openProfile, openPost, send } = useMining();
+export function Videos({ filters, onFilters, onSongs }: { filters: Filters; onFilters: (filters: Filters) => void; onSongs: () => void }) {
+  const { userId, niche, posts, stats, openProfile, openPost, send, dismiss } = useMining();
   const [amount, setAmount] = useState(PAGE);
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
-  const found = useMemo(() => selectPosts(posts, profiles, filters), [posts, profiles, filters]);
+  const runAt = niche?.runAt ?? null;
+  const found = useMemo(() => selectPosts(posts, filters, runAt), [posts, filters, runAt]);
   const shown = found.slice(0, amount);
   const covers = useCovers(shown.map(post => post.code));
   const queue = useSending();
@@ -31,9 +32,9 @@ export function Radar({ filters, onFilters, onTab }: { filters: Filters; onFilte
       <div className="mn-filters">
         <Choice label="Período" value={filters.period} options={PERIODS} onChange={period => change({ period })} />
         <Choice label="Tipo" value={filters.kind} onChange={kind => change({ kind })}
-          options={[["all", "Todos"], ["reel", "Reels"], ["carousel", "Carrosséis"], ["photo", "Fotos"]]} />
+          options={[["reel", "Reels"], ["carousel", "Carrosséis"], ["photo", "Fotos"], ["all", "Todos"]]} />
         <select aria-label="Ordenar por" value={filters.sort} onChange={event => change({ sort: event.target.value as Sort })}>
-          <option value="times">Mais acima do normal</option><option value="views">Mais vistos</option><option value="likes">Mais curtidos</option>
+          <option value="rising">Subindo agora</option><option value="times">Mais acima do normal</option><option value="views">Mais vistos</option><option value="likes">Mais curtidos</option>
           <option value="comments">Mais comentados</option><option value="recent">Mais recentes</option>
         </select>
         <select aria-label="Duração" value={filters.length} onChange={event => change({ length: event.target.value as Length })}>
@@ -44,14 +45,12 @@ export function Radar({ filters, onFilters, onTab }: { filters: Filters; onFilte
           <option value={0}>Qualquer view</option>
           {[10_000, 50_000, 100_000, 500_000, 1_000_000].map(value => <option key={value} value={value}>{short(value)}+ views</option>)}
         </select>
-        {tags.length > 0 && <select aria-label="Tag" value={filters.tag} onChange={event => change({ tag: event.target.value })}>
-          <option value="">Todas as tags</option>{tags.map(tag => <option key={tag}>{tag}</option>)}
-        </select>}
+        <label><input type="checkbox" checked={filters.fresh} onChange={event => change({ fresh: event.target.checked })} />Só novos</label>
         <label><input type="checkbox" checked={filters.viral} onChange={event => change({ viral: event.target.checked })} />Só virais (3x+)</label>
         <label><input type="checkbox" checked={filters.hideSent} onChange={event => change({ hideSent: event.target.checked })} />Ocultar enviados</label>
       </div>
       <div className="mn-section-head">
-        <h2 id="mn-hot">Posts em alta <span>{found.length.toLocaleString("pt-BR")}</span></h2>
+        <h2 id="mn-hot">{filters.kind === "reel" ? "Vídeos do nicho" : "Posts do nicho"} <span>{found.length.toLocaleString("pt-BR")}</span></h2>
         {shown.length > 0 && <button type="button" onClick={() => setMarked(new Set(shown.every(post => marked.has(post.code)) ? [] : shown.map(post => post.code)))}>
           {shown.every(post => marked.has(post.code)) ? "Desmarcar todos" : "Marcar os que aparecem"}</button>}
       </div>
@@ -59,21 +58,21 @@ export function Radar({ filters, onFilters, onTab }: { filters: Filters; onFilte
         {shown.map(post => <PostCard key={post.code} post={post} thumb={covers.get(post.code)?.thumb} caption={covers.get(post.code)?.caption ?? ""}
           item={queue.get(postLink(post))} marked={marked.has(post.code)} onMark={() => mark(post.code)} />)}
       </ul> : <Empty>
-        <p>{posts.length ? "Nenhum post com esses filtros." : "Os posts aparecem aqui depois da primeira leitura dos perfis."}</p>
-        {posts.length > 0 && <Button type="button" variant="outline" onClick={() => change({ ...DEFAULT_FILTERS, period: 90 })}>Ver tudo dos últimos 90 dias</Button>}
+        <p>{posts.length ? "Nenhum post com esses filtros." : "Os vídeos aparecem aqui assim que a busca encontrar os primeiros."}</p>
+        {posts.length > 0 && <Button type="button" variant="outline" onClick={() => change({ ...DEFAULT_FILTERS, period: 90, kind: "all", hideSent: false })}>Ver tudo dos últimos 90 dias</Button>}
       </Empty>}
       {found.length > amount && <Button type="button" variant="outline" className="mx-auto" onClick={() => setAmount(amount + PAGE)}>Mostrar mais</Button>}
     </section>
 
     <aside className="mn-side">
       <section className="ws-card" aria-labelledby="mn-rising">
-        <div className="mn-section-head" title="Views dos posts dos últimos 3 dias"><h2 id="mn-rising">Perfis em alta</h2><button type="button" onClick={() => onTab("profiles")}>Ver todos</button></div>
+        <div className="mn-section-head" title="Views dos posts dos últimos 3 dias"><h2 id="mn-rising">Criadores em alta</h2></div>
         {rising.length ? <ol className="mn-list">{rising.map(item => <li key={item.profile.username}><button type="button" onClick={() => openProfile(item.profile.username)}>
           <Avatar profile={item.profile} /><span><ProfileName profile={item.profile} /><small>{short(item.recentViews)} views em 3 dias</small></span>
         </button></li>)}</ol> : <p className="mn-hint">Nenhum post nos últimos 3 dias.</p>}
       </section>
       <section className="ws-card" aria-labelledby="mn-week-songs">
-        <div className="mn-section-head"><h2 id="mn-week-songs">Músicas da semana</h2><button type="button" onClick={() => onTab("songs")}>Ver todas</button></div>
+        <div className="mn-section-head"><h2 id="mn-week-songs">Músicas da semana</h2><button type="button" onClick={onSongs}>Ver todas</button></div>
         {songs.length ? <ol className="mn-list">{songs.map(song => <li key={song.id}><button type="button" onClick={() => openPost(song.best)}>
           <span><span className="mn-name">{song.title}</span><small>{song.artist && `${song.artist} · `}{plural(song.posts, "post", "posts")}</small></span>
         </button></li>)}</ol> : <p className="mn-hint">Nenhuma música nos posts da semana.</p>}
@@ -82,7 +81,8 @@ export function Radar({ filters, onFilters, onTab }: { filters: Filters; onFilte
 
     {chosen.length > 0 && <div className="mn-selection" role="region" aria-label="Posts marcados">
       <p>{plural(chosen.length, "marcado", "marcados")}</p>
-      <Button type="button" variant="outline" size="sm" onClick={() => setMarked(new Set())}>Limpar</Button>
+      <Button type="button" variant="outline" size="sm" className="max-sm:hidden" onClick={() => setMarked(new Set())}>Limpar</Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => { dismiss(chosen); setMarked(new Set()); }}>Descartar</Button>
       <Button type="button" size="sm" onClick={() => setSending(true)}>Enviar ao Fluxo</Button>
     </div>}
     {sending && <Dialog open onOpenChange={setSending}>

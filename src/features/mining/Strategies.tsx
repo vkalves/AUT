@@ -6,7 +6,7 @@ import { Avatar, Choice, Empty, ProfileName } from "./parts";
 
 const percent = (value: number) => `${Math.round(value)}%`;
 
-/** Parte dos posts de cada grupo que passou de 3x o normal do perfil. */
+/** Parte dos posts de cada grupo que passou de 3x o normal do criador. */
 function Rates({ title, list, best, overall }: { title: string; list: Rate[]; best: Rate | null; overall: number }) {
   const top = Math.max(overall, ...list.map(item => item.rate), 1);
   return <section className="ws-card" aria-label={title}>
@@ -27,7 +27,7 @@ export function Strategies() {
   const ideas: [string, string][] = [
     found.bestTime && ["Horário", `${found.bestTime.label}: ${beats(found.bestTime)}`], found.bestDay && ["Dia", `${found.bestDay.label}: ${beats(found.bestDay)}`],
     found.bestLength && ["Duração", `Reels de ${found.bestLength.label.replace(/^[AM]/, letter => letter.toLowerCase())}: ${beats(found.bestLength)}`], found.bestFormat && ["Formato", `${found.bestFormat.label}: ${beats(found.bestFormat)}`],
-    found.bestPace && ["Ritmo", `${found.bestPace.label}: ${plural(found.bestPace.profiles, "perfil", "perfis")} nesse ritmo, com ${signed(found.bestPace.growth)} de seguidores.`],
+    found.bestPace && ["Ritmo", `${found.bestPace.label}: ${plural(found.bestPace.profiles, "criador", "criadores")} nesse ritmo, com ${signed(found.bestPace.growth)} de seguidores.`],
   ].filter((idea): idea is [string, string] => !!idea);
   const highest = Math.max(1, ...found.hours.map(item => item.rate));
   const compared: [string, (group: { growth: number | null; perDay: number | null; seconds: number | null }) => string][] = [
@@ -37,13 +37,13 @@ export function Strategies() {
   return <>
     <div className="mn-filters">
       <Choice label="Período" value={period} options={[[7, "7 dias"], [30, "30 dias"], [60, "60 dias"]]} onChange={value => setPeriod(value)} />
-      <p className="mn-hint">{plural(found.posts, "post comparado", "posts comparados")} · {percent(found.overall)} passaram de 3x o normal do perfil</p>
+      <p className="mn-hint">{plural(found.posts, "post comparado", "posts comparados")} · {percent(found.overall)} passaram de 3x o normal do criador</p>
     </div>
-    {found.posts < SAMPLE ? <Empty><p>Ainda há poucos posts neste período. Acompanhe mais perfis ou escolha um período maior.</p></Empty> : <>
+    {found.posts < SAMPLE ? <Empty><p>Ainda há poucos posts neste período. Minere mais vezes ou escolha um período maior.</p></Empty> : <>
       <section className="ws-card ws-stack" aria-labelledby="mn-ideas">
-        <div><h2 id="mn-ideas">O que vale testar</h2><p className="mn-hint">O que os posts que mais passaram do normal têm em comum nos seus perfis. É uma pista para testar, não uma garantia.</p></div>
+        <div><h2 id="mn-ideas">O que vale testar</h2><p className="mn-hint">O que os posts que mais passaram do normal têm em comum no seu nicho. É uma pista para testar, não uma garantia.</p></div>
         {ideas.length > 0 ? <dl className="mn-ideas">{ideas.map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
-          : <p>Nada se destacou o bastante neste período. Com mais perfis a comparação fica melhor.</p>}
+          : <p>Nada se destacou o bastante neste período. Com mais buscas a comparação fica melhor.</p>}
       </section>
       <div className="mn-columns">
         <Rates title="Horário" list={found.times} best={found.bestTime} overall={found.overall} />
@@ -71,7 +71,7 @@ export function Strategies() {
         {found.compare ? <div className="mn-table"><table>
           <thead><tr><th scope="col">No meio do grupo</th><th scope="col">{found.compare.top.size} que mais cresceram</th><th scope="col">Outros {found.compare.rest.size}</th></tr></thead>
           <tbody>{compared.map(([label, text]) => <tr key={label}><th scope="row">{label}</th><td>{text(found.compare!.top)}</td><td>{text(found.compare!.rest)}</td></tr>)}</tbody>
-        </table></div> : <p className="mn-hint">Com 8 perfis ou mais, aqui aparece o que os que mais cresceram fazem de diferente.</p>}
+        </table></div> : <p className="mn-hint">Com 8 criadores ou mais, aqui aparece o que os que mais cresceram fazem de diferente.</p>}
       </div> : <p className="mn-hint">O crescimento aparece depois de leituras em dias diferentes.</p>}
     </section>
   </>;

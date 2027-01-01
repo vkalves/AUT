@@ -1,5 +1,4 @@
 /* Minerar. Quadros, títulos e espaços entre blocos vêm de workspace-pages.css. */
-.mn-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mn :is(h2, h3), .mn-profile h3 { color: #f6f6f6; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .mn h2 > span { margin-left: 4px; color: #9d9d9d; font-weight: 450; font-variant-numeric: tabular-nums; }
 .mn-hint { color: #9d9d9d; font-size: 12.5px; line-height: 1.5; }
@@ -9,18 +8,29 @@
 .mn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 :is(.mn, .mn-dialog, .mn-profile) button > svg:first-child:not(:only-child), .mn-actions a > svg { width: 15px; height: 15px; margin-right: 6px; }
 
-.mn-reader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; font-size: 13.5px; }
-.workspace-shell .mn-reader { padding: 12px 16px; }
-.mn-reader > :first-child { flex: 1 1 320px; min-width: 0; }
-.mn-reader .mn-hint { max-width: 90ch; }
-.mn-reader p > svg { display: inline; width: 15px; height: 15px; margin: -2px 7px 0 0; }
-.mn-reader progress { width: min(100%, 320px); height: 4px; margin-top: 8px; overflow: hidden; border-radius: 4px; appearance: none; background: #2a2a2a; }
-.mn-reader progress::-webkit-progress-bar { background: #2a2a2a; }
-.mn-reader progress::-webkit-progress-value { background: #e3e3e3; }
-.mn-reader progress::-moz-progress-bar { background: #e3e3e3; }
+.mn-bar-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; font-size: 13.5px; }
+.workspace-shell .mn-bar-card { padding: 12px 16px; }
+.mn-bar-card > :first-child { flex: 1 1 320px; min-width: 0; }
+.mn-bar-card .mn-hint { max-width: 90ch; }
+.mn-bar-card p > svg { display: inline; width: 15px; height: 15px; margin: -2px 7px 0 0; }
+.mn-bar-card progress { width: min(100%, 320px); height: 4px; margin-top: 8px; overflow: hidden; border-radius: 4px; appearance: none; background: #2a2a2a; }
+.mn-bar-card progress::-webkit-progress-bar { background: #2a2a2a; }
+.mn-bar-card progress::-webkit-progress-value { background: #e3e3e3; }
+.mn-bar-card progress::-moz-progress-bar { background: #e3e3e3; }
 .mn-toggle, .mn-filters > label { display: flex; align-items: center; gap: 7px; min-height: 36px; color: #cfcfcf; font-size: 13px; cursor: pointer; }
 :is(.mn-toggle, .mn-filters > label) { margin-right: 6px; }
 .workspace-shell .mn input[type="checkbox"], .mn-confirm input { width: 16px; height: 16px; accent-color: #f1f1f1; cursor: pointer; }
+
+.mn-niche { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.mn-niche + * { margin-top: 10px; }
+.mn-words { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.mn-words li { max-width: 100%; overflow: hidden; padding: 4px 11px; border: 1px solid #ffffff1c; border-radius: 99px; color: #e3e3e3; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.mn-niche > button, .mn-more button { display: flex; align-items: center; gap: 5px; color: #b4b4b4; font-size: 12.5px; }
+.mn-niche > button:hover:enabled, .mn-more button:hover:enabled { color: #fff; }
+.mn-niche > button:disabled, .mn-more button:disabled { opacity: .45; }
+.mn .mn-niche > button > svg, .mn .mn-more svg { width: 13px; height: 13px; }
+.mn-first { display: grid; gap: 16px; width: 100%; max-width: 620px; }
+.mn-first .mn-hint { margin-top: 4px; }
 
 .mn-tabs { display: flex; gap: 4px; align-self: flex-start; max-width: 100%; padding: 4px; overflow-x: auto; border: 1px solid var(--avanca-panel-line); border-radius: 12px; scrollbar-width: none; }
 .mn-tabs button { flex: none; padding: 8px 18px; border-radius: 8px; color: #a8a8a8; font-size: 13.5px; font-weight: 500; }
@@ -50,6 +60,7 @@
 .mn-blank { display: grid; place-items: center; width: 100%; height: 100%; color: #6f6f6f; }
 .mn-blank svg { width: 24px; height: 24px; }
 .mn-kind { position: absolute; z-index: 1; top: 8px; left: 8px; padding: 2px 7px; border-radius: 6px; background: #000000b0; color: #fff; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.mn-new { position: absolute; z-index: 1; top: 34px; left: 8px; padding: 2px 7px; border-radius: 6px; background: #f4f4f4; color: #111; font-size: 11.5px; font-weight: 650; }
 .mn-times { padding: 2px 8px; border-radius: 6px; background: #2c2c2c; color: #f1f1f1; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .mn-times.is-viral { background: #f4f4f4; color: #111; }
 .mn-cover .mn-times { position: absolute; z-index: 1; right: 8px; bottom: 9px; }
@@ -69,6 +80,10 @@
 .mn-post .mn-send { margin-top: auto; }
 .mn-post .mn-send button { width: 100%; }
 .mn-send p { margin-top: 5px; color: #efb8a5; font-size: 12px; line-height: 1.4; }
+.mn-more { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+.mn-more button { min-height: 34px; }
+.mn-more button:last-child { justify-content: flex-end; width: 34px; }
+.mn .mn-more button:last-child svg { width: 15px; height: 15px; }
 .mn-grid-small { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px 10px; margin-top: 10px; }
 .mn-grid-small .mn-post-line button, .mn-profile .mn-grid-small .mn-cover strong small { display: none; }
 .mn-ghost { border-radius: 12px; background: #1b1b1b; aspect-ratio: 3 / 4; animation: mn-pulse 1.4s ease-in-out infinite alternate; }
@@ -89,14 +104,6 @@
 .mn-selection { position: sticky; z-index: 20; bottom: 14px; display: flex; align-items: center; gap: 8px; justify-self: center; padding: 8px 8px 8px 18px; border: 1px solid #ffffff38; border-radius: 14px; background: #1b1b1b; box-shadow: 0 10px 30px #000a; font-size: 13.5px; grid-column: 1 / -1; }
 .mn-selection p { margin-right: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.mn-podium { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--page-gap); }
-.mn-podium button { position: relative; display: grid; justify-items: center; width: 100%; text-align: center; }
-.mn-podium button:hover { border-color: #ffffff45; }
-.mn-podium b { position: absolute; top: 12px; left: 16px; color: #9d9d9d; font-size: 15px; font-weight: 600; }
-.mn-podium .mn-avatar { width: 58px; height: 58px; margin-bottom: 9px; }
-.mn-podium .mn-name { max-width: 100%; }
-.mn-podium strong { margin-top: 5px; color: #fff; font-size: 21px; font-weight: 650; letter-spacing: -.03em; }
-
 .mn-table { overflow-x: auto; }
 .mn-table table { width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
 .mn-table thead th { padding: 6px 12px 8px; color: #9d9d9d; font-size: 12px; font-weight: 450; text-align: right; white-space: nowrap; }
@@ -113,14 +120,6 @@
 .mn-table td a { display: inline-grid; place-items: center; width: 32px; height: 32px; }
 .mn-mini { flex: none; width: 34px; height: 44px; overflow: hidden; border-radius: 7px; background: #1b1b1b; }
 .mn-mini svg { width: 15px; height: 15px; }
-
-.mn-suggestions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 2px 28px; }
-.mn-suggestions li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 0; font-size: 13.5px; }
-.mn-suggestions li > div { flex: 1; min-width: 0; }
-.mn-suggestions small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mn-suggestions li > :is(a, button:last-child) { display: grid; flex: none; place-items: center; width: 32px; height: 32px; color: #a8a8a8; }
-.mn-suggestions li > :is(a, button:last-child):hover { color: #fff; }
-.mn-suggestions li > :is(a, button:last-child) svg { width: 16px; height: 16px; }
 
 .mn-ideas { display: grid; gap: 10px; font-size: 14px; }
 .mn-ideas > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; }
@@ -144,7 +143,6 @@
 .mn-growing { display: grid; gap: 20px 32px; align-items: start; }
 
 .mn-empty { display: grid; place-content: center; justify-items: center; gap: 14px; min-height: 260px; color: #b4b4b4; font-size: 14px; text-align: center; }
-.mn-steps { display: grid; gap: 8px; max-width: 62ch; padding-left: 20px; line-height: 1.5; text-align: left; list-style: decimal; }
 
 .mn-dialog iframe { width: 100%; height: min(72dvh, 620px); border: 0; border-radius: 12px; background: #000; }
 .mn-details { display: flex; flex-direction: column; gap: 16px; min-width: 0; font-size: 13.5px; }
@@ -163,21 +161,15 @@
 .mn-profile-head > div { flex: 1; min-width: 0; }
 .mn-profile-head .mn-avatar { width: 54px; height: 54px; }
 .mn-profile-head > a svg { width: 17px; height: 17px; }
-.mn-tags-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
-.mn-tags-form label { grid-column: 1 / -1; color: #9d9d9d; font-size: 12.5px; }
 .mn-hashtags { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #cfcfcf; font-size: 13px; }
 .mn-add { display: grid; gap: 12px; font-size: 13px; }
 .mn-add > label:not(.mn-confirm) { display: grid; gap: 6px; }
 .mn-confirm { display: flex; align-items: flex-start; gap: 9px; margin-block: 4px; line-height: 1.4; cursor: pointer; }
-.mn-used { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
-.mn-used button { padding: 4px 11px; border: 1px solid #ffffff1c; border-radius: 99px; color: #cfcfcf; font-size: 12.5px; }
-.mn-used button:hover { border-color: #ffffff55; color: #fff; }
 
 @media (min-width: 720px) {
   .mn-dialog { grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 24px; }
   .mn-details { padding-top: 4px; }
   .mn-facts-wide { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .mn-podium { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .mn-growing { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 @media (min-width: 1024px) { .mn-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

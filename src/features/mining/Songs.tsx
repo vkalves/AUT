@@ -23,8 +23,8 @@ export function Songs() {
       </select>
     </div>
     {songs.length ? <div className="mn-table"><table>
-      <thead><tr><th scope="col">#</th><th scope="col">Música</th><th scope="col">Posts</th><th scope="col">Perfis</th><th scope="col">Views</th>
-        <th scope="col" title="Média de quantas vezes o normal do perfil">Desempenho</th><th scope="col"><span className="sr-only">Abrir</span></th></tr></thead>
+      <thead><tr><th scope="col">#</th><th scope="col">Música</th><th scope="col">Posts</th><th scope="col">Criadores</th><th scope="col">Views</th>
+        <th scope="col" title="Média de quantas vezes o normal do criador">Desempenho</th><th scope="col"><span className="sr-only">Abrir</span></th></tr></thead>
       <tbody>{songs.map((song, index) => <tr key={song.id}>
         <td>{index + 1}</td>
         <th scope="row"><button type="button" onClick={() => openPost(song.best)} title="Ver o melhor post com esta música">
