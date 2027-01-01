@@ -179,6 +179,7 @@ function startSelection(grid) {
     chrome.runtime.sendMessage({ type: "lote", links });
   }, true);
   const trending = grid.trending ? [button("Ver em alta", () => chrome.runtime.sendMessage({ type: "alta" }))] : [];
+  if (grid.follow) trending.push(button("Acompanhar", () => chrome.runtime.sendMessage({ type: "acompanhar" })));
   bar.append(count, ...trending, all, send, button("Cancelar", stop));
   document.documentElement.append(bar);
   window.addEventListener("click", pick, true);
@@ -257,7 +258,9 @@ async function inPage(tabId, func, ...args) {
   return found?.result;
 }
 
-const selectMany = (tab, site) => inPage(tab.id, startSelection, { ...GRIDS[site], trending: PROFILE_PAGE.test(tab.url) });
+const selectMany = (tab, site) => inPage(tab.id, startSelection, {
+  ...GRIDS[site], trending: PROFILE_PAGE.test(tab.url), follow: site === "instagram" && PROFILE_PAGE.test(tab.url),
+});
 
 // Compara as visualizações que o perfil mostra e abre o painel com os vídeos acima do normal.
 async function showTrending(tab) {
@@ -266,6 +269,92 @@ async function showTrending(tab) {
   }
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["alta.js"] })
     .catch(() => notify(tab.id, "Não foi possível abrir os vídeos em alta. Atualize a página e tente de novo.", "error"));
+}
+
+// Minerar: o site pede um perfil de cada vez; aqui ficam o ritmo e os limites, que valem para todas as abas.
+const READING = {
+  gap: 3000, // entre um perfil e outro, mais um tempo ao acaso
+  wait: 1500, // entre as consultas do mesmo perfil
+  daily: 250, // perfis lidos por dia
+  pause: 3600000, // descanso quando o Instagram pede
+};
+const loadReading = async () => ({ day: "", count: 0, last: 0, until: 0, ...(await chrome.storage.local.get("reading")).reading });
+const saveReading = (reading) => chrome.storage.local.set({ reading });
+let readingTurn = Promise.resolve();
+
+const tabReady = async (tabId) => {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return false;
+    if (tab.status === "complete") return true;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
+};
+
+// Usa uma aba do Instagram que já esteja aberta; sem nenhuma, abre uma só para isto.
+async function instagramTab() {
+  const open = await chrome.tabs.query({ url: "https://www.instagram.com/*", status: "complete", discarded: false });
+  if (open.length) return open[0].id;
+  const tab = await chrome.tabs.create({ url: "https://www.instagram.com/", active: false, pinned: true });
+  await chrome.storage.session.set({ readingTab: tab.id });
+  return await tabReady(tab.id) ? tab.id : null;
+}
+async function closeReadingTab() {
+  const { readingTab } = await chrome.storage.session.get("readingTab");
+  if (readingTab === undefined) return;
+  await chrome.storage.session.remove(["readingTab", "readingSite"]);
+  const tab = await chrome.tabs.get(readingTab).catch(() => null);
+  // Se a pessoa passou a usar a aba, ela fica.
+  if (tab && !tab.active) await chrome.tabs.remove(readingTab).catch(() => {});
+}
+
+async function readProfile({ username, pages, followers }, siteTab) {
+  const reading = await loadReading();
+  const today = new Date().toDateString();
+  if (reading.day !== today) Object.assign(reading, { day: today, count: 0 });
+  if (Date.now() < reading.until) return { stop: "pause", until: reading.until };
+  if (reading.count >= READING.daily) return { stop: "limit" };
+  const rest = reading.last + READING.gap * (1 + Math.random()) - Date.now();
+  if (rest > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(rest, READING.gap * 2)));
+  await chrome.storage.session.set({ readingSite: siteTab });
+  const tabId = await instagramTab();
+  if (tabId === null) return { stop: "unavailable" };
+  Object.assign(reading, { count: reading.count + 1, last: Date.now() });
+  await saveReading(reading);
+  let answer;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["minerar.js"] });
+    const [done] = await chrome.scripting.executeScript({
+      target: { tabId }, func: (name, options) => avancaLerPerfil(name, options),
+      args: [username, { pages: pages === 2 ? 2 : 1, followers: followers === true, wait: READING.wait }],
+    });
+    answer = done?.result;
+  } catch { /* a aba fechou ou mudou de página no meio da leitura */ }
+  reading.last = Date.now();
+  if (answer?.stop === "pause") reading.until = Date.now() + READING.pause;
+  await saveReading(reading);
+  return { ...(answer ?? { stop: "unavailable" }), ...(reading.until > Date.now() ? { until: reading.until } : {}) };
+}
+
+function readingRequest(message, siteTab) {
+  const username = String(message.username ?? "").toLowerCase();
+  if (!/^[a-z0-9._]{1,30}$/.test(username)) return Promise.resolve({ problem: "missing" });
+  const run = readingTurn.then(async () => {
+    // Sem isto o navegador pode desligar a extensão no meio de uma leitura demorada.
+    const awake = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
+    try { return await readProfile({ ...message, username }, siteTab); } finally { clearInterval(awake); }
+  });
+  readingTurn = run.catch(() => {});
+  return run;
+}
+
+// Leva o perfil aberto para a tela Minerar, onde a pessoa confirma.
+async function followProfile(tab) {
+  const owner = PROFILE_PAGE.test(tab?.url ?? "") && new URL(tab.url).hostname.endsWith("instagram.com") && new URL(tab.url).pathname.split("/")[1];
+  if (!owner) return notify(tab?.id, "Abra o perfil de alguém no Instagram para acompanhar em Minerar.", "error");
+  const { site } = await chrome.storage.local.get("site");
+  await chrome.tabs.create({ url: (SITES.includes(site) ? site : SITES[0]) + "/avanca/minerar?perfil=" + encodeURIComponent(owner.toLowerCase()) });
 }
 
 async function fromTab(tab, linkUrl) {
@@ -321,6 +410,8 @@ function fromSite(message, sender) {
   const tabId = sender.tab?.id;
   if (tabId === undefined || !SITES.includes(new URL(sender.url).origin)) return Promise.resolve({});
   if (message.type === "site") chrome.storage.local.set({ site: new URL(sender.url).origin });
+  if (message.type === "ler_perfil") return readingRequest(message, tabId);
+  if (message.type === "ler_fim") return closeReadingTab().then(() => ({}));
   return withQueue(async (queue) => {
     if (tabId !== queue.tabId) return {};
     if (message.type === "site") {
@@ -366,11 +457,22 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply({});
     return false;
   }
+  if (message?.type === "acompanhar") {
+    if (siteOf(sender.url) && sender.tab) followProfile({ id: sender.tab.id, url: sender.tab.url ?? sender.url });
+    reply({});
+    return false;
+  }
   fromSite(message, sender).then(reply, () => reply({}));
   return true;
 });
 
 chrome.action.onClicked.addListener((tab) => fromTab(tab));
+
+// A tela Minerar fechou no meio de uma leitura: a aba do Instagram aberta para ela também sai.
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const { readingSite } = await chrome.storage.session.get("readingSite");
+  if (tabId === readingSite) await closeReadingTab();
+});
 
 chrome.tabs.onRemoved.addListener((tabId) => withQueue(async (queue) => {
   if (tabId !== queue.tabId) return;
@@ -401,6 +503,10 @@ chrome.runtime.onInstalled.addListener(() => {
       id: "trending", title: "Ver vídeos em alta deste perfil", contexts: ["page", "video", "image", "link"],
       documentUrlPatterns: pages,
     });
+    chrome.contextMenus.create({
+      id: "follow", title: "Acompanhar este perfil em Minerar", contexts: ["page", "video", "image", "link"],
+      documentUrlPatterns: ["*://*.instagram.com/*"],
+    });
   });
 });
 
@@ -410,5 +516,6 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     return site ? selectMany(tab, site) : undefined;
   }
   if (info.menuItemId === "trending") return showTrending(tab);
+  if (info.menuItemId === "follow") return followProfile(tab);
   return fromTab(tab, info.menuItemId === "link" ? info.linkUrl : undefined);
 });

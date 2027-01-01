@@ -20,7 +20,7 @@ export function ExtensionCard() {
           <li>Baixe o ZIP e extraia em uma pasta que você não vá apagar. Para atualizar, extraia por cima da pasta antiga.</li>
           <li>Abra chrome://extensions (ou edge://extensions) e ative o Modo do desenvolvedor.</li>
           <li>Na primeira vez, clique em Carregar sem compactação e escolha a pasta. Para atualizar, clique no botão de recarregar da extensão.</li>
-          <li>Fixe o ícone na barra. Num vídeo ou publicação, o clique envia; num perfil, abre a marcação de vários e os vídeos em alta.</li>
+          <li>Fixe o ícone na barra. Num vídeo ou publicação, o clique envia; num perfil, abre a marcação de vários, os vídeos em alta e o botão para acompanhar em Minerar.</li>
         </ol>
       </details>
     </section>

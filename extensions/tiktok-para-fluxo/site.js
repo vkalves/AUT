@@ -1,4 +1,4 @@
-// Ponte entre a página Baixar mídias e a extensão. Só conversa com a própria página.
+// Ponte entre o site (Baixar mídias e Minerar) e a extensão. Só conversa com a própria página.
 const origin = location.origin;
 let ready = false;
 let idle;
@@ -31,5 +31,14 @@ window.addEventListener("message", async (event) => {
   } else if (event.data.type === "resultado") {
     const { id, ok, message } = event.data;
     ask({ type: "resultado", id: typeof id === "string" ? id : undefined, ok: ok === true, message: String(message ?? "").slice(0, 200) });
+  } else if (event.data.type === "oi") {
+    window.postMessage({ source: "avanca-extensao", type: "versao", version: chrome.runtime?.getManifest?.().version }, origin);
+  } else if (event.data.type === "ler_perfil") {
+    const { id, username, pages, followers } = event.data;
+    // Com a extensão recarregada e esta página antiga, a chamada falha na hora.
+    const answer = await Promise.resolve().then(() => chrome.runtime.sendMessage({ type: "ler_perfil", username, pages, followers })).catch(() => undefined);
+    window.postMessage({ source: "avanca-extensao", type: "perfil_lido", id, answer: answer ?? { stop: "reload" } }, origin);
+  } else if (event.data.type === "ler_fim") {
+    Promise.resolve().then(() => chrome.runtime.sendMessage({ type: "ler_fim" })).catch(() => {});
   }
 });
