@@ -95,6 +95,7 @@ import {
 } from "../../../supabase/functions/instagram-publisher/schedule";
 import { playConfirmation, unlockAudio } from "./sound";
 import { AddFlowAccountsDialog } from "./AddFlowAccountsDialog";
+import { VideoPreview } from "./VideoPreview";
 import { AppendFlowMediaDialog } from "./AppendFlowMediaDialog";
 import { FlowRequests } from "./FlowRequests";
 import { FlowSharingDialog } from "./FlowSharingDialog";
@@ -1098,9 +1099,11 @@ export default function Flows({
             <div className="space-y-4">
               <div className="overflow-hidden rounded-[10px] border border-border bg-background">
                 {inspector.video ? (
-                  <video
+                  <VideoPreview
                     src={inspector.url}
-                    controls
+                    visible
+                    muted={false}
+                    label="Prévia da mídia"
                     className="max-h-[52vh] w-full object-contain"
                   />
                 ) : (

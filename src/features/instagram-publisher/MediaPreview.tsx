@@ -107,6 +107,7 @@ export const MediaPreview = memo(function MediaPreview({
           src={src}
           visible={visible}
           label={label}
+          posterKey={posterKey}
           onError={() => setFailedUrl(src)}
           className={`w-full object-contain ${compact ? "h-40" : "h-72 sm:h-96"}`}
         />

@@ -12,6 +12,7 @@ import { ExtensionCard } from "@/features/media-download/ExtensionCard";
 import { SendQueue } from "@/features/media-download/SendQueue";
 import { connectExtension, warmUpCleaner } from "@/features/media-download/send-queue";
 import { ContentFeedDiscovery } from "@/features/media-download/ContentFeedDiscovery";
+import { VideoPreview } from "@/features/instagram-publisher/VideoPreview";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 
 const mb = (bytes: number) => (bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB";
@@ -20,8 +21,8 @@ const isPhoto = (file: File) => file.type.startsWith("image/");
 
 function Preview({ file, url, number, className }: Found & { number?: number; className: string }) {
   if (isPhoto(file)) return <img src={url} alt={number ? `Prévia do arquivo ${number}` : "Prévia da foto"} className={className} />;
-  return <video aria-label={number ? `Prévia do arquivo ${number}` : "Prévia do vídeo"} src={url} className={className}
-    controls playsInline preload="metadata" />;
+  return <VideoPreview label={number ? `Prévia do arquivo ${number}` : "Prévia do vídeo"} src={url} className={className}
+    visible muted={false} />;
 }
 
 export default function MediaDownloads() {

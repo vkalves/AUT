@@ -187,6 +187,55 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
+/** Runs one command on a borrowed engine. Takes ownership of `input`. */
+async function runOnce(
+  input: Uint8Array,
+  args: (input: string, output: string) => string[],
+  extension: string,
+  timeout: number,
+  onProgress?: (percent: number) => void,
+): Promise<Uint8Array> {
+  const ffmpeg = await acquireEngine();
+  const runId = ++nextRunId;
+  const inputPath = `in-${runId}.mp4`;
+  const outputPath = `out-${runId}.${extension}`;
+  const notify = ({ progress }: { progress: number }) =>
+    onProgress?.(Math.max(0, Math.min(99, Math.floor(progress * 100))));
+  let healthy = false;
+  ffmpeg.on("progress", notify);
+  try {
+    if (!ffmpeg.loaded) await loadEngine(ffmpeg);
+    await ffmpeg.writeFile(inputPath, input);
+    const exit = await ffmpeg.exec(args(inputPath, outputPath), timeout);
+    const bytes = exit === 0 ? await ffmpeg.readFile(outputPath) : "";
+    if (typeof bytes === "string" || !bytes.byteLength) throw new Error("Prévia indisponível");
+    healthy = true;
+    return bytes;
+  } finally {
+    ffmpeg.off("progress", notify);
+    if (healthy) await Promise.allSettled([ffmpeg.deleteFile(inputPath), ffmpeg.deleteFile(outputPath)]);
+    else ffmpeg.terminate();
+    releaseEngine(healthy ? ffmpeg : undefined);
+  }
+}
+
+/** First frame as a small JPEG. The start of the file is enough when its index comes first. */
+export async function extractPoster(head: Uint8Array): Promise<string> {
+  const jpeg = await runOnce(head, (input, output) => [
+    "-i", input, "-frames:v", "1", "-vf", "scale=320:-2:flags=fast_bilinear", "-q:v", "5", "-y", output,
+  ], "jpg", 15_000);
+  return bytesToDataUrl(jpeg, "image/jpeg");
+}
+
+/** Small H.264 copy, only to watch where the browser cannot decode the original. */
+export function previewCopy(bytes: Uint8Array, onProgress?: (percent: number) => void) {
+  return runOnce(bytes, (input, output) => [
+    "-skip_frame", "noref", "-skip_loop_filter", "all", "-i", input, "-map", "0:v:0", "-map", "0:a:0?",
+    "-vf", "fps=15,scale=360:-2:flags=fast_bilinear", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+    "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-y", output,
+  ], "mp4", 360_000, onProgress);
+}
+
 export async function cleanVideoBytes(
   file: File,
   progress?: CleaningProgress,

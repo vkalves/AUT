@@ -57,6 +57,7 @@ export function VideoPoster({
         aria-label={label}
         onLoadedData={(e) => {
           const v = e.currentTarget;
+          if (!v.videoWidth) return setVideoFailedKey(cacheKey);
           if (v.currentTime === 0 && v.duration > 0.15) {
             try {
               v.currentTime = 0.15;
