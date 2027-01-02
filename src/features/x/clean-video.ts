@@ -1,6 +1,7 @@
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import coreURL from "@ffmpeg/core?url";
 import {
+  dropHevcHeaderSei,
   inspectFastRemuxMp4,
   videoCleanCommand,
   videoQuality,
@@ -191,6 +192,8 @@ export async function cleanVideoBytes(
   progress?: CleaningProgress,
   maxOutputBytes = Infinity,
   onPoster?: (dataUrl: string) => void,
+  /** Instagram accepts HEVC, so it is copied without losing quality. */
+  copyHevc = false,
 ): Promise<Uint8Array> {
   const ffmpeg = await acquireEngine();
   const runId = ++nextRunId;
@@ -273,20 +276,21 @@ export async function cleanVideoBytes(
         }
       }
 
-      // Fast path: stream-copy H.264 video (+ AAC audio when already mp4a) while
-      // removing H.264 SEI NAL units and all MP4 container/track metadata.
-      if (remuxInfo.canRemuxVideo) {
+      // Fast path: stream-copy the video (+ AAC audio when already mp4a) while
+      // removing SEI NAL units and all MP4 container/track metadata.
+      if (remuxInfo.canRemuxVideo && (remuxInfo.codec === "h264" || copyHevc)) {
         const modes = remuxInfo.canCopyAudio ? [true, false] : [false];
         for (const copyAudio of modes) {
           let remuxed: Uint8Array | undefined;
           try {
             const exit = await ffmpeg.exec(
-              videoRemuxCommand(inputPath, outputPath, copyAudio),
+              videoRemuxCommand(inputPath, outputPath, copyAudio, remuxInfo.codec),
               180_000,
             );
             if (exit === 0) {
               const bytes = await ffmpeg.readFile(outputPath);
-              if (typeof bytes !== "string") remuxed = bytes;
+              if (typeof bytes !== "string")
+                remuxed = remuxInfo.codec === "hevc" ? dropHevcHeaderSei(bytes) : bytes;
             }
           } catch {
             // Fall through to next remux mode or compatibility transcode.

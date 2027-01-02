@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canFastRemuxH264,
+  dropHevcHeaderSei,
   inspectFastRemuxMp4,
   videoCleanCommand,
   videoQuality,
@@ -103,6 +104,66 @@ function buildMp4({
   );
 }
 
+function buildHevc({ type = "hvc1", width = 1080, height = 1920, depth = 0, sei = true } = {}) {
+  const nal = (kind: number, body: Uint8Array) =>
+    concat(new Uint8Array([kind]), u16(1), u16(body.length), body);
+  const header = new Uint8Array(23);
+  header.set([1, 1]);
+  header[16] = 0xfd; // 4:2:0
+  header[17] = header[18] = 0xf8 | depth;
+  header[22] = sei ? 4 : 3;
+  const hvcC = box("hvcC", concat(header, nal(0xa0, text("vps")), nal(0xa1, text("sps")),
+    ...(sei ? [nal(0xa7, text("vid:v24044secret"))] : []), nal(0xa2, text("pps"))));
+  const visual = new Uint8Array(78);
+  new DataView(visual.buffer).setUint16(24, width);
+  new DataView(visual.buffer).setUint16(26, height);
+  const tkhd = new Uint8Array(84);
+  [65_536, 0, 0, 0, 65_536, 0, 0, 0, 1_073_741_824].forEach((value, index) =>
+    new DataView(tkhd.buffer).setUint32(40 + index * 4, value));
+  const stsd = box("stsd", concat(u32(0), u32(1), box(type, concat(visual, hvcC, box("pasp", concat(u32(1), u32(1)))))));
+  return concat(
+    box("ftyp", text("isom")),
+    box("moov", concat(
+      box("mvhd", concat(new Uint8Array(12), u32(1000), u32(60_000), new Uint8Array(80))),
+      box("trak", concat(box("tkhd", tkhd), box("mdia", concat(
+        box("hdlr", concat(new Uint8Array(8), text("vide"))),
+        box("minf", box("stbl", stsd)),
+      )))),
+    )),
+    box("mdat", text("hevc")),
+  );
+}
+
+describe("HEVC para o Instagram", () => {
+  it("copia HEVC 8-bit de até 1080p, sem contar como H.264", () => {
+    for (const type of ["hvc1", "hev1"]) {
+      const video = buildHevc({ type });
+      expect(inspectFastRemuxMp4(video)).toEqual({
+        codec: "hevc", canRemuxVideo: true, canCopyAudio: true, browserPlayable: false, duration: 60,
+      });
+      expect(canFastRemuxH264(video)).toBe(false);
+    }
+    expect(inspectFastRemuxMp4(buildHevc({ depth: 2 })).canRemuxVideo).toBe(false);
+    expect(inspectFastRemuxMp4(buildHevc({ width: 2160, height: 3840 })).canRemuxVideo).toBe(false);
+    const command = videoRemuxCommand("in.mp4", "out.mp4", true, "hevc");
+    expect(command).toContain("filter_units=remove_types=39-40");
+    expect(command[command.indexOf("-tag:v") + 1]).toBe("hvc1");
+  });
+
+  it("apaga do cabeçalho as notas do vídeo sem mudar o tamanho nem o resto", () => {
+    const decode = (bytes: Uint8Array) => new TextDecoder("latin1").decode(bytes);
+    const original = buildHevc();
+    const clean = dropHevcHeaderSei(original.slice());
+    expect(clean).toHaveLength(original.length);
+    expect(decode(original)).toContain("vid:v24044secret");
+    expect(decode(clean)).not.toContain("secret");
+    for (const kept of ["vps", "sps", "pps", "pasp", "free", "mdat"]) expect(decode(clean)).toContain(kept);
+    expect(inspectFastRemuxMp4(clean).canRemuxVideo).toBe(true);
+    const without = buildHevc({ sei: false });
+    expect(dropHevcHeaderSei(without.slice())).toEqual(without);
+  });
+});
+
 describe("video command", () => {
   it("uses CFR 30 fps and normalizes encoded audio to stereo 48 kHz", () => {
     const command = videoCleanCommand("in.mp4", "out.mp4");
@@ -124,18 +185,19 @@ describe("video command", () => {
 
   it("escolhe qualidade alta sem passar do limite de envio", () => {
     const limit = 100 * 1024 * 1024;
-    expect(videoQuality(10, limit)).toEqual({ preset: "superfast", crf: 18, maxKbps: 22_000 });
-    expect(videoQuality(30, limit)).toEqual({ preset: "ultrafast", crf: 18, maxKbps: 22_000 });
+    expect(videoQuality(10, limit)).toEqual({ preset: "superfast", maxFps: 60, crf: 18, maxKbps: 22_000 });
+    expect(videoQuality(30, limit)).toEqual({ preset: "ultrafast", maxFps: 30, crf: 18, maxKbps: 22_000 });
     const minute = videoQuality(60, limit);
     expect(minute.crf).toBe(18);
     expect(((minute.maxKbps + 128) * 1000 * 60) / 8).toBeLessThan(limit);
-    expect(videoQuality(600, limit)).toEqual({ preset: "ultrafast", crf: 23, maxKbps: 22_000 });
-    expect(videoQuality()).toEqual({ preset: "ultrafast", crf: 18, maxKbps: 22_000 });
+    expect(videoQuality(600, limit)).toEqual({ preset: "ultrafast", maxFps: 30, crf: 23, maxKbps: 22_000 });
+    expect(videoQuality()).toEqual({ preset: "ultrafast", maxFps: 30, crf: 18, maxKbps: 22_000 });
   });
 
   it("fast-remuxes H.264 8-bit 4:2:0 with stereo 48 kHz AAC", () => {
     const input = buildMp4();
     expect(inspectFastRemuxMp4(input)).toEqual({
+      codec: "h264",
       canRemuxVideo: true,
       canCopyAudio: true,
       browserPlayable: true,
@@ -147,6 +209,7 @@ describe("video command", () => {
   it("keeps browser previews for rotated H.264 but forces the transcode", () => {
     const input = buildMp4({ rotated: true });
     expect(inspectFastRemuxMp4(input)).toEqual({
+      codec: "h264",
       canRemuxVideo: false,
       canCopyAudio: false,
       browserPlayable: true,
@@ -158,6 +221,7 @@ describe("video command", () => {
   it("keeps browser previews for odd dimensions but forces the transcode", () => {
     const input = buildMp4({ width: 1081 });
     expect(inspectFastRemuxMp4(input)).toEqual({
+      codec: "h264",
       canRemuxVideo: false,
       canCopyAudio: false,
       browserPlayable: true,
@@ -168,6 +232,7 @@ describe("video command", () => {
   it("re-encodes 5.1 or non-standard-rate audio while still copying video", () => {
     const surround = buildMp4({ audioChannels: 6 });
     expect(inspectFastRemuxMp4(surround)).toEqual({
+      codec: "h264",
       canRemuxVideo: true,
       canCopyAudio: false,
       browserPlayable: true,
@@ -175,6 +240,7 @@ describe("video command", () => {
     });
     const unusualRate = buildMp4({ audioRate: 32_000 });
     expect(inspectFastRemuxMp4(unusualRate)).toEqual({
+      codec: "h264",
       canRemuxVideo: true,
       canCopyAudio: false,
       browserPlayable: true,
@@ -185,6 +251,7 @@ describe("video command", () => {
   it("does not use the fast path for HEVC video", () => {
     const input = buildMp4({ videoType: "hvc1" });
     expect(inspectFastRemuxMp4(input)).toEqual({
+      codec: "h264",
       canRemuxVideo: false,
       canCopyAudio: false,
       browserPlayable: false,

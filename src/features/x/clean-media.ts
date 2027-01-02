@@ -111,7 +111,7 @@ function resolveMediaType(file: File): string {
 
 export async function cleanMedia(
   file: File,
-  options?: { maxBytes: number; jpeg?: boolean; onProgress?: CleaningProgress },
+  options?: { maxBytes: number; jpeg?: boolean; copyHevc?: boolean; onProgress?: CleaningProgress },
 ): Promise<File> {
   const mediaType = options ? resolveMediaType(file) : file.type;
   if (options) {
@@ -139,6 +139,7 @@ export async function cleanMedia(
             options?.onProgress,
             options?.maxBytes ?? MAX_VIDEO_BYTES,
             (posterUrl) => setFilePoster(file, posterUrl),
+            options?.copyHevc,
           )
         : new Uint8Array(
             await (

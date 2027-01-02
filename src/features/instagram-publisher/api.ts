@@ -571,6 +571,7 @@ export async function uploadMedia(
       const cleaned = await cleanMedia(file, {
         maxBytes: 100 * 1024 * 1024,
         jpeg: true,
+        copyHevc: true,
         ...(progress
           ? {
               onProgress: (stage, percent) =>

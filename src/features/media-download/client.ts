@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { BUSY_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink, VIDEO_ID } from "./tiktok";
+import { readBlobBytes } from "@/features/x/read-blob";
 import { providerURL, providerVideo } from "./tikwm";
 
 const errors: Record<string, string> = {
@@ -53,7 +54,10 @@ export async function getTikTokVideo(
     if (!result.ok) throw new Error("provider_unavailable");
     const source = providerVideo(await result.json(), link);
     const media = await fetch(source.urls[0], options);
-    if (media.status === 200) return await receive(media, source.id, Number(media.headers.get("content-length")), progress);
+    if (media.status === 200) {
+      const file = await receive(media, source.id, Number(media.headers.get("content-length")), progress);
+      return await needsSlowConversion(file) ? await commonVersion(source, options, progress) ?? file : file;
+    }
     await media.body?.cancel();
     if (media.status === 429) throw new Error(errors.busy);
   } catch (error) {
@@ -76,6 +80,27 @@ export async function getTikTokVideo(
     throw new Error(errors.provider_unavailable);
   }
   return receive(response,id,total,progress);
+}
+
+/** Um vídeo longo que a limpeza não consegue copiar pode passar do tempo limite na conversão. */
+const MAX_CONVERTED_SECONDS = 45;
+async function needsSlowConversion(file: File) {
+  const { inspectFastRemuxMp4 } = await import("@/features/x/video-command");
+  const { canRemuxVideo, duration } = inspectFastRemuxMp4(await readBlobBytes(file));
+  return !canRemuxVideo && duration > MAX_CONVERTED_SECONDS;
+}
+
+/** A versão comum, em H.264, é copiada sem conversão. Se ela falhar, fica a HD já baixada. */
+async function commonVersion(source: { id: string; urls: string[] }, options: RequestInit, progress: (bytes: number, total: number) => void) {
+  if (!source.urls[1]) return null;
+  try {
+    const media = await fetch(source.urls[1], options);
+    if (media.status === 200) return await receive(media, source.id, Number(media.headers.get("content-length")), progress);
+    await media.body?.cancel();
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+  }
+  return null;
 }
 
 async function receive(response: Response, id: string, total: number, progress: (bytes: number, total: number) => void) {

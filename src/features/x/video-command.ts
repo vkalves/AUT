@@ -1,15 +1,15 @@
 // Decode/re-encode only picture and first audio stream. Do not copy original
 // container tags, track tags, chapters, thumbnails, data or subtitle streams.
 //
-// Videos up to 15 s use "superfast", which looks better at the same bitrate but
-// takes about twice as long. Longer ones stay on "ultrafast" to finish inside
-// the time limit; CRF 18 costs them no extra time over CRF 23.
+// Videos up to 15 s keep up to 60 fps and use "superfast", which looks better at
+// the same bitrate but takes about twice as long. Longer ones are limited to
+// 30 fps and "ultrafast" to finish inside the time limit; CRF 18 costs them no extra time over CRF 23.
 // The bitrate ceiling keeps the file inside Instagram's 25 Mbps and the upload
 // limit, without needing a second encode.
 const MAX_VIDEO_KBPS = 22_000;
 const MIN_QUALITY_KBPS = 8_000;
 const AUDIO_KBPS = 128;
-const SUPERFAST_SECONDS = 15;
+const SHORT_SECONDS = 15;
 
 /** Quality settings that fit `maxBytes`. Unknown durations keep only the ceiling. */
 export function videoQuality(durationSeconds = 0, maxBytes = Infinity) {
@@ -19,19 +19,19 @@ export function videoQuality(durationSeconds = 0, maxBytes = Infinity) {
       ? Math.floor((maxBytes * 8 * 0.92) / durationSeconds / 1000) - AUDIO_KBPS
       : Infinity;
   // Too long for high quality: CRF 23 is less likely to need the compact retry.
-  const preset =
-    durationSeconds > 0 && durationSeconds <= SUPERFAST_SECONDS
-      ? "superfast"
-      : "ultrafast";
+  const speed =
+    durationSeconds > 0 && durationSeconds <= SHORT_SECONDS
+      ? { preset: "superfast", maxFps: 60 }
+      : { preset: "ultrafast", maxFps: 30 };
   return budget < MIN_QUALITY_KBPS
-    ? { preset, crf: 23, maxKbps: MAX_VIDEO_KBPS }
-    : { preset, crf: 18, maxKbps: Math.min(MAX_VIDEO_KBPS, budget) };
+    ? { ...speed, crf: 23, maxKbps: MAX_VIDEO_KBPS }
+    : { ...speed, crf: 18, maxKbps: Math.min(MAX_VIDEO_KBPS, budget) };
 }
 
 export const videoCleanCommand = (
   input: string,
   output: string,
-  { preset, crf, maxKbps } = videoQuality(),
+  { preset, maxFps, crf, maxKbps } = videoQuality(),
 ) => [
   "-i",
   input,
@@ -46,7 +46,7 @@ export const videoCleanCommand = (
   "-map_chapters",
   "-1",
   "-vf",
-  "scale=if(gt(iw\\,ih)\\,min(1920\\,iw)\\,min(1080\\,iw)):if(gt(iw\\,ih)\\,min(1080\\,ih)\\,min(1920\\,ih)):flags=bicubic:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2,fps=if(lt(source_fps\\,23)\\,30\\,min(source_fps\\,30)),sidedata=delete",
+  `scale=if(gt(iw\\,ih)\\,min(1920\\,iw)\\,min(1080\\,iw)):if(gt(iw\\,ih)\\,min(1080\\,ih)\\,min(1920\\,ih)):flags=bicubic:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2,fps=if(lt(source_fps\\,23)\\,30\\,min(source_fps\\,${maxFps})),sidedata=delete`,
   "-fps_mode",
   "cfr",
   "-c:v",
@@ -91,12 +91,15 @@ export const videoCleanCommand = (
   output,
 ];
 
-// Stream-copy common MP4 H.264 inputs (and AAC audio when already mp4a) while
-// stripping all container/track metadata and H.264 SEI NAL units.
+export type CopyCodec = "h264" | "hevc";
+
+// Stream-copy common MP4 H.264 or HEVC inputs (and AAC audio when already mp4a)
+// while stripping all container/track metadata and the codec's SEI NAL units.
 export const videoRemuxCommand = (
   input: string,
   output: string,
   copyAudio = false,
+  codec: CopyCodec = "h264",
 ) => [
   "-i",
   input,
@@ -112,8 +115,9 @@ export const videoRemuxCommand = (
   "-1",
   "-c:v",
   "copy",
+  ...(codec === "hevc" ? ["-tag:v", "hvc1"] : []),
   "-bsf:v",
-  "filter_units=remove_types=6",
+  codec === "hevc" ? "filter_units=remove_types=39-40" : "filter_units=remove_types=6",
   ...(copyAudio
     ? ["-c:a", "copy"]
     : ["-af", "asidedata=delete", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-flags:a", "+bitexact"]),
@@ -263,7 +267,36 @@ function hasEightBit420AvcC(
   return true;
 }
 
+const MAX_COPY_SIDE = 1920;
+const MAX_COPY_BITS_PER_SECOND = 25_000_000;
+
+/** Instagram takes HEVC as it is when it is 8-bit 4:2:0, up to 1920 px and 25 Mbps. */
+function isCopyableHevc(
+  bytes: Uint8Array,
+  hvcC: Mp4Box | undefined,
+  width: number,
+  height: number,
+  duration: number,
+) {
+  if (!hvcC || hvcC.body + 23 > hvcC.end || bytes[hvcC.body] !== 1) return false;
+  // VPS, SPS and PPS must be in the header, as the hvc1 tag of the copy promises.
+  if (bytes[hvcC.body + 22] < 3) return false;
+  const chroma = bytes[hvcC.body + 16] & 3;
+  const lumaDepth = bytes[hvcC.body + 17] & 7;
+  const chromaDepth = bytes[hvcC.body + 18] & 7;
+  return (
+    chroma === 1 &&
+    !lumaDepth &&
+    !chromaDepth &&
+    Math.max(width, height) <= MAX_COPY_SIDE &&
+    duration > 0 &&
+    (bytes.byteLength * 8) / duration <= MAX_COPY_BITS_PER_SECOND
+  );
+}
+
 export type FastRemuxInspection = {
+  /** HEVC can only be copied for Instagram; other destinations need H.264. */
+  codec: CopyCodec;
   canRemuxVideo: boolean;
   canCopyAudio: boolean;
   /** First video track is H.264 8-bit 4:2:0, which browsers can preview. */
@@ -273,6 +306,7 @@ export type FastRemuxInspection = {
 };
 
 const noFastRemux = (browserPlayable = false, duration = 0): FastRemuxInspection => ({
+  codec: "h264",
   canRemuxVideo: false,
   canCopyAudio: false,
   browserPlayable,
@@ -304,7 +338,7 @@ function isCopyableAacAudio(view: DataView, entry: Mp4Box) {
   );
 }
 
-/** Inspects whether an MP4 can fast-remux H.264 video (0:v:0) and stream-copy AAC audio (0:a:0?). */
+/** Inspects whether an MP4 can fast-remux H.264 or HEVC video (0:v:0) and stream-copy AAC audio (0:a:0?). */
 export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
   try {
     const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
@@ -335,6 +369,7 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
     let checkedFirstAudio = false;
     let firstAudioMp4a = true;
     let browserPlayable = false;
+    let codec: CopyCodec = "h264";
 
     for (const track of moovChildren.filter((box) => box.type === "trak")) {
       const trackChildren = readMp4Children(input, view, track.body, track.end);
@@ -390,7 +425,7 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
         !entry ||
         (entry.end !== stsd.end &&
           !isTrailingZeroPadding(input, entry.end, stsd.end)) ||
-        (entry.type !== "avc1" && entry.type !== "avc3") ||
+        !["avc1", "avc3", "hvc1", "hev1"].includes(entry.type) ||
         entry.body + 78 > entry.end
       ) {
         return noFastRemux(false, duration);
@@ -401,27 +436,37 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
         entry.body + 78,
         entry.end,
       );
-      const avcC = entryChildren?.find((box) => box.type === "avcC");
-      if (!avcC || !hasEightBit420AvcC(input, view, avcC)) {
-        return noFastRemux(false, duration);
+      const width = view.getUint16(entry.body + 24);
+      const height = view.getUint16(entry.body + 26);
+      if (entry.type === "hvc1" || entry.type === "hev1") {
+        codec = "hevc";
+        const hvcC = entryChildren?.find((box) => box.type === "hvcC");
+        if (!isCopyableHevc(input, hvcC, width, height, duration)) {
+          return noFastRemux(false, duration);
+        }
+      } else {
+        const avcC = entryChildren?.find((box) => box.type === "avcC");
+        if (!avcC || !hasEightBit420AvcC(input, view, avcC)) {
+          return noFastRemux(false, duration);
+        }
       }
       const tkhd = trackChildren?.find((box) => box.type === "tkhd");
       if (!tkhd) return noFastRemux(false, duration);
       // The codec itself is decodable by browsers even when rotation or odd
-      // dimensions force the FFmpeg compatibility transcode.
-      browserPlayable = true;
+      // dimensions force the FFmpeg compatibility transcode. HEVC depends on the
+      // device, so it always gets an FFmpeg poster.
+      browserPlayable = codec === "h264";
       if (!hasIdentityTrackMatrix(input, view, tkhd)) {
-        return noFastRemux(true, duration);
+        return noFastRemux(browserPlayable, duration);
       }
-      const width = view.getUint16(entry.body + 24);
-      const height = view.getUint16(entry.body + 26);
       if (!width || !height || width % 2 || height % 2) {
-        return noFastRemux(true, duration);
+        return noFastRemux(browserPlayable, duration);
       }
       firstVideoValid = true;
     }
 
     return {
+      codec,
       canRemuxVideo: firstVideoValid,
       canCopyAudio: firstVideoValid && firstAudioMp4a,
       browserPlayable,
@@ -434,5 +479,65 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
 
 /** The fast path preserves common AVC video while deleting SEI and MP4 metadata. */
 export function canFastRemuxH264(input: Uint8Array) {
-  return inspectFastRemuxMp4(input).canRemuxVideo;
+  const { codec, canRemuxVideo } = inspectFastRemuxMp4(input);
+  return codec === "h264" && canRemuxVideo;
+}
+
+const HEVC_SEI = [39, 40];
+
+/**
+ * FFmpeg's SEI filter does not reach the notes stored in the HEVC header. They
+ * are dropped here, in place: a `free` box takes their room, so offsets hold.
+ * Throws when they cannot be removed, and the caller re-encodes instead.
+ */
+export function dropHevcHeaderSei(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const invalid = () => new Error("invalid_hevc_header");
+  const inside = (start: number, end: number) => {
+    const boxes = readMp4Children(bytes, view, start, end);
+    if (!boxes) throw invalid();
+    return boxes;
+  };
+  const descend = (parents: Mp4Box[], type: string) =>
+    parents.flatMap((box) => inside(box.body, box.end).filter((child) => child.type === type));
+  let boxes = inside(0, bytes.byteLength).filter((box) => box.type === "moov");
+  for (const type of ["trak", "mdia", "minf", "stbl", "stsd"]) boxes = descend(boxes, type);
+  for (const stsd of boxes) {
+    for (const entry of inside(stsd.body + 8, stsd.end)) {
+      if (entry.type !== "hvc1" && entry.type !== "hev1") continue;
+      for (const hvcC of inside(entry.body + 78, entry.end)) {
+        if (hvcC.type !== "hvcC") continue;
+        let position = hvcC.body + 23;
+        if (position > hvcC.end) throw invalid();
+        const kept = [bytes.slice(hvcC.body, position)];
+        for (let left = bytes[hvcC.body + 22]; left > 0; left--) {
+          const start = position;
+          if (start + 3 > hvcC.end) throw invalid();
+          position += 3;
+          for (let units = view.getUint16(start + 1); units > 0; units--) {
+            if (position + 2 > hvcC.end) throw invalid();
+            position += 2 + view.getUint16(position);
+            if (position > hvcC.end) throw invalid();
+          }
+          if (HEVC_SEI.includes(bytes[start] & 63)) kept[0][22]--;
+          else kept.push(bytes.slice(start, position));
+        }
+        const start = hvcC.body - 8;
+        const size = 8 + kept.reduce((total, part) => total + part.length, 0);
+        const room = hvcC.end - start - size;
+        if (!room) continue;
+        if (room < 8) throw invalid();
+        bytes.fill(0, hvcC.body, hvcC.end);
+        view.setUint32(start, size);
+        let at = hvcC.body;
+        for (const part of kept) {
+          bytes.set(part, at);
+          at += part.length;
+        }
+        view.setUint32(at, room);
+        bytes.set([102, 114, 101, 101], at + 4); // free
+      }
+    }
+  }
+  return bytes;
 }

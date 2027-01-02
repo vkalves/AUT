@@ -42,14 +42,12 @@ describe("TikWM", () => {
       expect((await request(link)).status).toBe(400);
       expect(net).not.toHaveBeenCalled();
     });
-  it("prefere a versão HD até 45 segundos e a comum nos vídeos longos", () => {
+  it("prefere a versão HD em qualquer duração, salvo acima do limite de tamanho", () => {
     const link = { url: "https://www.tiktok.com/@x/video/" + id, id };
     const urls = (extra: object) => providerVideo({ code: 0, data: { id, play: "/p.mp4", hdplay: "/hd.mp4", ...extra } }, link)
       .urls.map(url => new URL(url).pathname);
-    expect(urls({ duration: 45 })).toEqual(["/hd.mp4", "/p.mp4"]);
-    expect(urls({ duration: 46 })).toEqual(["/p.mp4", "/hd.mp4"]);
-    expect(urls({})).toEqual(["/p.mp4", "/hd.mp4"]);
-    expect(urls({ duration: 30, hd_size: 101 * 1024 * 1024 })).toEqual(["/p.mp4", "/hd.mp4"]);
+    expect(urls({ duration: 300 })).toEqual(["/hd.mp4", "/p.mp4"]);
+    expect(urls({ hd_size: 101 * 1024 * 1024 })).toEqual(["/p.mp4", "/hd.mp4"]);
   });
 
   it("requires a POST and an approved account", async () => {

@@ -27,7 +27,7 @@ describe("Instagram upload privacy boundary", () => {
     const urls = await uploadMedia([source], "owner");
     expect(mocks.clean).toHaveBeenCalledWith(source, {
       maxBytes: 104857600,
-      jpeg: true,
+      jpeg: true, copyHevc: true,
     });
     expect(mocks.upload).toHaveBeenCalledWith(
       expect.stringMatching(/^owner\/.+\.jpg$/),
