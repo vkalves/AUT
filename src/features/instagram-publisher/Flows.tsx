@@ -102,6 +102,7 @@ import { FlowSharingDialog } from "./FlowSharingDialog";
 import { LibrarySharingDialog } from "./LibrarySharingDialog";
 import { DuplicateMediaDialog } from "./DuplicateMediaDialog";
 import { SharedFlowProgress } from "./SharedFlowProgress";
+import { SendProgress } from "@/features/media-download/SendProgress";
 import "./flows.css";
 
 type UploadSource = { file: File; reelUrl?: never } | { file?: never; reelUrl: string };
@@ -1433,6 +1434,8 @@ export default function Flows({
                 </DropdownMenu>
               </div>
             </div>
+
+            <SendProgress userId={user?.id} onFinish={() => { void cache.invalidateQueries({ queryKey: key }); }} />
 
             {/* Fila de upload (dispensável após concluir) */}
             {!!uploadItems.length && (() => {

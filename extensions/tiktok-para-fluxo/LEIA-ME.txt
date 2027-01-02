@@ -1,4 +1,4 @@
-Avança · TikTok e Instagram para o Modo Fluxo · v1.6.2
+Avança · TikTok e Instagram para o Modo Fluxo · v1.7.0
 Para Chrome e Edge no computador.
 
 INSTALAR
@@ -16,16 +16,19 @@ A versão em uso aparece no fim da barra de marcação.
 
 USAR
 1. Deixe sua conta aberta na Avança.
-2. Em Baixar mídias, escolha a categoria e a pasta dos envios.
+2. Em Baixar mídias, escolha a categoria (Posts e Reels ou Stories) e a pasta
+   dos envios. A pasta também pode ser trocada na extensão, antes de cada envio.
 3. TikTok: com um vídeo aberto ou no feed, clique no ícone da extensão.
    Instagram: com a publicação aberta, ou no início, clique no ícone.
    Também dá para clicar com o botão direito numa publicação ou no link dela.
 4. Vários de uma vez: num perfil, na busca ou no Explorar, clique no ícone,
-   marque o que quiser (ou "Marcar todos") e clique em Enviar.
+   marque o que quiser (ou "Marcar todos"), escolha a pasta e clique em Enviar.
+   A extensão lembra a última pasta usada. Uma pasta criada na Avança aparece
+   sozinha na lista. O Modo Fluxo mostra quantas mídias já chegaram.
    Esc ou Cancelar sai da marcação.
 5. Vídeos em alta: num perfil, clique no ícone e em "Ver em alta" (ou botão
    direito > Ver vídeos em alta deste perfil). No Instagram, use a aba Reels.
-   Role a página para ler mais vídeos, marque e clique em Enviar.
+   Role a página para ler mais vídeos, marque, escolha a pasta e clique em Enviar.
 6. Minerar: na tela Minerar da Avança, escreva as palavras do seu nicho uma vez
    e clique em Minerar agora. Num perfil do Instagram que seja um bom exemplo,
    clique no ícone e em "Minerar parecidos".
@@ -53,13 +56,17 @@ nesse caso, tente mais tarde.
 
 Uma aba fixa da Avança baixa, limpa os metadados e salva. Ela fica pronta por
 3 minutos para o próximo envio e depois fecha sozinha. Não feche essa aba
-enquanto o ícone mostrar um número. Se algo falhar, ela vem para a frente.
+enquanto o ícone mostrar um número: são as mídias que ainda faltam. Um envio
+grande, de 100 vídeos, leva alguns minutos, conforme a sua internet. Um vídeo do
+TikTok que falhar por um instante é tentado de novo sozinho; se mesmo assim não
+der, a aba vem para a frente com a lista do que faltou.
 
 Enviar salva na biblioteca. Nada é agendado nem publicado.
 Use apenas vídeos que você tem autorização para baixar e publicar.
 
 PRIVACIDADE
-A extensão não lê senha nem a sessão do TikTok ou da Avança. Quando você clica,
+A extensão não lê senha nem a sessão do TikTok ou da Avança. Para você poder
+escolher a pasta, ela guarda neste navegador os nomes das suas pastas. Quando você clica,
 ela lê na página o endereço, a miniatura e as visualizações das publicações; só
 os links que você envia vão para a página Baixar mídias da Avança. A Avança
 baixa o conteúdo público (do TikTok, pelo serviço TikWM) sem usar conta sua.

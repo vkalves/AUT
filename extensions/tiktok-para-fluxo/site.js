@@ -3,23 +3,26 @@ const origin = location.origin;
 let ready = false;
 let idle;
 
+const closeAfter = (ms) => {
+  clearTimeout(idle);
+  idle = setTimeout(() => ask({ type: "fechar" }), ms);
+};
 const ask = (message) => chrome.runtime.sendMessage(message).catch(() => undefined);
 const forward = (items) => {
   if (!items?.length) return;
   clearTimeout(idle);
-  for (const { id, link } of items) window.postMessage({ source: "avanca-extensao", type: "link", id, link }, origin);
+  for (const { id, link, folder } of items) window.postMessage({ source: "avanca-extensao", type: "link", id, link, folder }, origin);
 };
 
 ask({ type: "site" }).then((reply) => {
-  if (reply?.pedido) setTimeout(() => { if (!ready) ask({ type: "sem_resposta" }); }, 15000);
+  if (reply?.idle) closeAfter(reply.idle);
+  // Mesmo aberta só pelas pastas: um envio pode ter chegado enquanto a página carregava.
+  if (reply?.pedido || reply?.idle) setTimeout(() => { if (!ready) ask({ type: "sem_resposta" }); }, 15000);
 });
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === "novos") forward(message.items);
-  if (message?.type === "ocioso") {
-    clearTimeout(idle);
-    idle = setTimeout(() => ask({ type: "fechar" }), message.after);
-  }
+  if (message?.type === "ocioso") closeAfter(message.after);
 });
 
 window.addEventListener("message", async (event) => {
@@ -31,6 +34,9 @@ window.addEventListener("message", async (event) => {
   } else if (event.data.type === "resultado") {
     const { id, ok, message } = event.data;
     ask({ type: "resultado", id: typeof id === "string" ? id : undefined, ok: ok === true, message: String(message ?? "").slice(0, 200) });
+  } else if (event.data.type === "pastas") {
+    const { names, folder, kind } = event.data;
+    ask({ type: "pastas", names, folder, kind });
   } else if (event.data.type === "oi") {
     window.postMessage({ source: "avanca-extensao", type: "versao", version: chrome.runtime?.getManifest?.().version }, origin);
   } else if (event.data.type === "ler") {

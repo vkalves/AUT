@@ -131,8 +131,9 @@ function startSelection(grid) {
   });
   const bar = document.createElement("div");
   bar.id = "avanca-selecao";
-  bar.style.cssText = "position:fixed;z-index:2147483647;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid #ffffff40;border-radius:14px;background:#111214;color:#f5f5f6;font:500 14px system-ui,sans-serif;box-shadow:0 12px 32px #0009;white-space:nowrap";
+  bar.style.cssText = "position:fixed;z-index:2147483647;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;padding:10px 14px;border:1px solid #ffffff40;border-radius:14px;background:#111214;color:#f5f5f6;font:500 14px system-ui,sans-serif;box-shadow:0 12px 32px #0009;white-space:nowrap";
   const count = document.createElement("span");
+  const folder = avancaPasta();
   const button = (text, action, strong) => {
     const element = document.createElement("button");
     element.type = "button";
@@ -181,6 +182,7 @@ function startSelection(grid) {
   const stop = () => {
     observer.disconnect();
     clearTimeout(repaint);
+    folder.stop();
     window.removeEventListener("click", pick, true);
     window.removeEventListener("keydown", escape, true);
     window.removeEventListener("resize", later);
@@ -190,9 +192,9 @@ function startSelection(grid) {
   };
   const all = button("Marcar todos", () => { cards().forEach((card) => chosen.set(idOf(card), card.href)); paint(); });
   const send = button("Enviar", () => {
-    const links = [...chosen.values()];
+    const message = { type: "lote", links: [...chosen.values()], folder: folder.value() };
     stop();
-    chrome.runtime.sendMessage({ type: "lote", links });
+    chrome.runtime.sendMessage(message);
   }, true);
   const trending = grid.trending ? [button("Ver em alta", () => chrome.runtime.sendMessage({ type: "alta" }))] : [];
   if (grid.follow) trending.push(button("Minerar parecidos", () => chrome.runtime.sendMessage({ type: "parecidos" })));
@@ -200,7 +202,7 @@ function startSelection(grid) {
   const version = document.createElement("span");
   version.textContent = "v" + chrome.runtime.getManifest().version;
   version.style.cssText = "color:#a9abb2;font-size:12px";
-  bar.append(count, ...trending, all, send, button("Cancelar", stop), version);
+  bar.append(count, ...trending, all, folder.element, send, button("Cancelar", stop), version);
   document.documentElement.append(bar);
   window.addEventListener("click", pick, true);
   window.addEventListener("keydown", escape, true);
@@ -241,12 +243,14 @@ async function openSender(queue) {
   await chrome.tabs.update(tab.id, { url: (SITES.includes(site) ? site : SITES[0]) + PAGE });
 }
 
+const forSite = ({ id, link, folder }) => ({ id, link, folder });
+
 async function dispatch(queue) {
   const alive = queue.tabId !== null && await chrome.tabs.get(queue.tabId).then(() => true, () => false);
   if (!alive) return openSender(queue);
   const items = queue.ready ? queue.items.filter((item) => !item.sent) : [];
   try {
-    await chrome.tabs.sendMessage(queue.tabId, { type: "novos", items: items.map(({ id, link }) => ({ id, link })) });
+    await chrome.tabs.sendMessage(queue.tabId, { type: "novos", items: items.map(forSite) });
   } catch {
     // Sem o script da Avança na aba: ainda está a carregar, ou a pessoa navegou para outro lado.
     if (!queue.ready && Date.now() - queue.openedAt < 60000) return;
@@ -255,18 +259,18 @@ async function dispatch(queue) {
   items.forEach((item) => { item.sent = true; });
 }
 
-function add(links, sourceTabId) {
+function add(links, sourceTabId, folder) {
   return withQueue(async (queue) => {
     const fresh = [...new Set(links)].filter((link) => !queue.items.some((item) => item.link === link));
     if (fresh.length && !queue.items.length) Object.assign(queue, { saved: 0, failed: 0 });
-    queue.items.push(...fresh.map((link) => ({ id: crypto.randomUUID(), link, sourceTabId, sent: false })));
+    queue.items.push(...fresh.map((link) => ({ id: crypto.randomUUID(), link, folder, sourceTabId, sent: false })));
     if (!queue.items.length) return;
     await dispatch(queue); // num pedido repetido, também recupera uma aba que se perdeu
     if (!fresh.length) return notify(sourceTabId, "Isto já está na fila.", "busy");
     const total = queue.items.length;
     await badge(String(total));
     // O site abriu mas não chegou a Baixar mídias (normalmente falta entrar na conta).
-    if (!queue.ready && Date.now() - queue.openedAt > 20000) {
+    if (!queue.ready && Date.now() - queue.openedAt > 15000) {
       await chrome.tabs.update(queue.tabId, { active: true }).catch(() => {});
       return notify(sourceTabId, "Entre na sua conta da Avança para o envio continuar.", "error");
     }
@@ -279,17 +283,28 @@ async function inPage(tabId, func, ...args) {
   return found?.result;
 }
 
-const selectMany = (tab, site) => inPage(tab.id, startSelection, {
-  ...GRIDS[site], trending: PROFILE_PAGE.test(tab.url), follow: site === "instagram" && PROFILE_PAGE.test(tab.url),
-});
+// A lista de pastas fica guardada. Sem ela (extensão recém-instalada), a aba de envio abre já e a traz.
+async function bringFolders() {
+  const { folders } = await chrome.storage.local.get("folders");
+  if (!folders) await withQueue(dispatch);
+}
+
+async function selectMany(tab, site) {
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["pasta.js"] }).catch(() => {});
+  await inPage(tab.id, startSelection, {
+    ...GRIDS[site], trending: PROFILE_PAGE.test(tab.url), follow: site === "instagram" && PROFILE_PAGE.test(tab.url),
+  });
+  await bringFolders();
+}
 
 // Compara as visualizações que o perfil mostra e abre o painel com os vídeos acima do normal.
 async function showTrending(tab) {
   if (!PROFILE_PAGE.test(tab?.url ?? "")) {
     return notify(tab?.id, "Abra o perfil de alguém no TikTok ou no Instagram para ver os vídeos em alta dele.", "error");
   }
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["alta.js"] })
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["pasta.js", "alta.js"] })
     .catch(() => notify(tab.id, "Não foi possível abrir os vídeos em alta. Atualize a página e tente de novo.", "error"));
+  await bringFolders();
 }
 
 // Minerar: o site pede uma busca ou um criador de cada vez; aqui ficam o ritmo e os limites, que valem para todas as abas.
@@ -471,10 +486,19 @@ async function finish(queue, message) {
   }
 }
 
+const folderName = (value) => (typeof value === "string" ? value.slice(0, 200) : "");
+async function saveFolders({ names, folder, kind }) {
+  if (!Array.isArray(names)) return {};
+  const folders = { names: names.map(folderName).filter(Boolean).slice(0, 500), folder: folderName(folder), kind: kind === "stories" ? "stories" : "posts" };
+  await chrome.storage.local.set({ folders });
+  return {};
+}
+
 function fromSite(message, sender) {
   const tabId = sender.tab?.id;
   if (tabId === undefined || !SITES.includes(new URL(sender.url).origin)) return Promise.resolve({});
   if (message.type === "site") chrome.storage.local.set({ site: new URL(sender.url).origin });
+  if (message.type === "pastas") return saveFolders(message);
   if (message.type === "ler") return readingRequest(message, tabId);
   if (message.type === "ler_fim") return closeReadingTab().then(() => ({}));
   return withQueue(async (queue) => {
@@ -483,13 +507,14 @@ function fromSite(message, sender) {
       // Página nova (primeira carga ou recarregada): o que não teve resposta volta para a fila.
       queue.ready = false;
       queue.items.forEach((item) => { item.sent = false; });
-      return { pedido: queue.items.length > 0 };
+      // Aberta só para trazer as pastas: fecha sozinha se nada for enviado.
+      return { pedido: queue.items.length > 0, idle: queue.items.length ? undefined : IDLE_MS };
     }
     if (message.type === "pronto") {
       queue.ready = true;
       const items = queue.items.filter((item) => !item.sent);
       items.forEach((item) => { item.sent = true; });
-      return { items: items.map(({ id, link }) => ({ id, link })) };
+      return { items: items.map(forSite) };
     }
     if (message.type === "resultado") await finish(queue, message);
     // A página não chegou a Baixar mídias (normalmente falta entrar na conta): mostra a aba.
@@ -513,7 +538,12 @@ function fromSite(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === "lote") {
     // Vem da marcação de vários, dentro da página do TikTok ou do Instagram.
-    if (siteOf(sender.url)) add((message.links ?? []).map(postLink).filter(Boolean), sender.tab?.id);
+    if (siteOf(sender.url)) {
+      const folder = typeof message.folder === "string" ? folderName(message.folder) : undefined;
+      add((message.links ?? []).map(postLink).filter(Boolean), sender.tab?.id, folder);
+      // Na próxima vez, a escolha já abre na última pasta usada.
+      if (folder !== undefined) chrome.storage.local.get("folders").then(({ folders }) => { if (folders) chrome.storage.local.set({ folders: { ...folders, folder } }); });
+    }
     reply({});
     return false;
   }

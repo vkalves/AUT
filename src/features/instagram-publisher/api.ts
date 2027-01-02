@@ -1,3 +1,4 @@
+import PQueue from "p-queue";
 import { readPages } from "../../../supabase/functions/instagram-publisher/queue";
 import { storage } from '@/lib/storage';
 import { supabase, type SupabaseClient } from "@/integrations/supabase/client";
@@ -560,6 +561,9 @@ export async function saveAccountNotes(
   return data.notes ?? "";
 }
 
+/** Vale para todos os envios da aba juntos: mais que isto numa conexão lenta passaria do tempo limite de cada arquivo. */
+const uploads = new PQueue({ concurrency: 3 });
+
 export async function uploadMedia(
   files: File[],
   userId: string,
@@ -595,9 +599,10 @@ export async function uploadMedia(
         throw new Error("Use JPG ou MP4, com até 100 MB por arquivo.");
       progress?.("Enviando arquivo limpo…");
       let path = userId + "/" + crypto.randomUUID() + "." + ext;
-      let uploadRes = await storage
+      const send = () => uploads.add(() => storage
         .from("instagram-publisher")
-        .upload(path, cleaned, { contentType: cleaned.type, upsert: false });
+        .upload(path, cleaned, { contentType: cleaned.type, upsert: false }), { throwOnTimeout: true });
+      let uploadRes = await send();
       if (
         uploadRes.error &&
         !/Limite de armazenamento|solicite mais espaço/i.test(
@@ -606,9 +611,7 @@ export async function uploadMedia(
       ) {
         await new Promise((r) => setTimeout(r, 600));
         path = userId + "/" + crypto.randomUUID() + "." + ext;
-        uploadRes = await storage
-          .from("instagram-publisher")
-          .upload(path, cleaned, { contentType: cleaned.type, upsert: false });
+        uploadRes = await send();
       }
       if (uploadRes.error)
         throw new Error(

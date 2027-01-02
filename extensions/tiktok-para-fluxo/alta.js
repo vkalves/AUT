@@ -211,6 +211,7 @@ function openTrending() {
     if (tab) tab.click();
     else location.assign(address);
   });
+  const folder = avancaPasta();
   const all = button("Marcar todos", "", () => {
     const open = shown().filter((video) => !sent.has(video.id));
     const every = open.every((video) => chosen.has(video.id));
@@ -220,7 +221,7 @@ function openTrending() {
   const send = button("Enviar", "main", async () => {
     const picked = ranked.filter((video) => chosen.has(video.id));
     try {
-      await chrome.runtime.sendMessage({ type: "lote", links: picked.map((video) => video.link) });
+      await chrome.runtime.sendMessage({ type: "lote", links: picked.map((video) => video.link), folder: folder.value() });
     } catch {
       // A extensão foi atualizada com esta página aberta.
       hint.textContent = "Não foi possível enviar. Atualize a página e abra os vídeos em alta de novo.";
@@ -235,7 +236,7 @@ function openTrending() {
   header.append(make("h2", "", "Vídeos em alta"), close);
   const footer = make("footer");
   footer.append(all, send);
-  panel.append(header, summary, limits, list, hint, reels, footer);
+  panel.append(header, summary, limits, list, hint, reels, folder.element, footer);
   shadow.append(panel);
 
   const shown = () => ranked.filter((video) => video.times >= limit).sort((a, b) => b.times - a.times).slice(0, 100);
@@ -281,7 +282,7 @@ function openTrending() {
     const needsReels = profile.site === "instagram" && !profile.sure && !ready;
     const open = visible.filter((video) => !sent.has(video.id));
     const picked = ranked.filter((video) => chosen.has(video.id)).length;
-    limits.hidden = list.hidden = footer.hidden = !ready;
+    limits.hidden = list.hidden = footer.hidden = folder.element.hidden = !ready;
     reels.hidden = !needsReels;
     const best = ready ? Math.max(...ranked.map((video) => video.times)) : 0;
     hint.textContent = needsReels ? "O Instagram mostra as visualizações na aba Reels do perfil."
@@ -339,6 +340,7 @@ function openTrending() {
   const observer = new MutationObserver(later);
   const escape = (event) => { if (event.key === "Escape") stop(); };
   function stop() {
+    folder.stop();
     observer.disconnect();
     clearTimeout(again);
     window.removeEventListener("keydown", escape, true);
@@ -349,7 +351,7 @@ function openTrending() {
   }
 
   read();
-  if (!profile) return;
+  if (!profile) return folder.stop();
   document.documentElement.append(host);
   window.addEventListener("keydown", escape, true);
   window.addEventListener("resize", later);

@@ -5,10 +5,12 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { addMedia, loadFlowFolders } from "@/features/instagram-publisher/flows-api";
 import { getTikTokVideo } from "./client";
-import { readDestination, reportToExtension, type Destination } from "./extension";
+import { readDestination, reportToExtension, writeDestination, type Destination } from "./extension";
 import { getInstagramMedia } from "./instagram-client";
 import { isInstagramLink } from "./links";
-import { BUSY_MESSAGE } from "./tiktok";
+import { announceProgress } from "./send-progress";
+import { wait } from "./steady-timer";
+import { BUSY_MESSAGE, PROVIDER_MESSAGE } from "./tiktok";
 
 export type SendItem = {
   key: string;
@@ -20,15 +22,30 @@ export type SendItem = {
   replies: (string | undefined)[];
   /** Itens de um carrossel já salvos: numa nova tentativa não entram outra vez. */
   saved?: number[];
+  /** Quantas vezes já voltou ao fim da fila por uma falha passageira. */
+  returns?: number;
+  /** Quem voltou à fila descansa até esta hora. */
+  restUntil?: number;
+  /** O envio em que entrou: o andamento conta um envio de cada vez. */
+  batch: number;
 };
 
 /**
  * O TikWM gratuito aceita cerca de uma consulta por segundo; recusada, a primeira repetição é rápida.
  * Ao Instagram os pedidos saem mais espaçados e uma recusa não é repetida sozinha.
  */
-export const queueTiming = { lookupGap: 1200, instagramGap: 2500, retries: [1200, 3000, 6000] };
-/** Vídeos em andamento ao mesmo tempo; o limpador de vídeo tem até três motores. */
-const CONCURRENCY = 3;
+export const queueTiming = { lookupGap: 1200, instagramGap: 2500, retries: [1200, 3000, 6000], comeback: 10000 };
+/**
+ * Mídias em andamento ao mesmo tempo. Quase todo o tempo de cada uma é espera da rede, por isso são mais que os
+ * três motores de limpeza e os três uploads simultâneos, que têm os próprios limites. Com pouca memória, menos.
+ */
+const concurrency = () => ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4 ? 4 : 8;
+/** Uma falha passageira não perde a mídia: ela volta ao fim da fila até duas vezes. */
+const RETURNS = 2;
+const INTERRUPTED = "A transferência foi interrompida. Verifique a conexão e tente novamente.";
+const TOO_SLOW = "O download demorou demais. Tente novamente.";
+const isPassing = (message: string) => [BUSY_MESSAGE, PROVIDER_MESSAGE, INTERRUPTED].includes(message)
+  || /^(O download demorou demais|O vídeo chegou incompleto|Falha ao enviar o arquivo|O envio demorou demais|Não foi possível acessar o armazenamento|Não foi possível limpar o arquivo)/.test(message);
 
 let owner = "";
 let cache: QueryClient | undefined;
@@ -36,16 +53,39 @@ let items: SendItem[] = [];
 let running = 0;
 let generation = 0;
 let nextLookup = 0;
+let lookups = Promise.resolve();
+let batch = { id: 0, firstAt: 0 };
+let finishWork: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 const unfinished = (item: SendItem) => item.status === "waiting" || item.status === "working";
 const warnBeforeLeaving = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
 
+/** O Chrome pode congelar uma aba escondida para poupar bateria, mas não enquanto ela segura uma trava. */
+function stayAwake(busy: boolean) {
+  if (busy === Boolean(finishWork)) return;
+  if (!busy) { finishWork?.(); finishWork = undefined; return; }
+  const finished = new Promise<void>(resolve => { finishWork = resolve; });
+  void navigator.locks?.request("avanca-envio", { mode: "shared" }, () => finished).catch(() => {});
+}
+
 function publish(next: SendItem[]) {
   items = next;
-  if (items.some(unfinished)) window.addEventListener("beforeunload", warnBeforeLeaving);
+  const busy = items.some(unfinished);
+  if (busy) window.addEventListener("beforeunload", warnBeforeLeaving);
   else window.removeEventListener("beforeunload", warnBeforeLeaving);
+  stayAwake(busy);
+  const current = items.filter(item => item.batch === batch.id);
+  const count = (status: SendItem["status"]) => current.filter(item => item.status === status).length;
+  const saved = count("done"), failed = count("error");
+  if (!batch.firstAt && saved + failed) batch.firstAt = Date.now();
+  announceProgress({ userId: owner, total: current.length, saved, failed, firstAt: batch.firstAt });
   listeners.forEach(listener => listener());
+}
+/** Com a fila parada, o que entra agora é um envio novo. */
+function currentBatch() {
+  if (!items.some(unfinished)) batch = { id: batch.id + 1, firstAt: 0 };
+  return batch.id;
 }
 const update = (key: string, changes: Partial<SendItem>) =>
   publish(items.map(item => item.key === key ? { ...item, ...changes } : item));
@@ -61,20 +101,24 @@ export function warmUpCleaner() {
   void import("@/features/x/clean-video").then(module => module.prepareVideoEngine()).catch(() => {});
 }
 
-export function enqueue(userId: string, client: QueryClient, links: { link: string; reply?: { id?: string } }[]) {
+export function enqueue(userId: string, client: QueryClient, links: { link: string; folder?: string; reply?: { id?: string } }[]) {
   if (!links.length) return;
   if (owner !== userId) { owner = userId; items = []; }
   cache = client;
-  const destination = readDestination(userId);
+  const now = currentBatch();
   let next = items;
-  for (const { link, reply } of links) {
+  for (const { link, folder, reply } of links) {
+    const saved = readDestination(userId);
+    // A pasta escolhida na extensão passa a ser a dos próximos envios, como quando é escolhida aqui.
+    const destination = folder === undefined || folder === saved.folder ? saved : { ...saved, folder };
+    if (destination !== saved) writeDestination(userId, destination);
     const same = next.find(item => item.link === link && unfinished(item));
     if (same) {
       if (reply) next = next.map(item => item === same ? { ...item, replies: [...item.replies, reply.id] } : item);
       continue;
     }
     next = [...next, {
-      key: crypto.randomUUID(), link, destination, status: "waiting", detail: "Na fila",
+      key: crypto.randomUUID(), link, destination, status: "waiting", detail: "Na fila", batch: now,
       replies: reply ? [reply.id] : [],
     }];
   }
@@ -83,15 +127,18 @@ export function enqueue(userId: string, client: QueryClient, links: { link: stri
   pump();
 }
 
-export function retrySend(key: string) {
-  update(key, { status: "waiting", detail: "Na fila", replies: [] });
+/** Tenta de novo a mídia indicada ou, sem indicação, todas as que falharam. */
+export function retrySend(key?: string) {
+  const now = currentBatch();
+  publish(items.map(item => item.status === "error" && (key === undefined || item.key === key)
+    ? { ...item, status: "waiting", detail: "Na fila", replies: [], returns: 0, restUntil: 0, batch: now } : item));
   pump();
 }
 
 export const clearFinished = () => publish(items.filter(unfinished));
 
 function pump() {
-  while (running < CONCURRENCY) {
+  while (running < concurrency()) {
     const item = items.find(entry => entry.status === "waiting");
     if (!item) return;
     running++;
@@ -105,17 +152,19 @@ function pump() {
   }
 }
 
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-async function lookupTurn(gap: number) {
-  const now = Date.now();
-  const at = Math.max(now, nextLookup);
-  nextLookup = at + gap;
-  if (at > now) await wait(at - now);
+/** Uma consulta de cada vez, e o intervalo conta a partir da hora em que a anterior saiu mesmo. */
+function lookupTurn(gap: number) {
+  lookups = lookups.then(async () => {
+    while (nextLookup > Date.now()) await wait(nextLookup - Date.now());
+    nextLookup = Date.now() + gap;
+  });
+  return lookups;
 }
 
 async function download(item: SendItem, userId: string): Promise<File[]> {
   const instagram = isInstagramLink(item.link);
+  const rest = (item.restUntil ?? 0) - Date.now();
+  if (rest > 0) await wait(rest);
   for (let attempt = 0; ; attempt++) {
     await lookupTurn(instagram ? queueTiming.instagramGap : queueTiming.lookupGap);
     const job = new AbortController();
@@ -128,11 +177,12 @@ async function download(item: SendItem, userId: string): Promise<File[]> {
       return [await getTikTokVideo(item.link, userId, job.signal, (bytes, total) =>
         update(item.key, { detail: total ? `Baixando ${Math.round(bytes / total * 100)}%` : "Baixando…" }))];
     } catch (error) {
-      if (job.signal.aborted) throw new Error("O download demorou demais. Tente novamente.");
-      const text = error instanceof Error && !(error instanceof TypeError)
-        ? error.message : "A transferência foi interrompida. Verifique a conexão e tente novamente.";
+      if (job.signal.aborted) throw new Error(TOO_SLOW);
+      const text = error instanceof Error && !(error instanceof TypeError) ? error.message : INTERRUPTED;
       if (text !== BUSY_MESSAGE || attempt >= queueTiming.retries.length) throw new Error(text);
       update(item.key, { detail: "Aguardando o TikWM…" });
+      // A recusa vale para todos: ninguém consulta enquanto este espera.
+      nextLookup = Math.max(nextLookup, Date.now() + queueTiming.retries[attempt]);
       await wait(queueTiming.retries[attempt]);
     } finally {
       clearTimeout(timer);
@@ -143,9 +193,13 @@ async function download(item: SendItem, userId: string): Promise<File[]> {
 /** A pasta escolhida pode ter sido apagada desde que foi guardada. */
 async function existing(userId: string, destination: Destination): Promise<Destination> {
   if (!destination.folder || !cache) return destination;
-  const names = await cache.fetchQuery({
-    queryKey: ["download-folders", userId], queryFn: () => loadFlowFolders(userId), staleTime: 30000,
+  const client = cache;
+  const read = (staleTime: number) => client.fetchQuery({
+    queryKey: ["download-folders", userId], queryFn: () => loadFlowFolders(userId), staleTime,
   }).catch(() => null);
+  let names = await read(30000);
+  // Pode ter sido criada agora, em outra aba: confirma com uma lista nova antes de salvar sem pasta.
+  if (names && !names.includes(destination.folder)) names = await read(2000);
   return names && !names.includes(destination.folder) ? { ...destination, folder: "" } : destination;
 }
 
@@ -179,6 +233,12 @@ async function send(key: string) {
     update(key, { status: "done", detail: `${message} (${seconds} s)` });
   } catch (error) {
     message = error instanceof Error ? error.message : "Não foi possível salvar. Confira a biblioteca.";
+    const now = items.find(entry => entry.key === key);
+    const returns = (now?.returns ?? 0) + 1;
+    if (now && returns <= RETURNS && !isInstagramLink(now.link) && isPassing(message)) {
+      publish([...items.filter(entry => entry !== now), { ...now, status: "waiting", detail: "Falhou agora. Vai tentar de novo no fim da fila", returns, restUntil: Date.now() + queueTiming.comeback }]);
+      return;
+    }
     update(key, { status: "error", detail: message });
   }
   // Lido de novo: um pedido repetido pode ter chegado enquanto o vídeo era processado.
@@ -196,7 +256,8 @@ function receive(event: MessageEvent) {
   const data = event.data;
   // "tiktok" é o nome que a extensão 1.1 usava para qualquer link.
   if (data?.source !== "avanca-extensao" || !["link", "tiktok"].includes(data.type) || typeof data.link !== "string") return;
-  enqueue(session.userId, session.client, [{ link: data.link, reply: { id: typeof data.id === "string" ? data.id : undefined } }]);
+  const folder = typeof data.folder === "string" ? data.folder : undefined;
+  enqueue(session.userId, session.client, [{ link: data.link, folder, reply: { id: typeof data.id === "string" ? data.id : undefined } }]);
 }
 
 /** Passa a aceitar envios da extensão e avisa que a página está pronta. */
@@ -214,6 +275,8 @@ export function resetSendQueue() {
   owner = "";
   running = 0;
   nextLookup = 0;
+  lookups = Promise.resolve();
+  batch = { id: 0, firstAt: 0 };
   window.removeEventListener("message", receive);
   publish([]);
 }

@@ -1,18 +1,16 @@
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { loadFlowFolders } from "@/features/instagram-publisher/flows-api";
-import { readDestination, writeDestination, type Destination } from "./extension";
+import { parseDestination, savedDestination, subscribeDestination, writeDestination, type Destination } from "./extension";
 
 /** Categoria e pasta do Modo Fluxo que valem para a fila, a extensão e a tela Minerar. */
 export function DestinationPicker({ userId }: { userId: string }) {
-  const [destination, setDestination] = useState(() => readDestination(userId));
+  // A extensão também muda a pasta, com esta tela aberta.
+  const destination = parseDestination(useSyncExternalStore(subscribeDestination, () => savedDestination(userId)));
   const folders = useQuery({
     queryKey: ["download-folders", userId], queryFn: () => loadFlowFolders(userId), retry: 1,
   });
-  const change = (next: Destination) => {
-    setDestination(next);
-    writeDestination(userId, next);
-  };
+  const change = (next: Destination) => writeDestination(userId, next);
   const names = folders.data?.filter(Boolean) ?? [];
   const select = "mt-1 h-10 w-full rounded-md border bg-background px-2 text-sm";
   return (

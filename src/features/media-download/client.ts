@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { BUSY_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink, VIDEO_ID } from "./tiktok";
+import { BUSY_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink, PROVIDER_MESSAGE, VIDEO_ID } from "./tiktok";
 import { readBlobBytes } from "@/features/x/read-blob";
 import { providerURL, providerVideo } from "./tikwm";
 
@@ -10,7 +10,7 @@ const errors: Record<string, string> = {
   busy: BUSY_MESSAGE,
   too_large: "O vídeo ultrapassa o limite de 100 MB.",
   timeout: "O download demorou demais. Confira a conexão e tente novamente.",
-  provider_unavailable: "O TikWM não conseguiu entregar o vídeo. Confira o link e tente novamente.",
+  provider_unavailable: PROVIDER_MESSAGE,
   incomplete: "O vídeo chegou incompleto ou em formato incompatível. Tente baixar novamente.",
 };
 
