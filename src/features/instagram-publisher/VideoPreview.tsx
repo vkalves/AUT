@@ -31,8 +31,7 @@ export function VideoPreview({
     }
   }, [visible]);
   if (undecodable === src) {
-    return <ConvertedPreview key={src} src={src} label={label} className={className} controls={controls}
-      muted={muted} poster={poster} posterKey={posterKey} />;
+    return <CoverPreview key={src} src={src} label={label} className={className} poster={poster} posterKey={posterKey} />;
   }
   return (
     <video
@@ -56,56 +55,21 @@ export function VideoPreview({
   );
 }
 
-/** Mostra a capa e, a pedido, uma cópia leve só para assistir. O arquivo da biblioteca não muda. */
-function ConvertedPreview({ src, label, className, controls, muted, poster, posterKey }: {
-  src: string; label: string; className: string; controls: boolean; muted: boolean; poster?: string; posterKey?: string;
+/** Só a capa, para o vídeo que este navegador não reproduz. */
+function CoverPreview({ src, label, className, poster, posterKey }: {
+  src: string; label: string; className: string; poster?: string; posterKey?: string;
 }) {
   const [cover, setCover] = useState(poster);
-  const [copy, setCopy] = useState("");
-  const [progress, setProgress] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
-  const active = useRef(true);
-
   useEffect(() => {
-    active.current = true;
     const job = new AbortController();
     if (!poster) void videoPoster(src, job.signal, posterKey).then(setCover).catch(() => {});
-    return () => {
-      active.current = false;
-      job.abort();
-    };
+    return () => job.abort();
   }, [src, poster, posterKey]);
-  useEffect(() => () => { if (copy) URL.revokeObjectURL(copy); }, [copy]);
 
-  async function convert() {
-    setFailed(false);
-    setProgress(0);
-    try {
-      const response = await fetch(src, { credentials: "omit" });
-      if (!response.ok) throw new Error("unavailable");
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const { previewCopy } = await import("@/features/x/clean-video");
-      if (!active.current) return;
-      const light = await previewCopy(bytes, (percent) => { if (active.current) setProgress(percent); });
-      if (active.current) setCopy(URL.createObjectURL(new Blob([light], { type: "video/mp4" })));
-    } catch {
-      if (active.current) setFailed(true);
-    } finally {
-      if (active.current) setProgress(null);
-    }
-  }
-
-  if (copy) return <video src={copy} poster={cover} controls={controls} muted={muted} playsInline autoPlay aria-label={label} className={className} />;
   return (
-    <div className={`relative flex items-center justify-center overflow-hidden ${className}`}>
+    <div className={`flex items-center justify-center overflow-hidden ${className}`}
+      title="Este navegador não reproduz este formato de vídeo (HEVC). O arquivo postado não muda.">
       {cover ? <img src={cover} alt={label} className="h-full max-h-[inherit] w-full object-contain" /> : <div className="min-h-40" />}
-      {controls && (
-        <button type="button" disabled={progress !== null} onClick={() => void convert()}
-          title="Este navegador não reproduz HEVC. A cópia leve é só para assistir aqui; o arquivo postado não muda."
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/80 px-4 py-2 text-xs text-white">
-          {progress !== null ? `Preparando prévia… ${progress}%` : failed ? "Não foi possível. Tentar de novo" : "Assistir prévia"}
-        </button>
-      )}
     </div>
   );
 }
