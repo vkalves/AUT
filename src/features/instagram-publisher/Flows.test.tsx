@@ -50,7 +50,15 @@ vi.mock("./flows-api", () => ({
   createFolder: mocks.createFolder,
   moveMedia: mocks.moveMedia,
   previewMedia: vi.fn().mockResolvedValue(null),
-  deleteMedia: mocks.deleteMedia,
+  deleteMediaBatch: async (items: { id: string; url: string }[], userId: string, onProgress?: (completed: number) => void) => {
+    const deleted: string[] = []; const failures: { id: string; message: string }[] = [];
+    for (const [index, item] of items.entries()) {
+      try { await mocks.deleteMedia(item.id, item.url, userId); deleted.push(item.id); }
+      catch (error) { failures.push({ id: item.id, message: (error as Error).message }); }
+      onProgress?.(index + 1);
+    }
+    return { deleted, failures };
+  },
   cancelFlow: mocks.cancel,
   controlFlow: mocks.control,
   deleteFlow: mocks.remove,

@@ -68,7 +68,7 @@ import {
   controlFlow,
   deleteFlow,
   previewMedia,
-  deleteMedia,
+  deleteMediaBatch,
   type CampaignReport,
   type Flow,
   type Media,
@@ -555,26 +555,17 @@ export default function Flows({
     if (!user || !targets.length || uploadInProgress) return;
     void perform(async () => {
       setDeleteProgress(0);
-      const deleted = new Set<string>();
-      const failures: string[] = [];
-      for (const [index, target] of targets.entries()) {
-        try {
-          await deleteMedia(target.id, target.url, user.id);
-          deleted.add(target.id);
-        } catch (error) {
-          failures.push(error instanceof Error ? error.message : "Não foi possível excluir esta mídia.");
-        }
-        setDeleteProgress(index + 1);
-      }
-      cache.setQueryData<Awaited<ReturnType<typeof loadFlowData>>>(key, previous => previous ? {
-        ...previous, media: previous.media.filter(item => !deleted.has(item.id)),
-      } : previous);
+      const { deleted: ids, failures } = await deleteMediaBatch(targets, user.id, setDeleteProgress);
+      const deleted = new Set(ids);
+      await updateLibrary(library => ({ ...library, media: library.media.filter(item => !deleted.has(item.id)) }));
       setSelected(current => current.filter(id => !deleted.has(id)));
       if (inspector && deleted.has(inspector.mediaId)) setInspector(null);
       setMediaToDelete([]);
       if (deleted.size) toast.success(`${deleted.size} mídia(s) excluída(s).`);
-      if (failures.length) toast.error(`${failures.length} mídia(s) não foram excluídas e permanecem na biblioteca. ${failures[0]}`);
-    });
+      if (failures.length) toast.error(`${failures.length} mídia(s) não foram excluídas e permanecem na biblioteca. ${failures[0].message}`);
+      // The screen is already right: the full reload must not hold the buttons.
+      void cache.invalidateQueries({ queryKey: key });
+    }, { reload: false });
   }
 
   async function upload(files: File[], target: Media["kind"] = kind, sourceUrl?: string, destination = uploadFolder) {

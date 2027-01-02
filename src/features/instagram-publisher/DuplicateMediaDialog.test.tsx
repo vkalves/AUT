@@ -2,7 +2,17 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ scan: vi.fn(), remove: vi.fn() }));
 vi.mock("./duplicate-media", () => ({ scanDuplicateMedia: mocks.scan }));
-vi.mock("./flows-api", () => ({ deleteMedia: mocks.remove }));
+vi.mock("./flows-api", () => ({
+  deleteMediaBatch: async (items: { id: string; url: string }[], userId: string, onProgress?: (completed: number) => void) => {
+    const deleted: string[] = []; const failures: { id: string; message: string }[] = [];
+    for (const [index, item] of items.entries()) {
+      try { await mocks.remove(item.id, item.url, userId); deleted.push(item.id); }
+      catch (error) { failures.push({ id: item.id, message: (error as Error).message }); }
+      onProgress?.(index + 1);
+    }
+    return { deleted, failures };
+  },
+}));
 vi.mock("./MediaPreview", () => ({ MediaPreview: ({ url, label }: { url: string; label: string }) => <img src={url} alt={label} /> }));
 import { DuplicateMediaDialog } from "./DuplicateMediaDialog";
 beforeEach(() => {
