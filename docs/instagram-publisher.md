@@ -125,8 +125,8 @@ quadro, porque o Instagram aceita HEVC. Além do SEI do vídeo, são apagadas as
 guardadas no cabeçalho `hvcC`. No X, que não aceita HEVC, ele continua sendo
 convertido. Quando o navegador não
 reproduz HEVC, como em muitos computadores com Windows, a capa é gerada por FFmpeg a
-partir do começo do arquivo e **Assistir prévia** cria uma cópia leve só para aquela
-tela. O arquivo postado não muda. As capas da biblioteca ficam guardadas no navegador.
+partir do começo do arquivo, e a prévia mostra só essa capa, sem tocar o vídeo. O arquivo
+postado não muda. As capas da biblioteca ficam guardadas no navegador.
 
 Vídeos H.264 8-bit 4:2:0 que o navegador reproduz dispensam a extração de capa
 por FFmpeg; a prévia usa o próprio arquivo. Os demais formatos ainda geram a capa
