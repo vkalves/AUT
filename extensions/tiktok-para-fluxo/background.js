@@ -119,13 +119,16 @@ function startSelection(grid) {
     const box = link.getBoundingClientRect();
     return idOf(link) && box.width > 60 && box.height > 60;
   });
-  // A marca fica no canto da miniatura. No TikTok a caixa de fora do link já tem esse tamanho, e mudar a posição do link esconde a capa.
-  const framed = (card) => {
-    if (getComputedStyle(card).position !== "static") return true;
-    const box = card.getBoundingClientRect();
-    const frame = card.offsetParent?.getBoundingClientRect();
-    return Boolean(frame) && ["left", "top", "width", "height"].every((side) => Math.abs(frame[side] - box[side]) < 2);
-  };
+  // Encosta as marcas no canto pela medida, sem tocar no estilo do site: mudar a posição do link faz o TikTok esconder a capa.
+  const pin = (marks) => marks.map((mark) => {
+    const card = mark.parentElement.getBoundingClientRect();
+    const now = mark.getBoundingClientRect();
+    return [mark, card.left + 8 - now.left, card.top + 8 - now.top];
+  }).forEach(([mark, x, y]) => {
+    if (Math.abs(x) < 1 && Math.abs(y) < 1) return;
+    mark.style.left = parseFloat(mark.style.left) + x + "px";
+    mark.style.top = parseFloat(mark.style.top) + y + "px";
+  });
   const bar = document.createElement("div");
   bar.id = "avanca-selecao";
   bar.style.cssText = "position:fixed;z-index:2147483647;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid #ffffff40;border-radius:14px;background:#111214;color:#f5f5f6;font:500 14px system-ui,sans-serif;box-shadow:0 12px 32px #0009;white-space:nowrap";
@@ -139,19 +142,23 @@ function startSelection(grid) {
     return element;
   };
   const paint = () => {
+    const marks = [];
     for (const card of cards()) {
+      // Até a 1.6.1 a extensão deixava esta posição no link, e a capa continuava escondida até atualizar a página.
+      if (card.style.position === "relative") card.style.position = "";
       let mark = card.querySelector(":scope > .avanca-marca");
       if (!mark) {
         mark = document.createElement("span");
         mark.className = "avanca-marca";
-        if (!framed(card)) card.style.position = "relative";
         card.append(mark);
       }
       const on = chosen.has(idOf(card));
       // Só muda o texto quando precisa: cada mudança volta a acordar o observador.
       if (mark.textContent !== (on ? "✓" : "")) mark.textContent = on ? "✓" : "";
       mark.style.cssText = "position:absolute;top:8px;left:8px;width:28px;height:28px;border:2px solid #fff;border-radius:50%;color:#fff;font:700 16px/28px system-ui,sans-serif;text-align:center;z-index:2147483646;pointer-events:none;background:" + (on ? "#059669" : "#000a");
+      marks.push(mark);
     }
+    pin(marks);
     count.textContent = chosen.size ? chosen.size + " marcado(s)" : grid.empty;
     send.textContent = chosen.size ? "Enviar " + chosen.size : "Enviar";
     send.disabled = !chosen.size;
@@ -169,12 +176,14 @@ function startSelection(grid) {
   };
   const escape = (event) => { if (event.key === "Escape") stop(); };
   let repaint;
-  const observer = new MutationObserver(() => { clearTimeout(repaint); repaint = setTimeout(paint, 300); });
+  const later = () => { clearTimeout(repaint); repaint = setTimeout(paint, 300); };
+  const observer = new MutationObserver(later);
   const stop = () => {
     observer.disconnect();
     clearTimeout(repaint);
     window.removeEventListener("click", pick, true);
     window.removeEventListener("keydown", escape, true);
+    window.removeEventListener("resize", later);
     document.querySelectorAll(".avanca-marca").forEach((mark) => mark.remove());
     bar.remove();
     delete window.avancaSelecao;
@@ -187,10 +196,15 @@ function startSelection(grid) {
   }, true);
   const trending = grid.trending ? [button("Ver em alta", () => chrome.runtime.sendMessage({ type: "alta" }))] : [];
   if (grid.follow) trending.push(button("Minerar parecidos", () => chrome.runtime.sendMessage({ type: "parecidos" })));
-  bar.append(count, ...trending, all, send, button("Cancelar", stop));
+  // Num print da tela dá para saber qual versão está mesmo rodando.
+  const version = document.createElement("span");
+  version.textContent = "v" + chrome.runtime.getManifest().version;
+  version.style.cssText = "color:#a9abb2;font-size:12px";
+  bar.append(count, ...trending, all, send, button("Cancelar", stop), version);
   document.documentElement.append(bar);
   window.addEventListener("click", pick, true);
   window.addEventListener("keydown", escape, true);
+  window.addEventListener("resize", later);
   observer.observe(document.body, { childList: true, subtree: true });
   window.avancaSelecao = { stop };
   paint();

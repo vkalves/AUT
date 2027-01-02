@@ -1,4 +1,4 @@
-Avança · TikTok e Instagram para o Modo Fluxo · v1.6.1
+Avança · TikTok e Instagram para o Modo Fluxo · v1.6.2
 Para Chrome e Edge no computador.
 
 INSTALAR
@@ -9,9 +9,10 @@ INSTALAR
 5. Fixe o ícone na barra do navegador.
 
 ATUALIZAR DE UMA VERSÃO ANTERIOR
-Extraia este ZIP por cima da pasta antiga e, em chrome://extensions, clique no
-botão de recarregar da extensão. Depois atualize as abas já abertas do TikTok e
-do Instagram.
+1. Em chrome://extensions, clique em Remover na extensão antiga.
+2. Extraia este ZIP em uma pasta nova e repita os passos 2 a 5 de INSTALAR.
+3. Atualize as abas já abertas do TikTok e do Instagram.
+A versão em uso aparece no fim da barra de marcação.
 
 USAR
 1. Deixe sua conta aberta na Avança.
