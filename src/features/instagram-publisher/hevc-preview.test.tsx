@@ -3,12 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const tools = vi.hoisted(() => ({ extractPoster: vi.fn() }));
 vi.mock("@/features/x/clean-video", () => tools);
+const stream = vi.hoisted(() => vi.fn());
+vi.mock("@/features/x/preview-stream", () => ({ streamPreview: stream }));
 import { VideoPreview } from "./VideoPreview";
 import { videoPoster } from "./video-poster";
 
 const store = new Map<string, string>();
 beforeEach(() => {
   store.clear();
+  stream.mockReset().mockReturnValue(new Promise(() => {}));
   tools.extractPoster.mockReset().mockResolvedValue("data:image/jpeg;base64,capa");
   vi.stubGlobal("caches", { open: async () => ({
     match: async (key: string) => store.has(key) ? new Response(store.get(key)) : undefined,
@@ -45,13 +48,41 @@ it("usa a capa guardada sem baixar o vídeo", async () => {
   expect(tools.extractPoster).not.toHaveBeenCalled();
 });
 
-it("mostra só a capa do que o navegador não reproduz, sem converter o vídeo", async () => {
-  const view = render(<VideoPreview src="https://s3.test/c" visible label="Prévia" className="" />);
+function open(props = {}) {
+  const view = render(<VideoPreview src="https://s3.test/c" visible label="Prévia" className="" {...props} />);
   const create = silentVideo();
   fireEvent.loadedMetadata(view.container.querySelector("video")!);
+  return { ...view, restore: () => create.mockRestore() };
+}
+
+it("toca o que o navegador não reproduz ao clicar, e para ao fechar", async () => {
+  const view = open();
   expect(await screen.findByRole("img", { name: "Prévia" })).toHaveAttribute("src", "data:image/jpeg;base64,capa");
+  expect(stream).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Reproduzir prévia" }));
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
+  const [video, src, signal] = stream.mock.calls[0];
+  expect(video).toBe(view.container.querySelector("video"));
+  expect(video.autoplay).toBe(true);
+  expect(src).toBe("https://s3.test/c");
+  view.unmount();
+  expect(signal.aborted).toBe(true);
+  view.restore();
+});
+
+it("em destaque já começa a preparar, sem texto e sem tocar sozinho", async () => {
+  const view = open({ eager: true });
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
+  expect(stream.mock.calls[0][0].autoplay).toBe(false);
+  expect(view.container).toHaveTextContent(/^$/);
+  view.restore();
+});
+
+it("se não der para tocar, fica a capa", async () => {
+  stream.mockRejectedValue(new Error("Prévia indisponível"));
+  const view = open({ eager: true });
+  expect(await screen.findByRole("img", { name: "Prévia" })).toBeInTheDocument();
   expect(view.container.querySelector("video")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
-  expect(view.container).toHaveTextContent(/^$/);
-  create.mockRestore();
+  view.restore();
 });

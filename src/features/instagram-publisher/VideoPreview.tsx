@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Play } from "lucide-react";
 import { videoPoster } from "./video-poster";
 
 export function VideoPreview({
@@ -8,6 +9,7 @@ export function VideoPreview({
   className,
   controls = true,
   muted = true,
+  eager = false,
   poster,
   posterKey,
   onError,
@@ -18,6 +20,8 @@ export function VideoPreview({
   className: string;
   controls?: boolean;
   muted?: boolean;
+  /** Em destaque na tela: já vai preparando o vídeo, sem esperar o clique. */
+  eager?: boolean;
   poster?: string;
   posterKey?: string;
   onError?: () => void;
@@ -31,7 +35,8 @@ export function VideoPreview({
     }
   }, [visible]);
   if (undecodable === src) {
-    return <CoverPreview key={src} src={src} label={label} className={className} poster={poster} posterKey={posterKey} />;
+    return <StreamedPreview key={src} src={src} label={label} className={className} controls={controls} muted={muted}
+      eager={eager} poster={poster} posterKey={posterKey} />;
   }
   return (
     <video
@@ -55,21 +60,42 @@ export function VideoPreview({
   );
 }
 
-/** Só a capa, para o vídeo que este navegador não reproduz. */
-function CoverPreview({ src, label, className, poster, posterKey }: {
-  src: string; label: string; className: string; poster?: string; posterKey?: string;
+/** O vídeo que o navegador não reproduz toca numa cópia leve, feita enquanto toca. O arquivo da biblioteca não muda. */
+function StreamedPreview({ src, label, className, controls, muted, eager, poster, posterKey }: {
+  src: string; label: string; className: string; controls: boolean; muted: boolean; eager: boolean; poster?: string; posterKey?: string;
 }) {
   const [cover, setCover] = useState(poster);
+  const [started, setStarted] = useState(eager);
+  const [failed, setFailed] = useState(false);
+  const ref = useRef<HTMLVideoElement>(null);
+
   useEffect(() => {
     const job = new AbortController();
     if (!poster) void videoPoster(src, job.signal, posterKey).then(setCover).catch(() => {});
     return () => job.abort();
   }, [src, poster, posterKey]);
+  useEffect(() => {
+    const video = ref.current;
+    if (!started || failed || !video) return;
+    const job = new AbortController();
+    void import("@/features/x/preview-stream")
+      .then(({ streamPreview }) => job.signal.aborted ? undefined : streamPreview(video, src, job.signal))
+      .catch(() => { if (!job.signal.aborted) setFailed(true); });
+    return () => job.abort();
+  }, [src, started, failed]);
 
+  if (started && !failed) {
+    return <video ref={ref} poster={cover} controls={controls} muted={muted} autoPlay={!eager} playsInline
+      aria-label={label} className={className} onError={() => setFailed(true)} />;
+  }
   return (
-    <div className={`flex items-center justify-center overflow-hidden ${className}`}
-      title="Este navegador não reproduz este formato de vídeo (HEVC). O arquivo postado não muda.">
+    <div className={`relative flex items-center justify-center overflow-hidden ${className}`}
+      title={failed ? "Este navegador não conseguiu tocar o vídeo. O arquivo postado não muda." : undefined}>
       {cover ? <img src={cover} alt={label} className="h-full max-h-[inherit] w-full object-contain" /> : <div className="min-h-40" />}
+      {controls && !failed && <button type="button" aria-label="Reproduzir prévia" onClick={() => setStarted(true)}
+        className="absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full bg-black/70 text-white">
+        <Play className="h-5 w-5 fill-current" />
+      </button>}
     </div>
   );
 }

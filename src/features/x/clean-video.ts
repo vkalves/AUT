@@ -88,7 +88,7 @@ async function fetchBlobUrl(urls: string[], mime: string): Promise<string> {
 
 // Fetch the 32 MB FFmpeg WASM core once into persistent Cache API + RAM blob: URLs
 // so all concurrent workers instantiate from memory and reloads stay instant.
-function getRuntimeUrls(): Promise<{ coreURL: string; wasmURL: string }> {
+export function getRuntimeUrls(): Promise<{ coreURL: string; wasmURL: string }> {
   if (
     typeof window === "undefined" ||
     typeof URL.createObjectURL !== "function" ||

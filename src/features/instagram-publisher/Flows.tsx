@@ -1103,6 +1103,7 @@ export default function Flows({
                   <VideoPreview
                     src={inspector.url}
                     visible
+                    eager
                     muted={false}
                     label="Prévia da mídia"
                     className="max-h-[52vh] w-full object-contain"

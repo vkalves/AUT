@@ -135,7 +135,7 @@ export const videoRemuxCommand = (
   output,
 ];
 
-type Mp4Box = { type: string; body: number; end: number };
+export type Mp4Box = { type: string; body: number; end: number };
 
 function readMp4Box(
   bytes: Uint8Array,
@@ -171,7 +171,7 @@ function isTrailingZeroPadding(bytes: Uint8Array, start: number, end: number) {
   return true;
 }
 
-function readMp4Children(
+export function readMp4Children(
   bytes: Uint8Array,
   view: DataView,
   start: number,

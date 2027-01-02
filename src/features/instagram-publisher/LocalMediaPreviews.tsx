@@ -80,6 +80,7 @@ function LocalFile({ file }: { file: File }) {
             src={url}
             poster={poster}
             visible={visible}
+            controls={!poster}
             label={`Prévia de ${file.name}`}
             className="h-28 w-full object-cover"
           />

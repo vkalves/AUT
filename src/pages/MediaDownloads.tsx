@@ -23,7 +23,7 @@ const isPhoto = (file: File) => file.type.startsWith("image/");
 function Preview({ file, url, number, className }: Found & { number?: number; className: string }) {
   if (isPhoto(file)) return <img src={url} alt={number ? `Prévia do arquivo ${number}` : "Prévia da foto"} className={className} />;
   return <VideoPreview label={number ? `Prévia do arquivo ${number}` : "Prévia do vídeo"} src={url} className={className}
-    visible muted={false} />;
+    visible eager={!number} muted={false} />;
 }
 
 export default function MediaDownloads() {
