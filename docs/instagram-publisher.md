@@ -115,16 +115,21 @@ remuxados sem decodificar ou recodificar os quadros. O filtro remove SEI do
 H.264; a verificação final remove os metadados do contêiner. O áudio é limpo e
 normalizado para AAC estéreo 48 kHz; quando já é AAC mono/estéreo em 44,1/48 kHz,
 os pacotes são copiados sem recodificar. Isso evita o custo maior da codificação
-de vídeo para os arquivos compatíveis. HEVC, outros perfis, rotação, dimensões
+de vídeo para os arquivos compatíveis. HEVC de 10 bits ou acima de 1080p, outros perfis, rotação, dimensões
 ímpares ou uma saída acima do limite continuam usando a recodificação de
 compatibilidade. Arquivos que falharem na limpeza nunca são enviados em sua
 forma original.
 
+No Modo Fluxo, HEVC 8-bit 4:2:0 de até 1920 px e 25 Mbps também é copiado quadro a
+quadro, porque o Instagram aceita HEVC. Além do SEI do vídeo, são apagadas as notas
+guardadas no cabeçalho `hvcC`. No X, que não aceita HEVC, ele continua sendo
+convertido. A prévia de um HEVC na biblioteca depende do navegador e do dispositivo.
+
 Vídeos H.264 8-bit 4:2:0 que o navegador reproduz dispensam a extração de capa
 por FFmpeg; a prévia usa o próprio arquivo. Os demais formatos ainda geram a capa
 no Worker. A recodificação de compatibilidade mantém
-a resolução até 1080p e a taxa de quadros de origem, limitada a 30 fps, e usa CRF
-18: `superfast` até 15 segundos e `ultrafast` acima disso, para caber no limite de
+a resolução até 1080p e a taxa de quadros de origem e usa CRF 18: `superfast` e no
+máximo 60 fps até 15 segundos, `ultrafast` e no máximo 30 fps acima disso, para caber no limite de
 tempo. A taxa máxima é de 22 Mbps, ou menor quando a duração exige para o arquivo
 caber no limite de envio. Vídeos longos demais para 8 Mbps usam CRF 23 e, se ainda
 passarem do limite, o encoder tenta `veryfast`. Fotos reconstruídas usam JPEG 0,95

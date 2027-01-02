@@ -8,7 +8,7 @@ O botão **Buscar pelo TikWM** envia o link público normalizado ao TikWM, sem c
 
 A integração verifica o ID de links completos, os domínios dos arquivos, o tamanho e a estrutura do MP4. Não registre tokens ou links assinados. A disponibilidade depende do TikWM.
 
-Até 45 segundos, a versão HD tem preferência e a comum fica de reserva. A HD costuma ser 1080p em HEVC e é recodificada na limpeza. Acima de 45 segundos, a comum (H.264, até 720p) vem primeiro, porque é copiada sem recodificar e não corre o risco de passar do tempo limite. No download local, a HD em HEVC pode não abrir em players antigos.
+A versão HD tem preferência em qualquer duração, e a comum fica de reserva. A HD costuma ser 1080p em HEVC e vai para a biblioteca sem recompressão. Se um vídeo com mais de 45 segundos não puder ser copiado, o navegador usa a versão comum, para não passar do tempo limite da conversão. No download local, a HD em HEVC pode não abrir em players antigos.
 
 ## Destinos
 
