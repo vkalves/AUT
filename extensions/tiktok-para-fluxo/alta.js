@@ -70,6 +70,19 @@ function imageOf(card) {
   return painted?.style.backgroundImage.match(/url\(["']?(.+?)["']?\)/)?.[1] ?? "";
 }
 
+// Encosta os selos no canto pela medida, sem tocar no estilo do site: mudar a posição do link faz o TikTok esconder a capa.
+function pinMarks(marks) {
+  marks.map((mark) => {
+    const card = mark.parentElement.getBoundingClientRect();
+    const now = mark.getBoundingClientRect();
+    return [mark, card.left + 8 - now.left, card.top + 8 - now.top];
+  }).forEach(([mark, x, y]) => {
+    if (Math.abs(x) < 1 && Math.abs(y) < 1) return;
+    mark.style.left = parseFloat(mark.style.left) + x + "px";
+    mark.style.top = parseFloat(mark.style.top) + y + "px";
+  });
+}
+
 // Vídeos do próprio perfil que estão agora na página. Republicados e sugeridos, de outros autores, ficam de fora.
 function readVideos(profile) {
   const tiktok = profile.site === "tiktok";
@@ -286,7 +299,10 @@ function openTrending() {
   // O mesmo número aparece em cima da miniatura, na própria página.
   function markCards() {
     const times = new Map(ranked.filter((video) => video.times >= limit).map((video) => [video.id, formatTimes(video.times)]));
+    const marks = [];
     for (const { id, card } of current) {
+      // Até a 1.6.1 a extensão deixava esta posição no link, e a capa continuava escondida até atualizar a página.
+      if (card.style.position === "relative") card.style.position = "";
       const box = card.getBoundingClientRect();
       const text = box.width > 60 && box.height > 60 ? times.get(id) : undefined;
       let mark = card.querySelector(":scope > .avanca-alta");
@@ -294,12 +310,13 @@ function openTrending() {
       if (!mark) {
         mark = make("span", "avanca-alta");
         mark.style.cssText = "position:absolute;top:8px;left:8px;padding:3px 9px;border-radius:99px;background:#059669;color:#fff;font:700 13px/1.4 system-ui,sans-serif;z-index:5;pointer-events:none";
-        if (getComputedStyle(card).position === "static") card.style.position = "relative";
         card.append(mark);
       }
       // Só muda o texto quando precisa: cada mudança volta a acordar o observador.
       if (mark.textContent !== text) mark.textContent = text;
+      marks.push(mark);
     }
+    pinMarks(marks);
   }
 
   let current = [];
@@ -318,12 +335,14 @@ function openTrending() {
   }
 
   let again;
-  const observer = new MutationObserver(() => { clearTimeout(again); again = setTimeout(read, 300); });
+  const later = () => { clearTimeout(again); again = setTimeout(read, 300); };
+  const observer = new MutationObserver(later);
   const escape = (event) => { if (event.key === "Escape") stop(); };
   function stop() {
     observer.disconnect();
     clearTimeout(again);
     window.removeEventListener("keydown", escape, true);
+    window.removeEventListener("resize", later);
     document.querySelectorAll(".avanca-alta").forEach((mark) => mark.remove());
     host.remove();
     delete window.avancaAlta;
@@ -333,6 +352,7 @@ function openTrending() {
   if (!profile) return;
   document.documentElement.append(host);
   window.addEventListener("keydown", escape, true);
+  window.addEventListener("resize", later);
   observer.observe(document.body, { childList: true, subtree: true });
   window.avancaAlta = { stop };
 }
