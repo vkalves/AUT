@@ -119,6 +119,13 @@ function startSelection(grid) {
     const box = link.getBoundingClientRect();
     return idOf(link) && box.width > 60 && box.height > 60;
   });
+  // A marca fica no canto da miniatura. No TikTok a caixa de fora do link já tem esse tamanho, e mudar a posição do link esconde a capa.
+  const framed = (card) => {
+    if (getComputedStyle(card).position !== "static") return true;
+    const box = card.getBoundingClientRect();
+    const frame = card.offsetParent?.getBoundingClientRect();
+    return Boolean(frame) && ["left", "top", "width", "height"].every((side) => Math.abs(frame[side] - box[side]) < 2);
+  };
   const bar = document.createElement("div");
   bar.id = "avanca-selecao";
   bar.style.cssText = "position:fixed;z-index:2147483647;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid #ffffff40;border-radius:14px;background:#111214;color:#f5f5f6;font:500 14px system-ui,sans-serif;box-shadow:0 12px 32px #0009;white-space:nowrap";
@@ -137,7 +144,7 @@ function startSelection(grid) {
       if (!mark) {
         mark = document.createElement("span");
         mark.className = "avanca-marca";
-        if (getComputedStyle(card).position === "static") card.style.position = "relative";
+        if (!framed(card)) card.style.position = "relative";
         card.append(mark);
       }
       const on = chosen.has(idOf(card));

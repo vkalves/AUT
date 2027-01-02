@@ -70,6 +70,14 @@ function imageOf(card) {
   return painted?.style.backgroundImage.match(/url\(["']?(.+?)["']?\)/)?.[1] ?? "";
 }
 
+// A marca fica no canto da miniatura. No TikTok a caixa de fora do link já tem esse tamanho, e mudar a posição do link esconde a capa.
+function framed(card) {
+  if (getComputedStyle(card).position !== "static") return true;
+  const box = card.getBoundingClientRect();
+  const frame = card.offsetParent?.getBoundingClientRect();
+  return Boolean(frame) && ["left", "top", "width", "height"].every((side) => Math.abs(frame[side] - box[side]) < 2);
+}
+
 // Vídeos do próprio perfil que estão agora na página. Republicados e sugeridos, de outros autores, ficam de fora.
 function readVideos(profile) {
   const tiktok = profile.site === "tiktok";
@@ -294,7 +302,7 @@ function openTrending() {
       if (!mark) {
         mark = make("span", "avanca-alta");
         mark.style.cssText = "position:absolute;top:8px;left:8px;padding:3px 9px;border-radius:99px;background:#059669;color:#fff;font:700 13px/1.4 system-ui,sans-serif;z-index:5;pointer-events:none";
-        if (getComputedStyle(card).position === "static") card.style.position = "relative";
+        if (!framed(card)) card.style.position = "relative";
         card.append(mark);
       }
       // Só muda o texto quando precisa: cada mudança volta a acordar o observador.
