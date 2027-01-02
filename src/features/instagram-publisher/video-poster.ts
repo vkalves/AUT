@@ -1,3 +1,5 @@
+import { storedPoster, storePoster } from "./poster-store";
+
 const posters = new Map<string, string>();
 const filePosters = new WeakMap<Blob, string>();
 const filePosterListeners = new WeakMap<Blob, Set<(url: string) => void>>();
@@ -16,6 +18,7 @@ export function cachedVideoPoster(key: string): string | undefined {
 
 export function seedVideoPoster(key: string, dataUrl: string): void {
   if (!key || !dataUrl) return;
+  if (posters.get(key) !== dataUrl) storePoster(key, dataUrl);
   posters.set(key, dataUrl);
   if (posters.size > MAX_CACHED_POSTERS) {
     posters.delete(posters.keys().next().value!);
@@ -85,7 +88,16 @@ export function videoPoster(src: string, signal?: AbortSignal, key = src): Promi
     const controller = new AbortController();
     const promise = schedule(async () => {
       if (controller.signal.aborted) throw abortError();
-      const url = await extract(src, controller.signal);
+      const stored = await storedPoster(key);
+      if (controller.signal.aborted) throw abortError();
+      if (stored) {
+        posters.set(key, stored);
+        return stored;
+      }
+      const url = await extract(src, controller.signal).catch((error) => {
+        if (error !== undecodable) throw error;
+        return decodeWithFFmpeg(src, controller.signal);
+      });
       seedVideoPoster(key, url);
       return url;
     });
@@ -134,6 +146,35 @@ export function videoPoster(src: string, signal?: AbortSignal, key = src): Promi
       },
     );
   });
+}
+
+/** The browser opened the file but has no decoder for its picture, as with HEVC in many PCs. */
+const undecodable = new Error("Prévia indisponível");
+/** The index and the first frame come first in the file: no need to download the rest. */
+const HEAD_BYTES = 1_500_000;
+
+async function decodeWithFFmpeg(src: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(src, { signal, credentials: "omit" });
+  if (!response.ok || !response.body) throw new Error("Prévia indisponível");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < HEAD_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+  }
+  await reader.cancel().catch(() => {});
+  const head = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    head.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const { extractPoster } = await import("@/features/x/clean-video");
+  if (signal.aborted) throw abortError();
+  return extractPoster(head);
 }
 
 function extract(src: string, signal?: AbortSignal): Promise<string> {
@@ -186,8 +227,11 @@ function extract(src: string, signal?: AbortSignal): Promise<string> {
       else resolve(url!);
     }
     signal?.addEventListener("abort", abort, { once: true });
-    video.onerror = () => finish(new Error("Prévia indisponível"));
+    // 3 and 4: the file arrived, but the browser cannot decode it.
+    video.onerror = () => finish((video.error?.code ?? 0) >= 3 ? undecodable : new Error("Prévia indisponível"));
     video.onloadeddata = () => {
+      // No error here: the browser plays the sound and leaves the picture empty.
+      if (!video.videoWidth) return finish(undecodable);
       const target =
         Number.isFinite(video.duration) && video.duration > 0.2
           ? Math.min(0.15, video.duration / 2)
