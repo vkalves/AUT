@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import site from "../../../worker.mjs";
 import { getTikTokVideo, validateMP4 } from "./client";
 import { extractMediaLinks } from "./links";
-import { BUSY_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
+import { BUSY_MESSAGE, HD_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
 import { providerVideo } from "./tikwm";
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -15,7 +15,7 @@ const mediaUrl = "https://v16-webapp.tiktokcdn.com/path.mp4?signature=xyz";
 const env = { VITE_AWS_API_URL: "https://app.example.test", VITE_AWS_COGNITO_CLIENT_ID: "public-client" };
 const endpoint = "https://example.test/api/download-tiktok";
 const auth = () => Response.json({ account_status: "approved" });
-const request = (link = videoUrl) => site.fetch(new Request(endpoint, {
+const request = (link = videoUrl, query = "") => site.fetch(new Request(endpoint + query, {
   method: "POST", headers: { Authorization: "Bearer mock" }, body: link,
 }), env);
 const mp4 = new Uint8Array(["ftyp","moov","mdat"].flatMap(type => [0,0,0,12,...new TextEncoder().encode(type),0,0,0,0]));
@@ -48,6 +48,25 @@ describe("TikWM", () => {
       .urls.map(url => new URL(url).pathname);
     expect(urls({ duration: 300 })).toEqual(["/hd.mp4", "/p.mp4"]);
     expect(urls({ hd_size: 101 * 1024 * 1024 })).toEqual(["/p.mp4", "/hd.mp4"]);
+  });
+
+  it("sabe quando a HD é mesmo maior, quando não há maior e quando o TikWM não a trouxe", () => {
+    const read = (extra: object) => {
+      const { urls, version } = providerVideo({ code: 0, data: { id, play: "/p.mp4", size: 500, ...extra } }, parseTikTokLink(videoUrl));
+      return [version, urls.map(url => new URL(url).pathname)];
+    };
+    expect(read({ hdplay: "/hd.mp4", hd_size: 900 })).toEqual(["hd", ["/hd.mp4", "/p.mp4"]]);
+    // Um vídeo publicado em 1080p pode ter a HD mais leve que a comum.
+    expect(read({ hdplay: "/hd.mp4", hd_size: 400 })).toEqual(["hd", ["/hd.mp4", "/p.mp4"]]);
+    expect(read({ hdplay: "/hd.mp4", hd_size: 500 })[0]).toBe("only");
+    expect(read({ hdplay: "/p.mp4" })[0]).toBe("only");
+    expect(read({})).toEqual(["missing", ["/p.mp4"]]);
+    expect(read({ hdplay: "https://fake.test/hd.mp4" })[0]).toBe("missing");
+  });
+  it("só usa a versão com marca d'água se não houver outra", () => {
+    const paths = (data: object) => providerVideo({ code: 0, data: { id, wmplay: "/wm.mp4", ...data } }, parseTikTokLink(videoUrl)).urls.map(url => new URL(url).pathname);
+    expect(paths({ play: "/p.mp4" })).toEqual(["/p.mp4"]);
+    expect(paths({})).toEqual(["/wm.mp4"]);
   });
 
   it("requires a POST and an approved account", async () => {
@@ -119,8 +138,8 @@ describe("TikWM", () => {
   });
   it("tenta pelo Worker se o navegador rejeitar a consulta externa",async()=>{
     const net = fakeNetwork(auth(),info(),Response.redirect(mediaUrl),media());
-    vi.stubGlobal("fetch",(url:string, init:RequestInit)=>url === "/api/download-tiktok"
-      ? site.fetch(new Request(endpoint,init),env)
+    vi.stubGlobal("fetch",(url:string, init:RequestInit)=>url.startsWith("/api/download-tiktok")
+      ? site.fetch(new Request(new URL(url,endpoint),init),env)
       : url.startsWith("https://www.tikwm.com/api/") && init.credentials === "omit"
       ? Promise.reject(new TypeError("CORS")) : net(url,init));
     const file = await getTikTokVideo(videoUrl,"owner",new AbortController().signal,vi.fn());
@@ -159,5 +178,82 @@ describe("limite avisado dentro da resposta", () => {
     const net = fakeNetwork(Response.json({ code: -1, msg: "Free Api Limit: 1 request/second." }));
     await expect(getTikTokVideo(videoUrl, "owner", new AbortController().signal, () => {})).rejects.toThrow(BUSY_MESSAGE);
     expect(net).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a HD nunca é trocada por uma versão menor sem avisar", () => {
+  const box = (type: string, ...parts: Uint8Array[]) => {
+    const size = 8 + parts.reduce((total, part) => total + part.length, 0);
+    const bytes = new Uint8Array(size);
+    new DataView(bytes.buffer).setUint32(0, size);
+    bytes.set(new TextEncoder().encode(type), 4);
+    parts.reduce((at, part) => { bytes.set(part, at); return at + part.length; }, 8);
+    return bytes;
+  };
+  const sized = (width: number, height: number) => {
+    const tkhd = new Uint8Array(84);
+    new DataView(tkhd.buffer).setUint32(76, width << 16);
+    new DataView(tkhd.buffer).setUint32(80, height << 16);
+    return new Uint8Array([...box("ftyp", new Uint8Array(4)), ...box("moov", box("trak", box("tkhd", tkhd))), ...box("mdat", new Uint8Array(4))]);
+  };
+  const files: Record<string, Uint8Array> = { "/hd.mp4": sized(1080, 1920), "/p.mp4": sized(576, 1024) };
+  let broken: string[], asked: string[], data: object;
+  const get = (options = {}) => getTikTokVideo(videoUrl, "owner", new AbortController().signal, () => {}, options);
+  const shortOf = async (file: File) => new DataView(await file.slice(-20, -12).arrayBuffer()).getUint16(0);
+  beforeEach(() => {
+    broken = []; asked = [];
+    data = { id, play: "/p.mp4", size: 500, hdplay: "/hd.mp4", hd_size: 900 };
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+      if (input.startsWith("/api/")) return site.fetch(new Request(new URL(input, endpoint), init), env);
+      const { hostname, pathname } = new URL(input);
+      if (hostname === "app.example.test") return auth();
+      if (pathname === "/api/") return Response.json({ code: 0, data });
+      // O navegador pede sem credenciais; o servidor, com o endereço de origem.
+      asked.push((init.credentials === "omit" ? "navegador " : "servidor ") + pathname);
+      return broken.includes(pathname) ? new Response("", { status: 403 })
+        : new Response(files[pathname], { headers: { "content-type": "video/mp4", "content-length": String(files[pathname].length) } });
+    });
+  });
+
+  it("baixa a HD e não tem nada a avisar", async () => {
+    const onSmaller = vi.fn();
+    expect(await shortOf(await get({ onSmaller }))).toBe(1080);
+    expect(onSmaller).not.toHaveBeenCalled();
+    expect(asked).toEqual(["navegador /hd.mp4"]);
+  });
+
+  it("se a HD falhar no navegador e no servidor, falha, e só baixa a menor quando a pessoa aceita", async () => {
+    broken = ["/hd.mp4"];
+    await expect(get()).rejects.toThrow(HD_MESSAGE);
+    expect(asked).toEqual(["navegador /hd.mp4", "servidor /hd.mp4"]);
+    const onSmaller = vi.fn();
+    expect(await shortOf(await get({ smaller: true, onSmaller }))).toBe(576);
+    expect(onSmaller).toHaveBeenCalledWith(576);
+  });
+
+  it("aceita a comum, avisando, quando o TikTok não tem maior", async () => {
+    data = { id, play: "/p.mp4", size: 500, hdplay: "/p.mp4", hd_size: 500 };
+    const onSmaller = vi.fn();
+    await get({ insist: true, onSmaller });
+    expect(onSmaller).toHaveBeenCalledWith(576);
+  });
+
+  it("quando o TikWM não traz a HD, insiste primeiro e depois aceita a comum, avisando", async () => {
+    data = { id, play: "/p.mp4", size: 500 };
+    await expect(get({ insist: true })).rejects.toThrow(HD_MESSAGE);
+    expect(asked).toEqual([]);
+    const onSmaller = vi.fn();
+    await get({ onSmaller });
+    expect(onSmaller).toHaveBeenCalledWith(576);
+  });
+
+  it("o servidor diz que versão entregou, e mantém o comportamento antigo para uma página antiga", async () => {
+    broken = ["/hd.mp4"];
+    const strict = await request(videoUrl, "?hd=1");
+    expect(strict.status).toBe(422);
+    expect(await strict.json()).toEqual({ error: "hd_unavailable" });
+    expect((await request()).headers.get("x-video-version")).toBe("smaller");
+    broken = [];
+    expect((await request(videoUrl, "?hd=1")).headers.get("x-video-version")).toBe("hd");
   });
 });

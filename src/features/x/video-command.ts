@@ -477,6 +477,22 @@ export function inspectFastRemuxMp4(input: Uint8Array): FastRemuxInspection {
   }
 }
 
+/** Display size of the first video track, from its header; zeros when the file does not say. */
+export function readVideoSize(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const inside = (box?: Mp4Box) => (box && readMp4Children(bytes, view, box.body, box.end)) || [];
+  const moov = readMp4Children(bytes, view, 0, bytes.byteLength)?.find((box) => box.type === "moov");
+  for (const track of inside(moov).filter((box) => box.type === "trak")) {
+    // Sound tracks have a size of zero.
+    const tkhd = inside(track).find((box) => box.type === "tkhd");
+    if (!tkhd || tkhd.end - tkhd.body < 84) continue;
+    const width = view.getUint32(tkhd.end - 8) >>> 16;
+    const height = view.getUint32(tkhd.end - 4) >>> 16;
+    if (width && height) return { width, height };
+  }
+  return { width: 0, height: 0 };
+}
+
 /** The fast path preserves common AVC video while deleting SEI and MP4 metadata. */
 export function canFastRemuxH264(input: Uint8Array) {
   const { codec, canRemuxVideo } = inspectFastRemuxMp4(input);

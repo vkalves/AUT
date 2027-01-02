@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { getTikTokVideo } from "@/features/media-download/client";
 import { getInstagramMedia } from "@/features/media-download/instagram-client";
 import { isInstagramLink } from "@/features/media-download/links";
+import { HD_MESSAGE } from "@/features/media-download/tiktok";
 import { ExtensionCard } from "@/features/media-download/ExtensionCard";
 import { SendQueue } from "@/features/media-download/SendQueue";
 import { connectExtension, warmUpCleaner } from "@/features/media-download/send-queue";
@@ -42,6 +43,8 @@ function Downloader({ userId }: { userId: string }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  /** Lado menor da imagem, como 576, quando o vídeo tem menos que 1080p. */
+  const [pixels, setPixels] = useState(0);
   const controller = useRef<AbortController>();
   const saving = useRef(false);
   const preview = useRef<HTMLDivElement>(null);
@@ -72,13 +75,14 @@ function Downloader({ userId }: { userId: string }) {
     setSaved(false);
   }
 
-  async function prepare() {
+  async function prepare(smaller = false) {
     if (found.length || stage || controller.current || saving.current || !input.trim()) return;
     const job = new AbortController();
     controller.current = job;
     const timer = window.setTimeout(() => job.abort("timeout"), 130000);
     setStage("fetch");
     setError("");
+    setPixels(0);
     const instagram = isInstagramLink(input);
     setMessage(instagram ? "Buscando no Instagram…" : "Buscando vídeo pelo TikWM…");
     try {
@@ -86,7 +90,7 @@ function Downloader({ userId }: { userId: string }) {
         ? await getInstagramMedia(input.trim(), job.signal)
         : [await getTikTokVideo(input.trim(), userId, job.signal, (bytes, total) => {
           setMessage(total ? `Recebendo ${mb(bytes)} de ${mb(total)}` : `Recebendo ${mb(bytes)}`);
-        })];
+        }, { smaller, onSmaller: setPixels })];
       if (!job.signal.aborted) setFound(files.map(file => ({ file, url: URL.createObjectURL(file) })));
     } catch (e) {
       if (job.signal.reason === "timeout") setError("O download demorou demais. Tente novamente.");
@@ -172,7 +176,9 @@ function Downloader({ userId }: { userId: string }) {
         </div>
       </form>
 
-      {!found.length && error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
+      {!found.length && error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}
+        {error === HD_MESSAGE && <button type="button" className="mt-2 block text-foreground underline" onClick={() => void prepare(true)}>Buscar a versão menor</button>}
+      </p>}
       {found.length > 0 && <div ref={preview} className="ws-card grid scroll-mb-24 gap-5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         {single ? <Preview file={single.file} url={single.url} className="max-h-56 sm:max-h-96 w-full self-center rounded-lg bg-black object-contain" />
           : <ul aria-label="Arquivos da publicação" className="grid max-h-96 grid-cols-3 content-start gap-2 overflow-y-auto sm:grid-cols-2">
@@ -186,6 +192,7 @@ function Downloader({ userId }: { userId: string }) {
           <div className="text-sm">
             <h2 className="break-all font-medium">{single ? single.file.name : `${found.length} arquivos`}</h2>
             <p className="text-muted-foreground">{mb(found.reduce((total, item) => total + item.file.size, 0))}</p>
+            {pixels > 0 && <p className="text-muted-foreground">Qualidade {pixels}p, menor que 1080p.</p>}
           </div>
           {single ? <Button asChild><a href={single.url} download={single.file.name}>
             <Download className="mr-2 h-4 w-4"/>Baixar no computador

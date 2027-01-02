@@ -1,6 +1,7 @@
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const VIDEO_ID = /^\d{15,22}$/;
 export const PROVIDER_MESSAGE = "O TikWM não conseguiu entregar o vídeo. Confira o link e tente novamente.";
+export const HD_MESSAGE = "A versão HD deste vídeo não pôde ser baixada agora. Tente de novo em alguns minutos.";
 export const BUSY_MESSAGE = "O TikWM limitou as consultas. Aguarde alguns minutos e tente novamente.";
 
 export function parseTikTokLink(input: string) {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeDestination } from "./extension";
 import { SendQueue } from "./SendQueue";
 import { queueTiming, resetSendQueue } from "./send-queue";
+import { HD_MESSAGE } from "./tiktok";
 
 const { download, add } = vi.hoisted(() => ({ download: vi.fn(), add: vi.fn() }));
 vi.mock("./client", () => ({ getTikTokVideo: download }));
@@ -53,6 +54,18 @@ it("mostra o vídeo que falhou e permite tentar de novo", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("0 de 1 salvos · 1 com erro");
   fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
   await screen.findByText("1 de 1 salvos");
+});
+
+it("quando a HD não vem, a pessoa decide se quer a versão menor", async () => {
+  download.mockRejectedValue(new Error(HD_MESSAGE));
+  fireEvent.change(box(), { target: { value: video(1) } });
+  fireEvent.click(screen.getByRole("button", { name: "Enviar 1 link" }));
+  const accept = await screen.findByRole("button", { name: "Salvar a versão menor" });
+  expect(add).not.toHaveBeenCalled();
+  download.mockResolvedValue(file);
+  fireEvent.click(accept);
+  await screen.findByText("1 de 1 salvos");
+  expect(download.mock.calls.at(-1)![4]).toMatchObject({ smaller: true });
 });
 
 it("oferece tentar de novo todos os que falharam", async () => {

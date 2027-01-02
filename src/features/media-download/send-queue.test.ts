@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connectExtension, enqueue, queueTiming, resetSendQueue, retrySend, sendQueue } from "./send-queue";
 import { readDestination } from "./extension";
-import { BUSY_MESSAGE, PROVIDER_MESSAGE } from "./tiktok";
+import { BUSY_MESSAGE, HD_MESSAGE, PROVIDER_MESSAGE } from "./tiktok";
 
 const { download, add, folders, instagram } = vi.hoisted(() => ({ download: vi.fn(), add: vi.fn(), folders: vi.fn(), instagram: vi.fn() }));
 vi.mock("./client", () => ({ getTikTokVideo: download }));
@@ -99,6 +99,29 @@ it.each([
   await vi.waitFor(() => expect(statuses()).toEqual(["done", "done"]));
   expect(sendQueue().map(item => item.link)).toEqual([video(2), video(1)]);
   expect(posted.mock.calls.map(call => call[0]).sort((a, b) => a.id.localeCompare(b.id))).toMatchObject([{ id: "a", ok: true }, { id: "b", ok: true }]);
+});
+
+it("insiste na HD antes de desistir, e só salva a menor quando a pessoa aceita", async () => {
+  download.mockRejectedValue(new Error(HD_MESSAGE));
+  send(1);
+  await vi.waitFor(() => expect(statuses()).toEqual(["error"]));
+  // Na última passagem aceita que a HD não exista; se ela existe e falha, continua a ser erro.
+  expect(download.mock.calls.map(call => [call[4].insist, call[4].smaller])).toEqual([[true, undefined], [true, undefined], [false, undefined]]);
+  expect(sendQueue()[0].detail).toBe(HD_MESSAGE);
+  expect(add).not.toHaveBeenCalled();
+  download.mockImplementation(async (...args) => { args[4].onSmaller(576); return file; });
+  retrySend(sendQueue()[0].key, true);
+  await vi.waitFor(() => expect(statuses()).toEqual(["done"]));
+  expect(download.mock.calls.at(-1)![4]).toMatchObject({ insist: false, smaller: true });
+  expect(sendQueue()[0].detail).toContain("Sem pasta. Qualidade 576p. (");
+});
+
+it("diz quando o TikTok só tem a versão menor", async () => {
+  download.mockImplementationOnce(async (...args) => { args[4].onSmaller(576); return file; });
+  send(1, 2);
+  await vi.waitFor(() => expect(statuses()).toEqual(["done", "done"]));
+  expect(sendQueue()[0].detail).toContain("Qualidade 576p, a maior disponível.");
+  expect(sendQueue()[1].detail).not.toContain("Qualidade");
 });
 
 it("quem voltou à fila descansa antes de tentar de novo", async () => {

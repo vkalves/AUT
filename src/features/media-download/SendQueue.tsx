@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DestinationPicker } from "./DestinationPicker";
 import { clearFinished, enqueue, retrySend, sendQueue, subscribeSendQueue, type SendItem } from "./send-queue";
 import { extractMediaLinks } from "./links";
+import { HD_MESSAGE } from "./tiktok";
 
 /** "@perfil · …123456" para um link comum; o endereço curto para os outros. */
 function shortName(link: string) {
@@ -61,7 +62,10 @@ export function SendQueue({ userId }: { userId: string }) {
               <p className="truncate font-medium">{shortName(item.link)}</p>
               <p className={item.status === "error" ? "text-destructive" : "text-muted-foreground"}>{item.detail}</p>
             </div>
-            {item.status === "error" && <button type="button" className="shrink-0 underline" onClick={() => retrySend(item.key)}>Tentar de novo</button>}
+            {item.status === "error" && <span className="flex shrink-0 flex-col items-end gap-1">
+              <button type="button" className="underline" onClick={() => retrySend(item.key)}>Tentar de novo</button>
+              {item.detail === HD_MESSAGE && <button type="button" className="underline" onClick={() => retrySend(item.key, true)}>Salvar a versão menor</button>}
+            </span>}
           </li>)}
         </ul>
       </div>}
