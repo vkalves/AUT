@@ -1,7 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connectExtension, enqueue, queueTiming, resetSendQueue, retrySend, sendQueue } from "./send-queue";
-import { BUSY_MESSAGE } from "./tiktok";
+import { readDestination } from "./extension";
+import { BUSY_MESSAGE, PROVIDER_MESSAGE } from "./tiktok";
 
 const { download, add, folders, instagram } = vi.hoisted(() => ({ download: vi.fn(), add: vi.fn(), folders: vi.fn(), instagram: vi.fn() }));
 vi.mock("./client", () => ({ getTikTokVideo: download }));
@@ -15,7 +16,7 @@ const defaults = { ...queueTiming };
 let cache: QueryClient;
 
 beforeEach(() => {
-  Object.assign(queueTiming, { lookupGap: 0, instagramGap: 0, retries: [0, 0, 0] });
+  Object.assign(queueTiming, { lookupGap: 0, instagramGap: 0, retries: [0, 0, 0], comeback: 0 });
   cache = new QueryClient();
   download.mockResolvedValue(file);
   add.mockResolvedValue({ ids: ["media"], errors: [] });
@@ -38,18 +39,18 @@ function message(data: unknown, origin = window.location.origin, source: unknown
   window.dispatchEvent(event);
 }
 
-it("envia três vídeos por vez, todos pela limpeza de metadados, e atualiza a biblioteca", async () => {
+it("leva oito vídeos ao mesmo tempo, todos pela limpeza de metadados, e atualiza a biblioteca", async () => {
   const waiting: (() => void)[] = [];
   download.mockImplementation(() => new Promise<File>(resolve => waiting.push(() => resolve(file))));
   const invalidate = vi.spyOn(cache, "invalidateQueries");
-  send(1, 2, 3, 4, 5);
-  await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(3));
-  expect(statuses()).toEqual(["working", "working", "working", "waiting", "waiting"]);
+  send(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+  await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(8));
+  expect(statuses()).toEqual([...Array(8).fill("working"), "waiting", "waiting"]);
   const finish = setInterval(() => waiting.shift()?.(), 1);
-  await vi.waitFor(() => expect(statuses()).toEqual(Array(5).fill("done")));
+  await vi.waitFor(() => expect(statuses()).toEqual(Array(10).fill("done")));
   clearInterval(finish);
   // addMedia é o caminho da biblioteca que limpa os metadados antes de enviar.
-  expect(add).toHaveBeenCalledTimes(5);
+  expect(add).toHaveBeenCalledTimes(10);
   expect(add).toHaveBeenCalledWith([file], "owner", "posts", "", expect.any(Function), expect.any(Object));
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["ig-flows", "owner"] });
 });
@@ -77,12 +78,93 @@ it("desiste depois das tentativas, sem gravar nada, e deixa tentar de novo", asy
   download.mockRejectedValue(new Error(BUSY_MESSAGE));
   send(1);
   await vi.waitFor(() => expect(statuses()).toEqual(["error"]));
-  expect(download).toHaveBeenCalledTimes(4);
+  // Quatro consultas em cada uma das três passagens pela fila.
+  expect(download).toHaveBeenCalledTimes(12);
   expect(sendQueue()[0].detail).toBe(BUSY_MESSAGE);
   expect(add).not.toHaveBeenCalled();
   download.mockResolvedValue(file);
   retrySend(sendQueue()[0].key);
   await vi.waitFor(() => expect(statuses()).toEqual(["done"]));
+});
+
+it.each([
+  ["o TikWM falha", () => download.mockRejectedValueOnce(new Error(PROVIDER_MESSAGE))],
+  ["a conexão cai", () => download.mockRejectedValueOnce(new TypeError("Failed to fetch"))],
+  ["o envio do arquivo falha", () => add.mockResolvedValueOnce({ ids: [], errors: [{ message: "Falha ao enviar o arquivo." }] })],
+  ["o limpador não carrega", () => add.mockResolvedValueOnce({ ids: [], errors: [{ message: "Não foi possível limpar o arquivo. Ele não foi enviado." }] })],
+])("quando %s, a mídia volta ao fim da fila sozinha e só responde quando termina", async (_, fail) => {
+  const posted = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+  fail();
+  enqueue("owner", cache, [{ link: video(1), reply: { id: "a" } }, { link: video(2), reply: { id: "b" } }]);
+  await vi.waitFor(() => expect(statuses()).toEqual(["done", "done"]));
+  expect(sendQueue().map(item => item.link)).toEqual([video(2), video(1)]);
+  expect(posted.mock.calls.map(call => call[0]).sort((a, b) => a.id.localeCompare(b.id))).toMatchObject([{ id: "a", ok: true }, { id: "b", ok: true }]);
+});
+
+it("quem voltou à fila descansa antes de tentar de novo", async () => {
+  vi.useFakeTimers();
+  queueTiming.comeback = 10000;
+  download.mockRejectedValueOnce(new Error(PROVIDER_MESSAGE));
+  send(1);
+  await vi.advanceTimersByTimeAsync(9900);
+  expect(download).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(download).toHaveBeenCalledTimes(2);
+});
+
+it("uma recusa do TikWM segura as consultas dos outros também", async () => {
+  vi.useFakeTimers();
+  queueTiming.lookupGap = 1000;
+  queueTiming.retries = [5000];
+  download.mockRejectedValueOnce(new Error(BUSY_MESSAGE));
+  send(1, 2, 3);
+  await vi.advanceTimersByTimeAsync(4900);
+  expect(download).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(download).toHaveBeenCalledTimes(2);
+});
+
+it("tenta de novo de uma vez todos os que falharam", async () => {
+  add.mockResolvedValueOnce({ ids: [], errors: [{ message: "Arquivo recusado" }] }).mockResolvedValueOnce({ ids: [], errors: [{ message: "Arquivo recusado" }] });
+  send(1, 2, 3);
+  await vi.waitFor(() => expect(statuses()).toEqual(["error", "error", "done"]));
+  retrySend();
+  await vi.waitFor(() => expect(statuses()).toEqual(["done", "done", "done"]));
+  expect(add).toHaveBeenCalledTimes(5);
+});
+
+it("salva cada envio da extensão na pasta escolhida para ele e guarda a última", async () => {
+  folders.mockResolvedValue(["", "Loja", "sarah"]);
+  localStorage.setItem("avanca:extensao-destino:owner", JSON.stringify({ kind: "stories", folder: "Loja" }));
+  connectExtension("owner", cache);
+  const ask = (n: number, folder?: string) => message({ source: "avanca-extensao", type: "link", id: String(n), link: video(n), folder });
+  ask(1);
+  ask(2, "sarah");
+  ask(3, "");
+  await vi.waitFor(() => expect(statuses()).toEqual(["done", "done", "done"]));
+  expect(add.mock.calls.map(call => [call[2], call[3]])).toEqual([["stories", "Loja"], ["stories", "sarah"], ["stories", ""]]);
+  expect(readDestination("owner")).toEqual({ kind: "stories", folder: "" });
+});
+
+it("reconhece uma pasta criada agora em outra aba", async () => {
+  cache.setQueryData(["download-folders", "owner"], ["", "Loja"], { updatedAt: Date.now() - 10000 });
+  folders.mockResolvedValue(["", "Loja", "nova"]);
+  enqueue("owner", cache, [{ link: video(1), folder: "nova" }]);
+  await vi.waitFor(() => expect(statuses()).toEqual(["done"]));
+  expect(add.mock.calls[0][3]).toBe("nova");
+});
+
+it("segura uma trava enquanto trabalha, para o Chrome não congelar a aba escondida", async () => {
+  let held: Promise<void> | undefined;
+  const request = vi.fn((_name: string, _options: object, hold: () => Promise<void>) => (held = hold()));
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { locks: { request } }));
+  send(1, 2);
+  expect(request).toHaveBeenCalledTimes(1);
+  const released = vi.fn();
+  void held!.then(released);
+  await vi.waitFor(() => expect(statuses()).toEqual(["done", "done"]));
+  await vi.waitFor(() => expect(released).toHaveBeenCalled());
+  vi.unstubAllGlobals();
 });
 
 it("um vídeo que a biblioteca recusa não para os outros", async () => {

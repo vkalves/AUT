@@ -49,7 +49,10 @@ export function SendQueue({ userId }: { userId: string }) {
       {items.length > 0 && <div className="space-y-2 border-t pt-3">
         <div className="flex items-center justify-between gap-2 text-xs">
           <p role="status">{done} de {items.length} salvos{failed > 0 && ` · ${failed} com erro`}</p>
-          {done + failed > 0 && <button type="button" className="hover:underline" onClick={clearFinished}>Limpar concluídos</button>}
+          <span className="flex gap-3">
+            {failed > 1 && <button type="button" className="underline" onClick={() => retrySend()}>Tentar de novo os {failed} com erro</button>}
+            {done + failed > 0 && <button type="button" className="hover:underline" onClick={clearFinished}>Limpar concluídos</button>}
+          </span>
         </div>
         <ul aria-label="Fila de envio" className="max-h-72 divide-y overflow-y-auto">
           {items.map(item => <li key={item.key} className="flex items-center gap-3 py-2 text-xs">

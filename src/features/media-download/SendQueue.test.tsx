@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { writeDestination } from "./extension";
 import { SendQueue } from "./SendQueue";
 import { queueTiming, resetSendQueue } from "./send-queue";
 
@@ -14,7 +15,7 @@ const file = new File(["video"], "tiktok.mp4", { type: "video/mp4" });
 const defaults = { ...queueTiming };
 
 beforeEach(() => {
-  Object.assign(queueTiming, { lookupGap: 0, retries: [0, 0] });
+  Object.assign(queueTiming, { lookupGap: 0, retries: [0, 0], comeback: 0 });
   download.mockResolvedValue(file);
   add.mockResolvedValue({ ids: ["media"], errors: [] });
   render(<QueryClientProvider client={new QueryClient()}><SendQueue userId="owner" /></QueryClientProvider>);
@@ -52,4 +53,19 @@ it("mostra o vídeo que falhou e permite tentar de novo", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("0 de 1 salvos · 1 com erro");
   fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
   await screen.findByText("1 de 1 salvos");
+});
+
+it("oferece tentar de novo todos os que falharam", async () => {
+  download.mockRejectedValueOnce(new Error("Vídeo indisponível.")).mockRejectedValueOnce(new Error("Vídeo indisponível."));
+  fireEvent.change(box(), { target: { value: `${video(1)}\n${video(2)}` } });
+  fireEvent.click(screen.getByRole("button", { name: "Enviar 2 links" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Tentar de novo os 2 com erro" }));
+  await screen.findByText("2 de 2 salvos");
+});
+
+it("acompanha a pasta escolhida na extensão com a tela aberta", async () => {
+  await screen.findByRole("option", { name: "Loja" });
+  act(() => writeDestination("owner", { kind: "stories", folder: "Loja" }));
+  expect(screen.getByLabelText("Pasta dos envios")).toHaveValue("Loja");
+  expect(screen.getByLabelText("Categoria dos envios")).toHaveValue("stories");
 });

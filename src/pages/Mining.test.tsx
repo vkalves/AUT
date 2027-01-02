@@ -158,7 +158,7 @@ it("percorre músicas e estratégias e abre o criador", async () => {
 it("explica o que fazer sem a extensão, quando a busca não traz nada e quando o servidor falha", async () => {
   miner.state = { ...miner.state, extension: "missing" };
   show();
-  expect(await screen.findByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.6.2");
+  expect(await screen.findByRole("link", { name: "Baixar extensão" })).toHaveAttribute("href", "/extensions/tiktok-para-fluxo.zip?v=1.7.0");
   expect(screen.queryByRole("button", { name: "Minerar agora" })).not.toBeInTheDocument();
   cleanup();
   miner.state = { ...miner.state, extension: "ready", notice: "O Instagram não mostrou nada para “praia”.", detail: "busca 404 0" };

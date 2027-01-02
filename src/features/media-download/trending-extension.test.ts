@@ -13,13 +13,16 @@ type Tools = {
   readVideos(profile: unknown): Video[];
   openTrending(): void;
 };
-const source = readFileSync("extensions/tiktok-para-fluxo/alta.js", "utf8");
+const source = ["pasta", "alta"].map(name => readFileSync(`extensions/tiktok-para-fluxo/${name}.js`, "utf8")).join("\n");
 const START = /\nopenTrending\(\);\s*$/;
 const sendMessage = vi.fn();
 let address = "";
 const tools = new Function("chrome", "location", "CSSStyleSheet",
   source.replace(START, "\nreturn { profileOf, parseCount, postedAt, rankVideos, formatTimes, readVideos, openTrending };"),
-)({ runtime: { sendMessage } }, { get href() { return address; }, assign: vi.fn() }, class { replaceSync() {} }) as Tools;
+)({
+  runtime: { sendMessage },
+  storage: { local: { get: async () => ({}) }, onChanged: { addListener: () => {}, removeListener: () => {} } },
+}, { get href() { return address; }, assign: vi.fn() }, class { replaceSync() {} }) as Tools;
 
 const DAY = 86400;
 // Fixa: se o segundo virasse no meio de um teste, o mesmo vídeo teria dois códigos.

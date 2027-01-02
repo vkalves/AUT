@@ -32,6 +32,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { AppLayoutContext } from "@/contexts/AppLayoutContext";
 import { loadAgoniaProfile } from "@/features/agonia/schedule";
 import { usePreferencesSync } from "@/features/agonia/preferences";
+import { ExtensionFolders } from "@/features/media-download/ExtensionFolders";
 import { SilverBrand } from "./SilverBrand";
 import "./app-shell.css";
 import "./workspace-pages.css";
@@ -430,6 +431,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
           <div className="shell-header-tools">
             <PublicationFeedback />
+            <ExtensionFolders userId={user?.id} />
             <InstagramAlerts />
           </div>
         </header>

@@ -9,9 +9,19 @@ const background = source("background.js");
 const start = background.indexOf("function startSelection(");
 const sendMessage = vi.fn();
 const { version } = JSON.parse(source("manifest.json"));
-const chrome = { runtime: { sendMessage, getManifest: () => ({ version }) } };
-const startSelection = new Function("chrome", background.slice(start, background.indexOf("\n}\n", start) + 2) + "\nreturn startSelection;")(chrome) as (grid: object) => void;
-const showTrending = new Function("chrome", "location", "CSSStyleSheet", source("alta.js"))
+type Folders = { names: string[]; folder: string; kind: string };
+let folders: Folders | undefined;
+let changed: ((changes: object, area: string) => void) | undefined;
+const chrome = {
+  runtime: { sendMessage, getManifest: () => ({ version }) },
+  storage: {
+    local: { get: async () => ({ folders }) },
+    onChanged: { addListener: (listener: typeof changed) => { changed = listener; }, removeListener: () => { changed = undefined; } },
+  },
+};
+const publish = (next: Folders) => changed!({ folders: { newValue: next } }, "local");
+const startSelection = new Function("chrome", source("pasta.js") + background.slice(start, background.indexOf("\n}\n", start) + 2) + "\nreturn startSelection;")(chrome) as (grid: object) => void;
+const showTrending = new Function("chrome", "location", "CSSStyleSheet", source("pasta.js") + source("alta.js"))
   .bind(null, chrome, { href: "https://www.tiktok.com/@loja" }, class { replaceSync() {} }) as () => void;
 
 const grid = { selector: 'a[href*="/video/"]', id: "/video/(\\d{15,22})", empty: "Clique nos vídeos para marcar" };
@@ -28,6 +38,7 @@ const bar = () => within(document.getElementById("avanca-selecao")!);
 
 beforeEach(() => {
   sendMessage.mockReset().mockResolvedValue({});
+  folders = undefined;
   Object.defineProperty(ShadowRoot.prototype, "adoptedStyleSheets", { configurable: true, writable: true, value: [] });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     let [x, y, width, height] = boxOf(this);
@@ -74,7 +85,8 @@ it("marca, envia e limpa a página", () => {
   fireEvent.click(card.querySelector("img")!);
   expect(card.querySelector(".avanca-marca")).toHaveTextContent("✓");
   fireEvent.click(bar().getByRole("button", { name: "Enviar 1" }));
-  expect(sendMessage).toHaveBeenCalledWith({ type: "lote", links: [link(0)] });
+  // Ainda sem a lista de pastas: o site usa a que já estava escolhida nele.
+  expect(sendMessage).toHaveBeenCalledWith({ type: "lote", links: [link(0)], folder: undefined });
   expect(document.querySelector(".avanca-marca, #avanca-selecao")).toBeNull();
 });
 
@@ -82,4 +94,40 @@ it("mostra na barra a versão que está rodando, a mesma que o site oferece", ()
   show("10,20,200,270");
   startSelection(grid);
   expect(bar().getByText(`v${EXTENSION_VERSION}`)).toBeInTheDocument();
+});
+
+const opened = { "marcação de vários": () => bar(), "vídeos em alta": () => within(document.getElementById("avanca-em-alta")!.shadowRoot as unknown as HTMLElement) };
+it.each(ways)("%s: a pasta é escolhida antes de enviar e abre na última usada", async (name, open) => {
+  folders = { names: ["helena", "sarah"], folder: "helena", kind: "posts" };
+  show("10,20,200,270");
+  open();
+  const select = opened[name]().getByLabelText("Pasta") as HTMLSelectElement;
+  await vi.waitFor(() => expect(select).toBeEnabled());
+  expect([...select.options].map(option => option.textContent)).toEqual(["Sem pasta", "helena", "sarah"]);
+  expect(select).toHaveValue("helena");
+  fireEvent.change(select, { target: { value: "sarah" } });
+  // Uma pasta nova, criada no site, aparece sem perder a escolha.
+  publish({ names: ["helena", "nova", "sarah"], folder: "", kind: "posts" });
+  expect([...select.options].map(option => option.value)).toEqual(["", "helena", "nova", "sarah"]);
+  expect(select).toHaveValue("sarah");
+  fireEvent.click(opened[name]().getByRole("button", { name: "Marcar todos" }));
+  fireEvent.click(opened[name]().getByRole("button", { name: /^Enviar \d/ }));
+  expect(sendMessage).toHaveBeenCalledWith({ type: "lote", links: expect.arrayContaining([link(0)]), folder: "sarah" });
+});
+
+it("avisa na escolha da pasta quando os envios estão indo para Stories", async () => {
+  folders = { names: ["sarah"], folder: "", kind: "stories" };
+  show("10,20,200,270");
+  startSelection(grid);
+  expect(await bar().findByLabelText("Pasta (Stories)")).toHaveValue("");
+});
+
+it("mostra a lista assim que o site a manda e ignora uma pasta apagada", () => {
+  show("10,20,200,270");
+  startSelection(grid);
+  const select = bar().getByLabelText("Pasta");
+  expect(select).toBeDisabled();
+  publish({ names: ["sarah"], folder: "apagada", kind: "posts" });
+  expect(select).toBeEnabled();
+  expect(select).toHaveValue("");
 });
