@@ -1,7 +1,7 @@
 /** O andamento da fila de envio, visto de qualquer aba da Avança: a fila trabalha numa aba só, quase sempre escondida. */
 import { useEffect, useState } from "react";
 
-export type SendProgress = { userId: string; total: number; saved: number; failed: number; /** Quando o primeiro ficou pronto; 0 antes disso. */ firstAt: number };
+export type SendProgress = { userId: string; total: number; saved: number; failed: number; /** Salvas com menos que 1080p, por não haver maior. */ smaller: number; /** Quando o primeiro ficou pronto; 0 antes disso. */ firstAt: number };
 
 const NAME = "avanca-envio";
 const open = () => (typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(NAME));

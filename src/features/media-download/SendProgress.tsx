@@ -22,7 +22,7 @@ export function SendProgress({ userId, onFinish }: { userId?: string; onFinish: 
   }, [left]);
 
   if (!progress) return null;
-  const { total, saved, failed, firstAt } = progress;
+  const { total, saved, failed, smaller, firstAt } = progress;
   return (
     <section aria-label="Mídias chegando" className="ig-upload-queue">
       <p role="status" className="text-xs font-medium text-foreground">
@@ -36,6 +36,7 @@ export function SendProgress({ userId, onFinish }: { userId?: string; onFinish: 
       <p className="mt-1.5 text-xs text-muted-foreground">
         {left ? "Não feche a aba da Avança que a extensão abriu: é ela que envia."
           : failed ? "Os que falharam estão na aba da Avança que enviou, em Vários de uma vez, com a opção de tentar de novo." : "Tudo salvo na biblioteca."}
+        {smaller > 0 && ` ${smaller} em qualidade menor que 1080p, a maior disponível.`}
       </p>
     </section>
   );

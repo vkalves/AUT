@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MediaDownloads from "./MediaDownloads";
+import { HD_MESSAGE } from "@/features/media-download/tiktok";
 import { queueTiming, resetSendQueue } from "@/features/media-download/send-queue";
 
 const { download, save, revoke, warm, instagram } = vi.hoisted(() => ({
@@ -111,6 +112,17 @@ it("mantém uma única busca pelo TikWM mesmo após falha", async () => {
   expect(save).not.toHaveBeenCalled();
 });
 
+it("quando a HD não vem, oferece a versão menor e mostra a qualidade dela", async () => {
+  download.mockRejectedValueOnce(new Error(HD_MESSAGE));
+  start();
+  const smaller = await screen.findByRole("button", { name: "Buscar a versão menor" });
+  expect(download.mock.calls[0][4]).toMatchObject({ smaller: false });
+  download.mockImplementationOnce(async (...args) => { args[4].onSmaller(576); return file; });
+  fireEvent.click(smaller);
+  await screen.findByText("Qualidade 576p, menor que 1080p.");
+  expect(download.mock.calls[1][4]).toMatchObject({ smaller: true });
+});
+
 const link = "https://www.tiktok.com/@perfil/video/7106594312292453675";
 
 // A extensão fala com a página por postMessage, na própria janela e origem.
@@ -134,7 +146,7 @@ it("limpa e salva no destino escolhido o link enviado pela extensão", async () 
   const posted = fromExtension();
   await waitFor(() => expect(posted).toHaveBeenCalledWith(...result(true, "Salvo no Modo Fluxo: Stories · Loja.")));
   expect(posted).toHaveBeenCalledWith({ source: "avanca-site", type: "pronto" }, window.location.origin);
-  expect(download).toHaveBeenCalledWith(link, "owner", expect.any(AbortSignal), expect.any(Function));
+  expect(download).toHaveBeenCalledWith(link, "owner", expect.any(AbortSignal), expect.any(Function), expect.any(Object));
   expect(save).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledWith([file], "owner", "stories", "Loja", expect.any(Function), expect.any(Object));
 });

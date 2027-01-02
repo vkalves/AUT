@@ -27,7 +27,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const tell = (values: object) => act(() => new Channel().postMessage({ userId: "owner", total: 100, saved: 0, failed: 0, firstAt: Date.now(), ...values }));
+const tell = (values: object) => act(() => new Channel().postMessage({ userId: "owner", total: 100, saved: 0, failed: 0, smaller: 0, firstAt: Date.now(), ...values }));
 
 it("mostra na biblioteca quantas mídias já chegaram e quanto falta", () => {
   const finished = vi.fn();
@@ -42,6 +42,9 @@ it("mostra na biblioteca quantas mídias já chegaram e quanto falta", () => {
   tell({ saved: 98, failed: 2 });
   expect(screen.getByRole("status")).toHaveTextContent("98 de 100 mídias recebidas · 2 com erro");
   expect(finished).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/qualidade menor/)).toBeNull();
+  tell({ saved: 100, smaller: 7 });
+  expect(screen.getByText("Tudo salvo na biblioteca. 7 em qualidade menor que 1080p, a maior disponível.")).toBeInTheDocument();
   tell({ total: 0 });
   expect(screen.queryByRole("status")).toBeNull();
 });

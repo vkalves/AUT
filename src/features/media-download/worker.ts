@@ -1,5 +1,5 @@
 import { MAX_VIDEO_BYTES, parseTikTokLink } from "./tiktok";
-import { providerURL, providerVideo, providerMediaURL } from "./tikwm";
+import { providerURL, providerVideo, providerMediaURL, type Version } from "./tikwm";
 
 const privateHeaders = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 const fail = (error: string, status = 400) => Response.json({ error }, { status, headers: privateHeaders });
@@ -36,7 +36,7 @@ async function resolveProvider(link: ReturnType<typeof parseTikTokLink>, signal:
   return providerVideo(JSON.parse(await limitedText(res, 512 * 1024)), link);
 }
 
-async function streamVideo(url: string, id: string, referer: string, signal: AbortSignal) {
+async function streamVideo(url: string, id: string, version: Version | "smaller", referer: string, signal: AbortSignal) {
   for (let index = 0; index <= 3; index++) {
     const response = await fetch(url, { redirect: "manual", signal, headers: {
       Referer: referer, Accept: "video/mp4,application/octet-stream", "Accept-Encoding": "identity",
@@ -74,7 +74,7 @@ async function streamVideo(url: string, id: string, referer: string, signal: Abo
       },
     }));
     return new Response(stream, { headers: {
-      ...privateHeaders, "Content-Type": "video/mp4", "X-Video-Id": id,
+      ...privateHeaders, "Content-Type": "video/mp4", "X-Video-Id": id, "X-Video-Version": version,
       "Content-Disposition": `attachment; filename="tiktok-${id}.mp4"`,
       ...(length > 0 ? { "X-Video-Bytes": String(length) } : {}),
     } });
@@ -106,9 +106,11 @@ export async function downloadTikTok(request: Request, api: string, key: string)
     const page = await resolveProvider(link, AbortSignal.timeout(20000));
     const signal = AbortSignal.timeout(90000);
     let oversized = false;
-    for (const url of page.urls) {
+    // Com "?hd=1", uma HD que falha não é trocada pela versão menor: quem pediu decide.
+    const hdOnly = page.version === "hd" && new URL(request.url).searchParams.get("hd") === "1";
+    for (const [index, url] of (hdOnly ? page.urls.slice(0, 1) : page.urls).entries()) {
       try {
-        const video = await streamVideo(url, page.id, page.referer, signal);
+        const video = await streamVideo(url, page.id, index ? "smaller" : page.version, page.referer, signal);
         if (video?.status === 413) oversized = true;
         else if (video) return video;
       } catch (error) {
@@ -117,6 +119,7 @@ export async function downloadTikTok(request: Request, api: string, key: string)
       }
     }
     if (oversized) return fail("too_large", 413);
+    if (hdOnly) return fail("hd_unavailable", 422);
   } catch (error) {
     if (error instanceof Error && error.message === "busy") return fail("busy", 429);
     if (error instanceof Error && error.name === "TimeoutError") return fail("timeout", 504);

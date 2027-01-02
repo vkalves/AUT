@@ -10,7 +10,7 @@ import { getInstagramMedia } from "./instagram-client";
 import { isInstagramLink } from "./links";
 import { announceProgress } from "./send-progress";
 import { wait } from "./steady-timer";
-import { BUSY_MESSAGE, PROVIDER_MESSAGE } from "./tiktok";
+import { BUSY_MESSAGE, HD_MESSAGE, PROVIDER_MESSAGE } from "./tiktok";
 
 export type SendItem = {
   key: string;
@@ -26,6 +26,10 @@ export type SendItem = {
   returns?: number;
   /** Quem voltou à fila descansa até esta hora. */
   restUntil?: number;
+  /** A pessoa aceitou a versão menor depois de a HD falhar. */
+  smaller?: boolean;
+  /** Lado menor da imagem, como 576, quando o vídeo tem menos que 1080p. */
+  pixels?: number;
   /** O envio em que entrou: o andamento conta um envio de cada vez. */
   batch: number;
 };
@@ -44,7 +48,7 @@ const concurrency = () => ((navigator as Navigator & { deviceMemory?: number }).
 const RETURNS = 2;
 const INTERRUPTED = "A transferência foi interrompida. Verifique a conexão e tente novamente.";
 const TOO_SLOW = "O download demorou demais. Tente novamente.";
-const isPassing = (message: string) => [BUSY_MESSAGE, PROVIDER_MESSAGE, INTERRUPTED].includes(message)
+const isPassing = (message: string) => [BUSY_MESSAGE, PROVIDER_MESSAGE, HD_MESSAGE, INTERRUPTED].includes(message)
   || /^(O download demorou demais|O vídeo chegou incompleto|Falha ao enviar o arquivo|O envio demorou demais|Não foi possível acessar o armazenamento|Não foi possível limpar o arquivo)/.test(message);
 
 let owner = "";
@@ -79,7 +83,8 @@ function publish(next: SendItem[]) {
   const count = (status: SendItem["status"]) => current.filter(item => item.status === status).length;
   const saved = count("done"), failed = count("error");
   if (!batch.firstAt && saved + failed) batch.firstAt = Date.now();
-  announceProgress({ userId: owner, total: current.length, saved, failed, firstAt: batch.firstAt });
+  const smaller = current.filter(item => item.status === "done" && item.pixels && !item.smaller).length;
+  announceProgress({ userId: owner, total: current.length, saved, failed, smaller, firstAt: batch.firstAt });
   listeners.forEach(listener => listener());
 }
 /** Com a fila parada, o que entra agora é um envio novo. */
@@ -127,11 +132,11 @@ export function enqueue(userId: string, client: QueryClient, links: { link: stri
   pump();
 }
 
-/** Tenta de novo a mídia indicada ou, sem indicação, todas as que falharam. */
-export function retrySend(key?: string) {
+/** Tenta de novo a mídia indicada ou, sem indicação, todas as que falharam. "smaller" aceita a versão menor que a HD. */
+export function retrySend(key?: string, smaller = false) {
   const now = currentBatch();
   publish(items.map(item => item.status === "error" && (key === undefined || item.key === key)
-    ? { ...item, status: "waiting", detail: "Na fila", replies: [], returns: 0, restUntil: 0, batch: now } : item));
+    ? { ...item, status: "waiting", detail: "Na fila", replies: [], returns: 0, restUntil: 0, pixels: undefined, smaller, batch: now } : item));
   pump();
 }
 
@@ -175,7 +180,11 @@ async function download(item: SendItem, userId: string): Promise<File[]> {
         return await getInstagramMedia(item.link, job.signal);
       }
       return [await getTikTokVideo(item.link, userId, job.signal, (bytes, total) =>
-        update(item.key, { detail: total ? `Baixando ${Math.round(bytes / total * 100)}%` : "Baixando…" }))];
+        update(item.key, { detail: total ? `Baixando ${Math.round(bytes / total * 100)}%` : "Baixando…" }), {
+        // Enquanto ainda pode voltar à fila, espera pela HD; na última passagem aceita que ela não exista.
+        insist: !item.smaller && (item.returns ?? 0) < RETURNS, smaller: item.smaller,
+        onSmaller: pixels => update(item.key, { pixels }),
+      })];
     } catch (error) {
       if (job.signal.aborted) throw new Error(TOO_SLOW);
       const text = error instanceof Error && !(error instanceof TypeError) ? error.message : INTERRUPTED;
@@ -229,6 +238,8 @@ async function send(key: string) {
     ok = true;
     const place = `${destination.kind === "stories" ? "Stories" : "Posts e Reels"} · ${destination.folder || "Sem pasta"}.`;
     message = files.length > 1 ? `Salvos ${files.length} arquivos no Modo Fluxo: ${place}` : `Salvo no Modo Fluxo: ${place}`;
+    const pixels = items.find(entry => entry.key === key)?.pixels;
+    if (pixels) message += item.smaller ? ` Qualidade ${pixels}p.` : ` Qualidade ${pixels}p, a maior disponível.`;
     const seconds = Math.max(1, Math.round((Date.now() - started) / 1000));
     update(key, { status: "done", detail: `${message} (${seconds} s)` });
   } catch (error) {

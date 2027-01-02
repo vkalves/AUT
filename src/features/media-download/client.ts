@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { BUSY_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink, PROVIDER_MESSAGE, VIDEO_ID } from "./tiktok";
+import { BUSY_MESSAGE, HD_MESSAGE, MAX_VIDEO_BYTES, parseTikTokLink, PROVIDER_MESSAGE, VIDEO_ID } from "./tiktok";
 import { readBlobBytes } from "@/features/x/read-blob";
 import { providerURL, providerVideo } from "./tikwm";
 
@@ -11,6 +11,7 @@ const errors: Record<string, string> = {
   too_large: "O vídeo ultrapassa o limite de 100 MB.",
   timeout: "O download demorou demais. Confira a conexão e tente novamente.",
   provider_unavailable: PROVIDER_MESSAGE,
+  hd_unavailable: HD_MESSAGE,
   incomplete: "O vídeo chegou incompleto ou em formato incompatível. Tente baixar novamente.",
 };
 
@@ -38,9 +39,26 @@ export async function validateMP4(file: Blob) {
   if (!moov || !mdat || offset !== file.size) throw new Error(errors.incomplete);
 }
 
+type Options = {
+  /** Sem a HD nesta consulta, falha para quem chamou tentar de novo, em vez de aceitar a versão comum. */
+  insist?: boolean;
+  /** A pessoa aceitou a versão menor. */
+  smaller?: boolean;
+  /** O arquivo não é a HD e tem menos que 1080p: recebe o lado menor da imagem, como 576. */
+  onSmaller?: (pixels: number) => void;
+};
+const HD_PIXELS = 1080;
+
+/** Nunca troca a HD por uma versão menor sem avisar: se ela existe e não chega, a busca falha com HD_MESSAGE. */
 export async function getTikTokVideo(
   input: string, userId: string, signal: AbortSignal, progress: (bytes: number, total: number) => void,
+  { insist, smaller, onSmaller }: Options = {},
 ) {
+  const checked = async (file: File, version: string | null) => {
+    const pixels = version === "hd" ? 0 : await shortSide(file);
+    if (pixels && pixels < HD_PIXELS) onSmaller?.(pixels);
+    return file;
+  };
   let link;
   try { link = parseTikTokLink(input); } catch { throw new Error(errors.invalid_link); }
   const { data: { session } } = await supabase.auth.getSession();
@@ -53,19 +71,22 @@ export async function getTikTokVideo(
     if (result.status === 429) throw new Error(errors.busy);
     if (!result.ok) throw new Error("provider_unavailable");
     const source = providerVideo(await result.json(), link);
-    const media = await fetch(source.urls[0], options);
+    if (insist && source.version === "missing") throw new Error(errors.hd_unavailable);
+    const useSmaller = smaller && source.version === "hd" && source.urls.length > 1;
+    const media = await fetch(source.urls[useSmaller ? 1 : 0], options);
     if (media.status === 200) {
       const file = await receive(media, source.id, Number(media.headers.get("content-length")), progress);
-      return await needsSlowConversion(file) ? await commonVersion(source, options, progress) ?? file : file;
+      const common = !useSmaller && await needsSlowConversion(file) ? await commonVersion(source, options, progress) : null;
+      return await checked(common ?? file, common || useSmaller ? "smaller" : source.version);
     }
     await media.body?.cancel();
     if (media.status === 429) throw new Error(errors.busy);
   } catch (error) {
     // Limite do TikWM: repetir a consulta agora, pelo Worker, só o pioraria.
     if (error instanceof Error && error.message === "busy") throw new Error(errors.busy);
-    if (signal.aborted || (error instanceof Error && [errors.too_large, errors.busy].includes(error.message))) throw error;
+    if (signal.aborted || (error instanceof Error && [errors.too_large, errors.busy, errors.hd_unavailable].includes(error.message))) throw error;
   }
-  const response = await fetch("/api/download-tiktok", {
+  const response = await fetch("/api/download-tiktok" + (smaller ? "" : "?hd=1"), {
     method: "POST", body: link.url, signal, redirect: "error", credentials: "omit",
     headers: { Authorization: "Bearer " + session.access_token, "Content-Type": "text/plain" },
   });
@@ -79,7 +100,18 @@ export async function getTikTokVideo(
     await response.body?.cancel();
     throw new Error(errors.provider_unavailable);
   }
-  return receive(response,id,total,progress);
+  const version = response.headers.get("x-video-version");
+  if (insist && version === "missing") {
+    await response.body?.cancel();
+    throw new Error(errors.hd_unavailable);
+  }
+  return checked(await receive(response,id,total,progress), version);
+}
+
+async function shortSide(file: File) {
+  const { readVideoSize } = await import("@/features/x/video-command");
+  const { width, height } = readVideoSize(await readBlobBytes(file));
+  return Math.min(width, height);
 }
 
 /** Um vídeo longo que a limpeza não consegue copiar pode passar do tempo limite na conversão. */
