@@ -350,6 +350,17 @@ export async function moveMedia(ids: string[], folder: string): Promise<string[]
   }
   return moved;
 }
+const RELEASE_MEDIA = "Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+const JOB_IN_USE = `Esta mídia está em uma postagem agendada ou em processamento. ${RELEASE_MEDIA}`;
+const DRAFT_IN_USE = `Esta mídia está em um rascunho ativo. ${RELEASE_MEDIA}`;
+function flowInUseMessage(flow: { name?: string | null; state?: string | null }) {
+  const label = flow.name?.trim() ? ` "${flow.name.trim()}"` : "";
+  return `Esta mídia está em uso na campanha${label} (${flow.state === "paused" ? "pausada" : "ativa"}). ${RELEASE_MEDIA}`;
+}
+const fileNotDeleted = (detail?: string) =>
+  `Não foi possível excluir o arquivo da mídia${detail ? ` (${detail})` : "."}`;
+const recordNotDeleted = (detail?: string) =>
+  `O arquivo foi excluído, mas não foi possível remover o registro da biblioteca${detail ? ` (${detail})` : "."}`;
 export async function mediaInUseReason(id: string, url: string, userId: string): Promise<string | null> {
   const [activeFlows, activeCovers, pendingJobs, pendingCovers, pendingDrafts] = await Promise.all([
     db
@@ -399,16 +410,13 @@ export async function mediaInUseReason(id: string, url: string, userId: string):
     ...((activeCovers.data as unknown as { id: string; name?: string | null; state?: string | null }[] | null) ?? []),
   ];
   if (liveFlowRefs.length > 0) {
-    const first = liveFlowRefs[0];
-    const label = first.name?.trim() ? ` "${first.name.trim()}"` : "";
-    const status = first.state === "paused" ? "pausada" : "ativa";
-    return `Esta mídia está em uso na campanha${label} (${status}). Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.`;
+    return flowInUseMessage(liveFlowRefs[0]);
   }
   if (pendingJobs.data?.length || pendingCovers.data?.length) {
-    return "Esta mídia está em uma postagem agendada ou em processamento. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+    return JOB_IN_USE;
   }
   if (pendingDrafts.data?.length) {
-    return "Esta mídia está em um rascunho ativo. Conclua ou cancele os fluxos, postagens e rascunhos que usam esta mídia antes de excluí-la.";
+    return DRAFT_IN_USE;
   }
   return null;
 }
@@ -442,9 +450,7 @@ export async function deleteMedia(id: string, url: string, userId: string) {
     .from("instagram-publisher")
     .remove([path]);
   if (storageError)
-    throw new Error(
-      `Não foi possível excluir o arquivo da mídia${storageError.message ? ` (${storageError.message})` : "."}`,
-    );
+    throw new Error(fileNotDeleted(storageError.message));
 
   const { data, error } = await db
     .from("ig_flow_library")
@@ -454,9 +460,129 @@ export async function deleteMedia(id: string, url: string, userId: string) {
     .select("id")
     .maybeSingle();
   if (error || !data)
-    throw new Error(
-      `O arquivo foi excluído, mas não foi possível remover o registro da biblioteca${error?.message ? ` (${error.message})` : "."}`,
-    );
+    throw new Error(recordNotDeleted(error?.message));
+}
+type DeletableMedia = Pick<Media, "id" | "url">;
+type MediaDeletion = { deleted: string[]; failures: { id: string; message: string }[] };
+// Each URL goes in the address of the check, which the gateway caps at 10 KB.
+const DELETE_BATCH_SIZE = 25;
+const DELETE_BATCH_CONCURRENCY = 3;
+// Names that fit in an `or=(…)` filter without quoting. Uploads always do.
+const PLAIN_VALUE = /^[\w:/.-]+$/;
+
+/** The reason for each item in use; items left out are free. Throws when any check fails. */
+async function mediaInUseReasons(items: DeletableMedia[], userId: string): Promise<Map<string, string>> {
+  const reasons = new Map<string, string>();
+  type Rows = { data: unknown; error: unknown };
+  // Each answer names the items it blocks. A full page may hide other items,
+  // so the ones still free are asked again until the page is not full.
+  async function check<Row>(
+    limit: number,
+    filter: (item: DeletableMedia) => string,
+    read: (filters: string, limit: number) => PromiseLike<Rows>,
+    uses: (row: Row, item: DeletableMedia) => boolean,
+    reason: (row: Row) => string,
+  ) {
+    const found = new Map<string, string>();
+    for (let left = items; left.length;) {
+      const { data, error } = await read(left.map(filter).join(","), limit);
+      if (error || !Array.isArray(data)) throw new Error("Não foi possível verificar se esta mídia está em uso.");
+      const rows = data as Row[];
+      const free = left.filter((item) => {
+        const row = rows.find((candidate) => uses(candidate, item));
+        if (row) found.set(item.id, reason(row));
+        return !row;
+      });
+      if (rows.length < limit) break;
+      if (free.length === left.length) throw new Error("Não foi possível verificar se esta mídia está em uso.");
+      left = free;
+    }
+    return found;
+  }
+  type FlowRow = Pick<Flow, "name" | "state"> & { settings: { mediaIds?: string[]; coverId?: string | null } };
+  type PostRow = { media_urls?: string[]; cover_url?: string | null };
+  const flows = (filters: string, limit: number) => db.from("ig_flows").select("id,name,state,settings")
+    .eq("user_id", userId).in("state", ["active", "paused"]).or(filters).limit(limit);
+  const jobs = (column: string) => (filters: string, limit: number) => db.from("ig_publication_jobs").select(`id,${column}`)
+    .eq("user_id", userId).in("status", ["scheduled", "processing"]).or(filters).limit(limit);
+  const drafts = (filters: string, limit: number) => db.from("instagram_publication_drafts").select("id,media_urls")
+    .eq("user_id", userId).neq("status", "cancelled").or(filters).limit(limit);
+  const hasUrl = (row: PostRow, item: DeletableMedia) => Boolean(row.media_urls?.includes(item.url));
+  const urlFilter = (item: DeletableMedia) => `media_urls.cs.{${item.url}}`;
+
+  // In the order of priority of the messages.
+  const found = await Promise.all([
+    check<FlowRow>(10, (item) => `settings.cs.{"mediaIds":["${item.id}"]}`, flows,
+      (row, item) => Boolean(row.settings.mediaIds?.includes(item.id)), flowInUseMessage),
+    check<FlowRow>(10, (item) => `settings->>coverId.eq.${item.id}`, flows,
+      (row, item) => row.settings.coverId === item.id, flowInUseMessage),
+    check<PostRow>(200, urlFilter, jobs("media_urls"), hasUrl, () => JOB_IN_USE),
+    check<PostRow>(200, (item) => `cover_url.eq.${item.url}`, jobs("cover_url"),
+      (row, item) => row.cover_url === item.url, () => JOB_IN_USE),
+    check<PostRow>(200, urlFilter, drafts, hasUrl, () => DRAFT_IN_USE),
+  ]);
+  for (const group of found)
+    for (const [id, message] of group) if (!reasons.has(id)) reasons.set(id, message);
+  return reasons;
+}
+
+/**
+ * Deletes many items with a few requests, under the same protection as `deleteMedia`.
+ * One item in use, or one batch that fails, does not stop the others.
+ */
+export async function deleteMediaBatch(
+  items: DeletableMedia[],
+  userId: string,
+  onProgress: (completed: number) => void = () => {},
+): Promise<MediaDeletion> {
+  const result: MediaDeletion = { deleted: [], failures: [] };
+  let completed = 0;
+  const fail = (id: string, error: unknown) => result.failures.push({
+    id, message: error instanceof Error ? error.message : "Não foi possível excluir esta mídia.",
+  });
+
+  async function removeBatch(batch: DeletableMedia[]) {
+    const reasons = await mediaInUseReasons(batch, userId);
+    for (const [id, message] of reasons) fail(id, new Error(message));
+    const free = batch.filter((item) => !reasons.has(item.id));
+    if (!free.length) return;
+    try {
+      const { error: storageError } = await storage.from("instagram-publisher")
+        .remove(free.map((item) => item.url.slice("storage://".length)));
+      if (storageError) throw new Error(fileNotDeleted(storageError.message));
+      const { data, error } = await db.from("ig_flow_library").delete()
+        .in("id", free.map((item) => item.id)).eq("user_id", userId).select("id");
+      const gone = new Set(((data ?? []) as unknown as { id: string }[]).map((row) => row.id));
+      for (const item of free) {
+        if (!error && gone.has(item.id)) result.deleted.push(item.id);
+        else fail(item.id, new Error(recordNotDeleted(error?.message)));
+      }
+    } catch (error) {
+      for (const item of free) fail(item.id, error);
+    }
+  }
+
+  const prefix = `storage://${userId}/`;
+  const plain = (item: DeletableMedia) => item.url.startsWith(prefix) && !item.url.includes("..")
+    && PLAIN_VALUE.test(item.url) && PLAIN_VALUE.test(item.id);
+  const queue = [...chunks(items.filter(plain), DELETE_BATCH_SIZE), ...items.filter((item) => !plain(item)).map((item) => [item])];
+  async function worker() {
+    for (let batch = queue.shift(); batch; batch = queue.shift()) {
+      try {
+        if (plain(batch[0])) await removeBatch(batch);
+        else {
+          await deleteMedia(batch[0].id, batch[0].url, userId);
+          result.deleted.push(batch[0].id);
+        }
+      } catch (error) {
+        for (const item of batch) fail(item.id, error);
+      }
+      completed += batch.length;
+      onProgress(completed);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(DELETE_BATCH_CONCURRENCY, queue.length) }, worker));
+  return result;
 }
 /**
  * Saves only the preferences that changed. Sending all of them would undo a folder

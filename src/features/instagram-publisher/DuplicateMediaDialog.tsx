@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { deleteMedia } from "./flows-api";
+import { deleteMediaBatch } from "./flows-api";
 import { scanDuplicateMedia, type DuplicateScan } from "./duplicate-media";
 import { MediaPreview } from "./MediaPreview";
 
@@ -53,19 +53,13 @@ export function DuplicateMediaDialog({ userId, onClose, onDeleted }: {
   async function remove() {
     if (!scan || busy || !chosen.length) return;
     setPhase("deleting"); setError(""); setProgress({ completed: 0, total: chosen.length });
-    const deleted: string[] = []; const failures: string[] = [];
-    for (const [index, item] of chosen.entries()) {
-      try {
-        // Recheck references immediately before each deletion using the same
-        // protection as manual deletion; newly used media must be preserved.
-        await deleteMedia(item.id, item.url, userId);
-        deleted.push(item.id);
-      } catch (failure) { failures.push(failure instanceof Error ? failure.message : "Não foi possível excluir esta mídia."); }
-      setProgress({ completed: index + 1, total: chosen.length });
-    }
+    // References are checked again right before deleting, with the same protection
+    // as manual deletion; newly used media must be preserved.
+    const { deleted, failures } = await deleteMediaBatch(chosen, userId,
+      (completed) => setProgress({ completed, total: chosen.length }));
     if (deleted.length) onDeleted(deleted);
     setMessage(`${deleted.length} arquivo(s) repetido(s) removido(s).`);
-    if (failures.length) setError(`${failures.length} arquivo(s) não foram removidos. ${failures[0]}`);
+    if (failures.length) setError(`${failures.length} arquivo(s) não foram removidos. ${failures[0].message}`);
     setPhase("done");
   }
 
